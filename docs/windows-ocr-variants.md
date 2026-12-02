@@ -70,6 +70,26 @@ package's `kr/` directory. Keep both the active and previous packages available.
    Remove a superseded physical copy only after verifying it matches the
    retained package. Future deliveries switch the link with the app closed.
 
+### Coordinate a KR recognizer module change
+
+When Windows Build Team performs an authorized KR recognizer module installation
+or replacement, it coordinates the change window with Capture Data Team before
+starting and reports successful completion on the relevant work issue. Capture
+Data Team records the installed recognizer version from `version_info.json` and
+the SHA-256 of both `character_card_info.json` and `character/prediction.onnx`
+in a private installation baseline before the next capture. Record a new baseline
+whenever either file changes, even if the version string is reused.
+
+The owner starts the KR app in a fresh process and keeps the installed module
+in place through handoff. At handoff, Capture Data Team verifies the two hashes,
+the record versions, and the card-list hash bound in the reviewed bridge. Use
+the factor-only fallback if the baseline or continuity cannot be verified. The
+session-bound card-list hash procedure also remains available. The package
+manifest and the module baseline identify different artifacts.
+
+[Identity evidence requirements](https://github.com/The-team-seomin3/umacapture/issues/63) ·
+[Owner coordination decision](https://github.com/The-team-seomin3/umacapture/issues/63#issuecomment-7350842313)
+
 ## Sequential application use and data safety
 
 Close one variant before opening the other. The existing shared Windows startup

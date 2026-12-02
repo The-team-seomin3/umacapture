@@ -89,6 +89,13 @@ transfers Windows desktop delivery from General to the existing Windows Build Te
    [KR package delivery procedure](../windows-ocr-variants.md#deliver-the-windows-kr-app-to-the-owner)
    for the KR variant. The owner performs actual-use acceptance.
 
+4. If authorized Windows work includes installing or replacing the KR recognizer
+   module, Windows Build Team coordinates the change window with Capture Data Team
+   before starting and reports successful completion on the relevant work issue.
+   Capture Data Team records the private installation baseline before the next
+   capture and verifies it at batch handoff. Follow the
+   [KR recognizer module handoff](../windows-ocr-variants.md#coordinate-a-kr-recognizer-module-change).
+
 ### Linux and Windows source-evidence handoff
 
 1. Linux Recognition Team posts the request on the relevant umacapture work
