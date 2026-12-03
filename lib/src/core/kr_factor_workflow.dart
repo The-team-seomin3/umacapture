@@ -103,6 +103,17 @@ class KrFactorAdapter {
         );
       }
       final status = value['status'];
+      if (process.exitCode == 1 && status == 'error' && value['schema_version'] == 1 && value['command'] == command) {
+        if (value['reason'] == 'working_dir_exists' && command == 'run') {
+          throw const KrAdapterException('작업 경로가 이미 사용 중입니다. 한국어 OCR 실행을 다시 누르면 새 폴더에서 시작합니다.');
+        }
+        if (value['reason'] == 'stale_review_tools') {
+          throw const KrAdapterException('저장된 초안과 현재 검수 도구의 버전이 다릅니다. 원본을 보존하고 에이전트에게 작업 경로와 도구 확인을 요청하세요.');
+        }
+        if (command == 'load') {
+          throw KrAdapterException('저장된 질문을 열지 못했습니다. 초안을 보존하고 캡처·작업 경로와 검수 도구를 확인하세요.\n${value['message'] ?? ''}');
+        }
+      }
       if (value['schema_version'] != 1 ||
           value['command'] != command ||
           value['completed'] is! bool ||

@@ -51,6 +51,7 @@ class HandoffFixture extends KrFactorAdapter {
   };
   var revision = 0;
   bool ready = false;
+  final paths = <String>[];
   final commands = <String>[];
   Map<String, dynamic> get response => {
     'rows': rows,
@@ -73,7 +74,8 @@ class HandoffFixture extends KrFactorAdapter {
       review = jsonDecode(jsonEncode(request['review'])) as Map<String, dynamic>;
       revision++;
     } else {
-      expect(command, 'load');
+      expect(['run', 'load'], contains(command));
+      paths.add(request['working_dir'] as String);
     }
     return KrAdapterResponse(response);
   }
@@ -102,8 +104,16 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    bool exportEnabled() => tester.widget<FilledButton>(find.byKey(const ValueKey('kr_export'))).onPressed != null;
-    await tap('기존 작업 재개');
+    expect(find.text('기존 작업 재개'), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('kr_working_dir')), '/previous/handoff');
+    await tap('한국어 OCR 실행');
+    await tap('한국어 OCR 실행');
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('kr_export'))).onPressed, isNull);
+    expect(fixture.paths.toSet(), hasLength(2));
+    for (final path in fixture.paths) {
+      expect(path, contains('kr-runs'));
+      expect(path, isNot('/previous/handoff'));
+    }
     expect(find.textContaining('OCR self'), findsNothing);
     expect(find.textContaining('OCR parent1'), findsNothing);
     expect(find.text('Review self/0'), findsNothing);
@@ -112,6 +122,9 @@ void main() {
     expect(find.text('Review self/0'), findsOneWidget);
     expect(find.textContaining('OCR parent1'), findsOneWidget);
     await tap('전체 검토 기록 보기');
+    await tap('저장된 오너 질문 열기');
+    expect(find.text('전체 검토 기록 보기'), findsNothing);
+    expect(fixture.paths.last, fixture.paths[1]);
     await tap('How many stars?');
     expect(tester.widgetList<KrPixelImage>(find.byType(KrPixelImage)).map((w) => w.path), [
       'parent2-name.png',
@@ -124,15 +137,15 @@ void main() {
     await tap('답변 저장');
     expect(jsonEncode(fixture.review['rows']), originalRows);
     expect(fixture.review['owner_handoff']['requests'].single['answer'], 'Two stars');
-    await tap('기존 작업 재개');
+    await tap('저장된 오너 질문 열기');
     expect(find.text('How many stars?'), findsNothing);
     expect(find.textContaining('에이전트 검토 미완료'), findsOneWidget);
-    expect(exportEnabled(), isFalse);
+    expect(find.byKey(const ValueKey('kr_export')), findsNothing);
     fixture.review['owner_handoff']['agent_review_complete'] = true;
-    await tap('기존 작업 재개');
+    await tap('저장된 오너 질문 열기');
     expect(find.textContaining('에이전트 검토 완료'), findsOneWidget);
-    expect(exportEnabled(), isFalse);
-    expect(fixture.commands, ['load', 'save-review', 'load', 'load']);
+    expect(find.byKey(const ValueKey('kr_export')), findsNothing);
+    expect(fixture.commands, ['run', 'run', 'load', 'save-review', 'load', 'load']);
   });
 
   test('missing, malformed, duplicate or misbound handoffs cannot present a ready queue', () {
