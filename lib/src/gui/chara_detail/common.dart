@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:recase/recase.dart';
 
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/loader.dart';
 import '/src/core/callback.dart';
 import '/src/core/utils.dart';
 import '/src/gui/common.dart';
@@ -683,6 +684,7 @@ class _SelectorExpandButton extends ConsumerWidget {
 class SelectorWidget<T> extends ConsumerStatefulWidget {
   final Widget description;
   final List<T> candidates;
+  final List<String>? displayLabels;
   final Set<int> selected;
   final Callback<Set<int>> onSelected;
   final Callback<String> onTextQueryChanged;
@@ -691,6 +693,7 @@ class SelectorWidget<T> extends ConsumerStatefulWidget {
     super.key,
     required this.description,
     required this.candidates,
+    this.displayLabels,
     required this.selected,
     required this.onSelected,
     required this.onTextQueryChanged,
@@ -787,7 +790,9 @@ class _SelectorWidgetState extends ConsumerState<SelectorWidget> {
                 if (widget.candidates.isEmpty) Text("$tr_common.selector.not_found_message".tr()),
                 for (final info in reduced)
                   _SelectorChip(
-                    label: Text(info.label),
+                    label: Text(
+                      widget.displayLabels == null ? info.label : moduleDisplayLabel(widget.displayLabels!, info.sid),
+                    ),
                     tooltip: info.tooltip,
                     selected: widget.selected.contains(info.sid),
                     onSelected: (selected) {

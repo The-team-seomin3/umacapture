@@ -113,3 +113,30 @@ artifact remains unidentified unless separate evidence identifies its stage.
 For explicit CLI reuse of saved App settings, read-only preflight and opt-in local
 receipts, see the [adapter protocol](../tool/kr_factor_ocr/APP_PROTOCOL.md#explicit-cli-settings-reuse-and-read-only-preflight).
 These are CLI options; the Flutter settings and UI are unchanged.
+
+## Record-management display names
+
+The KR record table shows Korean names in factor cells, factor selection and column tooltips.
+The shared statistics widget labels its four strategy slots 도주, 선행, 선입 and 추입.
+From the KR OCR home, choose **작전 채택률** to open this chart for stored records. Close it to return to the current OCR work.
+The cell's sort and CSV values still use the upstream labels. JSON, ZIP, stored records,
+stars and user-entered titles retain their existing meanings.
+
+The table uses the KR Scout snapshot normalized on 2026-11-28 (source SHA-256
+`cc9a373f969e17f8750ed4099e74a9dd8125b9199e54276e96c272e9918d4d4f`).
+Each app SID joins through its module `gid` to a one-star Scout factor with a single
+name across its group. Names must contain Hangul and have no Japanese kana letters.
+SID 0 maps to 코너 달인○. Recognition accuracy requires separate evidence.
+
+| Verified JPN module revision | Korean SIDs | Upstream fallback | Reason for fallback |
+| --- | ---: | ---: | --- |
+| 2026-10-26 | 673 / 881 | 208 | 76 without a representative match, 132 outside the Korean-name criterion |
+| 2026-11-30 | 673 / 891 | 218 | 86 without a representative match, 132 outside the Korean-name criterion |
+
+The KR app checks the installed recognizer revision and the exact factor metadata and
+label file digests. Other revisions retain the module labels. A missing display label
+uses the numeric ID. The original module files remain the source of export labels.
+
+To reproduce the checked-in table, run
+`python tool/kr_factor_ocr/display_names.py MODULE_DIR NORMALIZED_SCOUT_DB`
+and compare stdout with `lib/src/chara_detail/spec/kr_display_names.dart`.

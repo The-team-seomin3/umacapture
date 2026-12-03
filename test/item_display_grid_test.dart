@@ -39,6 +39,8 @@ import 'package:umacapture/src/chara_detail/spec/skill.dart';
 import 'package:umacapture/src/chara_detail/spec/skill_difference.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/gui/chara_detail/column_spec_dialog.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/providers.dart';
 import 'package:umacapture/src/core/version_check.dart';
@@ -223,12 +225,14 @@ _Built _build(
   List<int> skillMaster = _idOrder,
   List<int> factorMaster = _idOrder,
   Map<int, Set<String>> skillTags = const {},
+  bool korean = false,
 }) {
   final container = ProviderContainer(
     overrides: [
       displayedRecordsProvider.overrideWithValue(records),
       currentColumnSpecsProvider.overrideWithValue(specs),
       labelMapProvider.overrideWithValue(_labels),
+      krDisplayEnabledProvider.overrideWithValue(korean),
       skillInfoProvider.overrideWithValue([
         for (final (i, sid) in skillMaster.indexed) _skillInfo(sid, i * 10, tags: skillTags[sid] ?? const {}),
       ]),
@@ -242,6 +246,74 @@ _Built _build(
 
 void main() {
   setUpAll(initializeMappers);
+
+  testWidgets('factor selector and column tooltip resolve names without changing the selected SID', (tester) async {
+    loadAppTranslations();
+    final spec = _factor(
+      'f',
+      query: {0},
+    ).copyWith(showAvailableOnly: false, hiddenElements: {FactorDialogElements.selectionTags});
+    final container = ProviderContainer(
+      overrides: [
+        specCloneProvider('f').overrideWithBuild((ref, notifier) => spec),
+        krDisplayEnabledProvider.overrideWithValue(isKoreanFactorApp),
+        labelMapProvider.overrideWithValue(_labels),
+        factorInfoProvider.overrideWithValue([_factorInfo(0, 0), _factorInfo(1, 1)]),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: FactorSelectionGroup(specId: 'f')),
+          ),
+        ),
+      ),
+    );
+    final expected = isKoreanFactorApp ? '코너 달인○' : 'F0';
+    expect(find.text(expected), findsOneWidget);
+    expect(spec.tooltip(container.read(containerRefProvider)), contains(expected));
+    await tester.enterText(find.byType(TextField), expected);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    final chip = tester.widget<FilterChip>(find.widgetWithText(FilterChip, expected));
+    expect(chip.selected, isTrue);
+    expect(find.byType(FilterChip), findsOneWidget);
+  });
+
+  test('KR factor boxes use verified SID zero while grid and CSV keep upstream values', () {
+    final records = [
+      _rec('a', self: [const Factor(0, 3), const Factor(999, 2)]),
+    ];
+    final specs = [
+      _factor('f', query: {0, 999}),
+      _factorDiff('d'),
+    ];
+    final upstream = _build(records, specs);
+    final korean = _build(records, specs, korean: true);
+    for (final id in ['f', 'd']) {
+      expect(korean.data('a', id).items.map((item) => item.text.whole), ['코너 달인○ (3)', '999 (2)']);
+      expect(korean.cell('a', id).value, upstream.cell('a', id).value);
+      expect(korean.data('a', id).csv, upstream.data('a', id).csv);
+      expect(korean.data('a', id).csv, contains('F0 (3)'));
+    }
+  });
+
+  test('KR labels require a matching recognizer and both module file digests', () {
+    final revision = DateTime.parse('2026-10-26T11:00:00+0900');
+    const factors = '0b144fefc9ef657b67d3549d4086e2741de117c4710ff612d503ec21181cc9bb';
+    const labels = '60dffa7b70c1876f076d47cc380183ce78c518106958143fc4cb04cb7f28baf4';
+    expect(compatibleKrDisplayModule(revision, factors, labels), isTrue);
+    expect(compatibleKrDisplayModule(null, factors, labels), isFalse);
+    expect(compatibleKrDisplayModule(revision.add(const Duration(days: 1)), factors, labels), isFalse);
+    expect(compatibleKrDisplayModule(revision, 'changed', labels), isFalse);
+    expect(compatibleKrDisplayModule(revision, factors, 'changed'), isFalse);
+    expect(moduleDisplayLabel(['速度', ''], 0), '速度');
+    expect(moduleDisplayLabel(['速度', ''], 1), '1');
+    expect(moduleDisplayLabel([], -1), '-1');
+  });
 
   group('a difference column tallies every displayed row', () {
     test('pinned rows are compared with every displayed row, pinned or not', () {

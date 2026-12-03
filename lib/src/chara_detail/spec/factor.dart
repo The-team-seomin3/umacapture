@@ -15,6 +15,7 @@ import '/src/chara_detail/spec/item_display.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/parser.dart';
 import '/src/core/utils.dart';
+import '/src/core/app_variant.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
 import '/src/gui/common.dart';
@@ -407,7 +408,8 @@ mixin FactorItemsColumnSpec on ItemColumnSpec<FactorSet> {
     return ItemCellInputs(
       query: query,
       order: ItemOrder(query: query, masterRank: ref.watch(factorMasterRankProvider)),
-      labels: ref.watch(labelMapProvider)[labelKey]!,
+      labels: ref.watch(labelMapProvider)[labelKey] ?? const [],
+      displayLabels: ref.watch(factorDisplayLabelsProvider),
     );
   }
 
@@ -432,7 +434,7 @@ mixin FactorItemsColumnSpec on ItemColumnSpec<FactorSet> {
   /// The text of a factor a record lacks: drawn in [mode] with every slot 0, so that it takes the shape of a held
   /// factor.
   static ItemText placeholderText(List<String> labels, int id, FactorNotationMode mode) {
-    final name = labels.getOrNull(id) ?? id.toString();
+    final name = moduleDisplayLabel(labels, id);
     return itemText(QueriedFactor(id: id, self: 0, parent1: 0, parent2: 0), name, mode);
   }
 
@@ -671,7 +673,20 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
     final csv = const CsvEncoder().convert([drawn]);
     final data = marksMissing
         ? _markedCell(inputs, predicate, value, csv: csv)
-        : ItemCellData(items: [for (final text in notations) CellItem(text, ItemState.normal)], csv: csv);
+        : ItemCellData(
+            items: [
+              for (final factor in factors)
+                CellItem(
+                  FactorItemsColumnSpec.itemText(
+                    factor,
+                    moduleDisplayLabel(inputs.displayLabels ?? labels, factor.id),
+                    mode,
+                  ),
+                  ItemState.normal,
+                ),
+            ],
+            csv: csv,
+          );
     return TrinaCell(value: desc)..setUserData(data);
   }
 
@@ -684,8 +699,8 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
     FactorSet factorSet, {
     required String csv,
   }) {
-    final labels = inputs.labels;
-    String nameOf(int id) => labels.getOrNull(id) ?? id.toString();
+    final labels = inputs.displayLabels ?? inputs.labels;
+    String nameOf(int id) => moduleDisplayLabel(labels, id);
     final mode = predicate.notation.mode.named;
     ItemText placeholderOf(int id) => FactorItemsColumnSpec.placeholderText(labels, id, mode);
     final judges = judgesHeldItems;
@@ -745,8 +760,8 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
   /// The queried factors' names, one per line, cut after 30 with a count of the rest.
   String _queryNames(RefBase ref, AggregateFactorSetPredicate predicate) {
     const sep = "\n";
-    final labels = ref.watch(labelMapProvider)[labelKey]!;
-    final names = predicate.query.map((e) => labels.getOrNull(e) ?? e.toString()).toList();
+    final labels = ref.watch(factorDisplayLabelsProvider);
+    final names = predicate.query.map((e) => moduleDisplayLabel(labels, e)).toList();
     const limit = 30;
     final ellipsis = names.length > limit ? "$sep- ${names.length - limit} more" : "";
     return "${names.partial(0, limit).join(sep)}$ellipsis";
@@ -879,13 +894,17 @@ class _FactorSelectionGroupState extends ConsumerState<FactorSelectionGroup> {
     final selectedFactorTags = ref.watch(_selectedFactorTagsProvider(specId)).toSet();
     final selectedSkillTags = ref.watch(_selectedSkillTagsProvider(specId)).toSet();
     final normalizedQuery = textQuery.toLowerCase().trim();
+    final displayNames = isKoreanFactorApp ? ref.watch(factorDisplayLabelsProvider) : null;
     if (selectedFactorTags.isEmpty && selectedSkillTags.isEmpty && normalizedQuery.isEmpty) {
       return info;
     }
     return info.where((factor) {
       final factorContains = factor.tags.containsAll(selectedFactorTags);
       final skillContains = factor.skillInfo?.tags.containsAll(selectedSkillTags) ?? selectedSkillTags.isEmpty;
-      final queryContains = factor.names.any((name) => name.toLowerCase().contains(normalizedQuery));
+      final queryContains =
+          (displayNames != null &&
+              moduleDisplayLabel(displayNames, factor.sid).toLowerCase().contains(normalizedQuery)) ||
+          factor.names.any((name) => name.toLowerCase().contains(normalizedQuery));
       return factorContains && skillContains && queryContains;
     }).toList();
   }
@@ -939,6 +958,7 @@ class _FactorSelectionGroupState extends ConsumerState<FactorSelectionGroup> {
     return SelectorWidget<FactorInfo>(
       description: Text("$tr_factor.selection.description".tr()),
       candidates: candidates,
+      displayLabels: isKoreanFactorApp ? ref.watch(factorDisplayLabelsProvider) : null,
       selected: selected,
       onSelected: (newSelected) {
         _selectionSpecProvider.update(ref, widget.specId, (spec) => spec.withFactorSelection(ids: newSelected));
