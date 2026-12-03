@@ -1073,7 +1073,8 @@ class _CountStrategyStatisticWidgetState extends ConsumerState<CountStrategyStat
       ),
       builder: () {
         final records = ref.watch(charaDetailRecordStorageProvider).where(category.matches).toList();
-        final labels = ref.watch(labelMapProvider)[LabelKeys.raceStrategy]!;
+        final labels = ref.watch(labelMapProvider)[LabelKeys.raceStrategy] ?? const <String>[];
+        final korean = ref.watch(krDisplayEnabledProvider);
         final chart = CountStrategyChartData(records, labels, theme.chart.categories);
         // An all-unknown set still needs its coverage explanation. Never build
         // the percentage chart with a zero denominator.
@@ -1103,7 +1104,7 @@ class _CountStrategyStatisticWidgetState extends ConsumerState<CountStrategyStat
                             decoration: BoxDecoration(shape: BoxShape.circle, color: chart.colors[i]),
                           ),
                           const SizedBox(width: 4),
-                          Text(labels[i]),
+                          Text(strategyDisplayName(labels, i, korean: korean)),
                         ],
                       ),
                   ],

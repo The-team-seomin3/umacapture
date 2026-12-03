@@ -184,8 +184,8 @@ class FactorDifferenceColumnSpec extends ColumnSpec<FactorSet>
       return "Any";
     }
     const sep = "\n";
-    final labels = ref.read(labelMapProvider)[labelKey]!;
-    final names = ids.map((e) => labels.getOrNull(e) ?? e.toString()).toList();
+    final labels = ref.watch(factorDisplayLabelsProvider);
+    final names = ids.map((e) => moduleDisplayLabel(labels, e)).toList();
     const limit = 30;
     final ellipsis = names.length > limit ? "$sep- ${names.length - limit} more" : "";
     final subjectText = "$tr_factor.mode.subject.${subject.name}.label".tr();
@@ -363,9 +363,9 @@ class _FactorDifferenceCells implements DifferenceCells<FactorSet> {
 
   @override
   CellBuilder<FactorSet> against(ItemTally tally) {
-    final labels = inputs.labels;
+    final labels = inputs.displayLabels ?? inputs.labels;
     // A factor id beyond a lagging module label list degrades to the raw id for that cell.
-    String nameOf(int id) => labels.getOrNull(id) ?? id.toString();
+    String nameOf(int id) => moduleDisplayLabel(labels, id);
     final mode = spec.notationMode.named;
     final order = inputs.order;
     final placeholders = DifferencePlaceholders.of(
@@ -380,7 +380,14 @@ class _FactorDifferenceCells implements DifferenceCells<FactorSet> {
       final own = [
         for (final (i, factor) in factors.indexed) OwnItem(factor.id, notations[i], strength: strengths[factor.id]!),
       ];
-      final drawn = [for (final text in notations) text.whole];
+      final drawn = [
+        for (final factor in factors)
+          FactorItemsColumnSpec.itemText(
+            factor,
+            inputs.labels.getOrNull(factor.id) ?? factor.id.toString(),
+            mode,
+          ).whole,
+      ];
       final data = ItemCellData.difference(
         own,
         placeholders,

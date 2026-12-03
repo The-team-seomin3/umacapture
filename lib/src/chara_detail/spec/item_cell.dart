@@ -409,7 +409,9 @@ class ItemCellInputs {
   /// The item names of the column's label key.
   final List<String> labels;
 
-  const ItemCellInputs({required this.query, required this.order, required this.labels});
+  final List<String>? displayLabels;
+
+  const ItemCellInputs({required this.query, required this.order, required this.labels, this.displayLabels});
 }
 
 /// Items of a cell that marks missing items: the record's own items and a [ItemState.missing] placeholder for each

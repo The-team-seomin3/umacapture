@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:collection/collection.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -15,6 +17,8 @@ import '/src/chara_detail/spec/item_display.dart';
 import '/src/chara_detail/spec/spec_tree.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/mapper_init.dart';
+import '/src/core/app_variant.dart';
+import '/src/chara_detail/spec/kr_display_names.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/providers.dart';
 import '/src/core/sentry_util.dart';
@@ -75,6 +79,56 @@ final labelMapLoader = FutureProvider<LabelMap>((ref) async {
     return {...map, LabelKeys.recordType: _recordTypeLabels()};
   });
 });
+
+bool compatibleKrDisplayModule(DateTime? revision, String factors, String labels) {
+  return switch ((revision?.toUtc().toIso8601String(), factors, labels)) {
+    (
+      '2026-10-26T02:00:00.000Z',
+      '0b144fefc9ef657b67d3549d4086e2741de117c4710ff612d503ec21181cc9bb',
+      '60dffa7b70c1876f076d47cc380183ce78c518106958143fc4cb04cb7f28baf4',
+    ) ||
+    (
+      '2026-11-30T02:00:00.000Z',
+      '89ecaa04a53b667cc66c386753ff1d159ed54523ebe8d2cbcfbc50e011e124b9',
+      '4bfef1b11c13ccc88a762d5787596931ce5db8865e144ccdee2ae093c089ddea',
+    ) => true,
+    _ => false,
+  };
+}
+
+final _krDisplayModule = FutureProvider<bool>((ref) async {
+  final versionFuture = ref.watch(moduleVersionLoader.future);
+  final pathsFuture = ref.watch(pathInfoLoader.future);
+  final version = await versionFuture;
+  if (version == null) return false;
+  final dir = (await pathsFuture).modulesDir;
+  Future<String> digest(String name) async => sha256.convert(await dir.filePath(name).readAsBytes()).toString();
+  return compatibleKrDisplayModule(
+    version.recognizerVersion,
+    await digest('factor_info.json'),
+    await digest('labels.json'),
+  );
+});
+
+final krDisplayEnabledProvider = Provider<bool>(
+  (ref) => isKoreanFactorApp && ref.watch(_krDisplayModule).unwrapPrevious().asData?.value == true,
+);
+
+final factorDisplayLabelsProvider = Provider<List<String>>((ref) {
+  final upstream = ref.watch(labelMapProvider)[LabelKeys.factor] ?? const <String>[];
+  if (!ref.watch(krDisplayEnabledProvider)) return upstream;
+  return [for (final (sid, name) in upstream.indexed) koreanFactorNames[sid] ?? name];
+});
+
+String moduleDisplayLabel(List<String> labels, int id) {
+  final label = labels.getOrNull(id);
+  return label == null || label.trim().isEmpty ? id.toString() : label;
+}
+
+String strategyDisplayName(List<String> labels, int index, {required bool korean}) {
+  const names = ['도주', '선행', '선입', '추입'];
+  return korean && index >= 0 && index < names.length ? names[index] : moduleDisplayLabel(labels, index);
+}
 
 List<String> _recordTypeLabels() {
   return RecordType.values.map((type) => "$tr_columns.record_type.values.${type.translationKey}".tr()).toList();

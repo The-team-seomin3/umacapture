@@ -9,6 +9,11 @@ import 'package:umacapture/src/chara_detail/spec/base.dart';
 import 'package:umacapture/src/chara_detail/spec/loader.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/path_entity.dart';
+import 'package:umacapture/src/core/providers.dart';
+import 'package:umacapture/src/gui/dashboard.dart';
+import 'package:umacapture/src/gui/kr_factor_workflow.dart';
 import 'package:umacapture/src/gui/statistics.dart';
 import 'package:umacapture/src/gui/theme_extensions.dart';
 
@@ -37,12 +42,18 @@ ThemeData _theme() {
 CountStrategyChartData _chart(List<CharaDetailRecord> records) =>
     CountStrategyChartData(records, _labels, AppChartColors.standard().categories);
 
-Future<void> _pumpChart(WidgetTester tester, List<CharaDetailRecord> records, {double width = 400}) async {
+Future<void> _pumpChart(
+  WidgetTester tester,
+  List<CharaDetailRecord> records, {
+  double width = 400,
+  bool korean = false,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         statisticsInitialLoader.overrideWith((ref) async => []),
         charaDetailRecordStorageProvider.overrideWithValue(records),
+        krDisplayEnabledProvider.overrideWithValue(korean),
         labelMapProvider.overrideWithValue({LabelKeys.raceStrategy: _labels}),
       ],
       child: MaterialApp(
@@ -59,6 +70,51 @@ Future<void> _pumpChart(WidgetTester tester, List<CharaDetailRecord> records, {d
 void main() {
   setUpAll(initializeMappers);
   setUp(loadAppTranslations);
+
+  testWidgets('KR dashboard opens the strategy chart and preserves the OCR panel', (tester) async {
+    loadAppTranslations(locale: const Locale('ko'));
+    final root = DirectoryPath('/unused-kr-dashboard-test');
+    final paths = PathInfo(documentDir: root, supportDir: root, executableDir: root, downloadDir: root, dataRoot: root);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          pathLayoutLoader.overrideWith((ref) async => paths),
+          statisticsInitialLoader.overrideWith((ref) async => []),
+          charaDetailRecordStorageProvider.overrideWithValue([
+            _record('three', metadataStrategy: 3, raceStrategies: [3]),
+          ]),
+          labelMapProvider.overrideWithValue({LabelKeys.raceStrategy: _labels}),
+          krDisplayEnabledProvider.overrideWithValue(true),
+        ],
+        child: MaterialApp(
+          theme: _theme(),
+          home: const Scaffold(body: DashboardPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final panel = tester.element(find.byType(KoreanFactorWorkflowPage));
+    expect(find.byType(CountStrategyStatisticWidget), findsNothing);
+    await tester.tap(find.text('작전 채택률'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CountStrategyStatisticWidget), findsOneWidget);
+    for (final name in ['도주', '선행', '선입', '추입']) {
+      expect(find.text(name), findsOneWidget);
+    }
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(CountStrategyStatisticWidget), findsNothing);
+    expect(tester.element(find.byType(KoreanFactorWorkflowPage)), same(panel));
+  }, skip: !isKoreanFactorApp);
+
+  testWidgets('KR legend renders the four verified module slots', (tester) async {
+    await _pumpChart(tester, [
+      _record('one', metadataStrategy: 1, raceStrategies: [1]),
+    ], korean: true);
+    for (final name in ['도주', '선행', '선입', '추입']) {
+      expect(find.text(name), findsOneWidget);
+    }
+  });
 
   test('a missing race is unknown while a genuine first-race strategy zero is counted', () {
     final chart = _chart([

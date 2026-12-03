@@ -611,7 +611,27 @@ class DashboardPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (isKoreanFactorApp) return const KoreanFactorWorkflowPage();
+    if (isKoreanFactorApp) {
+      return Column(
+        children: [
+          const Expanded(child: KoreanFactorWorkflowPage()),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              icon: const Icon(Icons.pie_chart_outline),
+              label: Text("$tr_statistics.count_strategy.title".tr()),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  content: const SizedBox(width: 420, height: 280, child: CountStrategyStatisticWidget()),
+                  actions: [CloseButton(onPressed: () => Navigator.of(context).pop())],
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     final result = ref.watch(_versionCheckLoader).asData?.value;
     // Watch moduleVersionLoader to ensure the automatic check runs, then drive
     // the banner from the failure state (true when the module could not be
