@@ -213,6 +213,7 @@ class AppAdapter(unittest.TestCase):
         original = draft.read_bytes()
         code, response = self.call("load")
         self.assertEqual(code, 1, response)
+        self.assertEqual(response["reason"], "stale_review_tools")
         self.assertIn("Stale review tool bindings", str(response))
         self.assertEqual(draft.read_bytes(), original)
 
@@ -295,6 +296,14 @@ class AppAdapter(unittest.TestCase):
         self.assertEqual(self.save(result)[0], 1)
         self.assertEqual(self.call("lookup", {**self.request, "schema_version": True})[0], 1)
         self.assertEqual(self.call("load", {**self.request, "model": str(source)})[0], 1)
+
+    def test_exclusive_run_collision_preserves_saved_session(self):
+        self.start()
+        before = {p: kr.digest(p) for p in self.work.rglob("*") if p.is_file()}
+        code, response = self.call("run")
+        self.assertEqual((code, response["reason"]), (1, "working_dir_exists"))
+        self.assertEqual({p: kr.digest(p) for p in self.work.rglob("*") if p.is_file()}, before)
+        self.assertEqual(self.call("load")[0], 2)
 
     def test_run_refuses_inputs_existing_work_and_relative_paths(self):
         self.assertEqual(self.call("run", {**self.request, "working_dir": str(self.fixture.source)})[0], 1)

@@ -72,6 +72,14 @@ def common_args(request):
     return args, work
 
 
+class WorkDirectoryExists(FileExistsError):
+    pass
+
+
+class StaleReviewTools(ValueError):
+    pass
+
+
 def review_issues(ctx, review):
     """Reject corrupt drafts; return missing confirmations without inventing any."""
     template = exporter.review_template(ctx)
@@ -82,7 +90,7 @@ def review_issues(ctx, review):
             if key == "bindings" and isinstance(review[key], dict) and (
                 review[key].get("tool_sha256") != template[key]["tool_sha256"]
             ):
-                raise ValueError("Stale review tool bindings; preserve the draft and prepare a fresh review")
+                raise StaleReviewTools("Stale review tool bindings; preserve the draft and prepare a fresh review")
             raise ValueError("Review bindings are immutable; reload this capture")
     if not isinstance(review["reviewer"], str):
         raise ValueError("Reviewer must be text")
@@ -253,7 +261,12 @@ def dispatch(command, request):
     args, work = common_args(request)
     if command == "run":
         # Reserve a fresh run. Failed/cancelled runs remain evidence, never reused.
-        work.mkdir(parents=True, exist_ok=False)
+        try:
+            work.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as error:
+            if not work.exists():
+                raise
+            raise WorkDirectoryExists("The requested working directory already exists") from error
         with redirect_stdout(sys.stderr):
             result = kr.run(argparse.Namespace(**vars(args), output=args.diagnostics))
             if result != 2:
@@ -329,6 +342,10 @@ def main(argv=None):
     except Exception as error:
         value = {"status": "error", "completed": False, "error_type": type(error).__name__,
                  "message": str(error), "stage": stage, "error_code": f"{stage}_failed", "action": actions[stage]}
+        if isinstance(error, WorkDirectoryExists):
+            value.update(error_type="FileExistsError", reason="working_dir_exists")
+        elif isinstance(error, StaleReviewTools):
+            value.update(error_type="ValueError", reason="stale_review_tools")
         if isinstance(error, cli.ConfigurationError):
             value["issues"] = error.issues
         code = 1

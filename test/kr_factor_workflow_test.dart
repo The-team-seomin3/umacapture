@@ -65,6 +65,19 @@ void main() {
       await expectLater(invoke('run'), throwsA(isA<KrAdapterException>()));
     }
   });
+  test('adapter recovery identifies creation collision and stale tool bindings in Korean', () async {
+    for (final (command, code, guidance) in [
+      ('run', 'working_dir_exists', '한국어 OCR 실행을 다시'),
+      ('load', 'stale_review_tools', '원본을 보존'),
+    ]) {
+      transport.run = (_, _) async => response(1, {...envelope(command, 'error'), 'reason': code});
+      await expectLater(
+        invoke(command),
+        throwsA(isA<KrAdapterException>().having((e) => e.message, 'guidance', contains(guidance))),
+      );
+    }
+  });
+
   test('missing interpreter is surfaced before invoking any process', () async {
     python.deleteSync();
     transport.run = (_, _) async => throw StateError('must not execute');

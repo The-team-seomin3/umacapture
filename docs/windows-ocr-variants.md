@@ -84,6 +84,11 @@ storage. Confirm the effective paths in the application, especially when launchi
 through shortcuts or an environment override. Capture source selection is explicit;
 never replace the original `record.json` with a derived record.
 
+In the KR app, press **한국어 OCR 실행** once for each new run. Send the capture
+identifier and the generated work path to the agent. To answer a saved question,
+select that work folder and use **저장된 오너 질문 열기**.
+See the [KR workflow guide](kr-factor-app.md#ocr-review-and-export).
+
 Successful OCR candidate generation means review is pending. The producer's exit
 code 2 is displayed as Needs review. A final export requires complete per-row and
 coverage confirmation, successful exporter validation and the published file hash.

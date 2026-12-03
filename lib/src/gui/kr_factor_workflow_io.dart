@@ -49,7 +49,7 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
     'factor_info': '캡처와 일치하는 factor_info.json',
     'factor_info_sha256': 'factor_info SHA256 핀',
     'module_version': '캡처와 일치하는 version_info.json',
-    'working_dir': '새 OCR 작업 또는 재개할 작업 폴더',
+    'working_dir': '에이전트가 알려 준 오너 질문 작업 폴더',
     'output_root': '검토 결과를 저장할 전용 폴더',
   };
   final _fields = <String, TextEditingController>{};
@@ -61,6 +61,7 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
   bool _busy = false;
   bool _dirty = false;
   bool _showAudit = false;
+  bool _questionsOnly = false;
   String _status = '준비 · 한국어 인자 OCR을 아직 실행하지 않았습니다.';
   String? _error;
 
@@ -71,7 +72,6 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
     super.initState();
     final defaults = {
       'adapter': p.join(p.dirname(Platform.resolvedExecutable), 'tool', 'kr_factor_ocr', 'kr_factor_app.py'),
-      'working_dir': _newWorkPath(),
       'output_root': p.join(widget.dataRoot, krWorkflowResultsDirName),
     };
     for (final key in labels.keys) {
@@ -124,7 +124,7 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
       _showAudit = false;
       _export = null;
       _dirty = false;
-      _status = '경로가 변경됐습니다. OCR 실행 또는 기존 작업 재개가 필요합니다.';
+      _status = '경로가 변경됐습니다. 새 OCR을 실행하거나 전달받은 질문을 여세요.';
     });
   }
 
@@ -143,7 +143,11 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
     _reviewer.text = session.review['reviewer'] as String? ?? '';
     _coverageEvidence.text = (session.review['coverage'] as Map)['evidence'] as String? ?? '';
     _dirty = false;
-    _status = session.ready ? '검토 검증 통과 · 별도 출력으로 내보낼 수 있습니다.' : '검토 진행 중 · 내보내기 요건이 아직 충족되지 않았습니다.';
+    if (_questionsOnly) {
+      _status = '저장된 오너 확인 요청을 불러왔습니다.';
+    } else {
+      _status = session.ready ? '검토 검증 통과 · 별도 출력으로 내보낼 수 있습니다.' : '검토 진행 중 · 내보내기 요건이 아직 충족되지 않았습니다.';
+    }
   }
 
   Future<void> _perform(Future<void> Function() action) async {
@@ -166,15 +170,25 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
     }
   }
 
-  Future<void> _start(String command) => _perform(() async {
+  Future<void> _start({required bool questionsOnly}) => _perform(() async {
     final request = _request;
-    _session?.data['ready_to_export'] = false;
-    final response = await _invoke(command, request);
+    if (questionsOnly && (request['working_dir'] as String).isEmpty) {
+      throw const KrAdapterException('에이전트가 알려 준 작업 폴더를 선택하세요.');
+    }
+    if (!questionsOnly) request['working_dir'] = _newWorkPath();
+    setState(() {
+      _fields['working_dir']!.text = request['working_dir'] as String;
+      _status = questionsOnly ? '저장된 질문을 확인 중입니다.' : '새 작업 폴더에서 한국어 OCR을 실행 중입니다.';
+      _session = null;
+      _sessionRequest = null;
+      _showAudit = false;
+      _export = null;
+    });
+    final response = await _invoke(questionsOnly ? 'load' : 'run', request);
     if (!mounted) return;
     setState(() {
       _sessionRequest = request;
-      _showAudit = false;
-      _export = null;
+      _questionsOnly = questionsOnly;
       _acceptSession(response);
     });
   });
@@ -328,6 +342,27 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
     }
   }
 
+  Widget _pathField(MapEntry<String, String> entry) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      key: ValueKey('kr_${entry.key}'),
+      controller: _fields[entry.key],
+      enabled: !_busy,
+      onChanged: (_) => _invalidate(),
+      decoration: InputDecoration(
+        labelText: entry.value,
+        border: const OutlineInputBorder(),
+        suffixIcon: entry.key.endsWith('sha256')
+            ? null
+            : IconButton(
+                onPressed: _busy ? null : () => _pick(entry.key),
+                icon: const Icon(Icons.folder_open),
+                tooltip: '로컬 경로 선택',
+              ),
+      ),
+    ),
+  );
+
   Widget _section(String title, List<Widget> children) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
@@ -373,51 +408,30 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
           ),
         ]),
         _section('1 · 로컬 입력과 경로', [
-          for (final entry in labels.entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: TextField(
-                key: ValueKey('kr_${entry.key}'),
-                controller: _fields[entry.key],
-                enabled: !_busy,
-                onChanged: (_) => _invalidate(),
-                decoration: InputDecoration(
-                  labelText: entry.value,
-                  border: const OutlineInputBorder(),
-                  suffixIcon: entry.key.endsWith('sha256')
-                      ? null
-                      : IconButton(
-                          onPressed: _busy ? null : () => _pick(entry.key),
-                          icon: const Icon(Icons.folder_open),
-                          tooltip: '로컬 경로 선택',
-                        ),
-                ),
-              ),
-            ),
+          for (final entry in labels.entries.where((e) => e.key != 'working_dir')) _pathField(entry),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               OutlinedButton(onPressed: _busy ? null : _saveSettings, child: const Text('KR 경로 설정 저장')),
-              OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () {
-                        _fields['working_dir']!.text = _newWorkPath();
-                        _invalidate();
-                      },
-                child: const Text('새 작업 경로'),
-              ),
               FilledButton(
                 key: const ValueKey('kr_run'),
-                onPressed: _busy ? null : () => _start('run'),
+                onPressed: _busy || _dirty ? null : () => _start(questionsOnly: false),
                 child: const Text('한국어 OCR 실행'),
               ),
-              OutlinedButton(onPressed: _busy ? null : () => _start('load'), child: const Text('기존 작업 재개')),
             ],
           ),
         ]),
+        _section('전달받은 오너 질문', [
+          _pathField(MapEntry('working_dir', labels['working_dir']!)),
+          OutlinedButton(
+            onPressed: _busy || _dirty ? null : () => _start(questionsOnly: true),
+            child: const Text('저장된 오너 질문 열기'),
+          ),
+        ]),
         _section('작업 상태', [
+          if (_sessionRequest != null)
+            SelectableText("캡처: ${_sessionRequest!['capture']}\n작업: ${_sessionRequest!['working_dir']}"),
           Text(_status, key: const ValueKey('kr_status')),
           if (_busy) ...[
             const LinearProgressIndicator(),
@@ -425,8 +439,8 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
           ],
           if (_error != null) SelectableText(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           const Text(
-            '취소·실패한 작업 폴더와 잠금은 자동 삭제하지 않습니다. 새 작업 경로로 재시도하거나 기존 작업을 재개하세요. '
-            '경로 변경 시 메모리의 미저장 검토는 해제됩니다. 재개는 마지막 저장본을 읽습니다.',
+            '취소·실패한 작업 폴더와 잠금은 자동 삭제하지 않습니다. 새 작업은 한국어 OCR 실행으로 시작하세요. '
+            '경로 변경 시 메모리의 미저장 검토는 해제됩니다. 에이전트에게 캡처와 작업 경로를 전달하세요.',
           ),
         ]),
         if (session != null) ...[
@@ -442,11 +456,12 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
                 onTap: _busy || _dirty ? null : () => _answerRequest(entry.key),
               ),
             if (_dirty) const Text('오너 답변을 저장하려면 먼저 검토 초안을 저장하세요.'),
-            SwitchListTile(
-              title: const Text('전체 검토 기록 보기'),
-              value: _showAudit,
-              onChanged: (value) => setState(() => _showAudit = value),
-            ),
+            if (!_questionsOnly)
+              SwitchListTile(
+                title: const Text('전체 검토 기록 보기'),
+                value: _showAudit,
+                onChanged: (value) => setState(() => _showAudit = value),
+              ),
             if (_showAudit) ...[
               SelectableText(
                 '작업: ${session.data['working_dir']}\n검토: ${session.data['review_path']}\n'
@@ -511,31 +526,32 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
               for (final issue in session.issues) Text(issue),
             ],
           ]),
-          _section('3 · 검토 저장·검증·안전 출력', [
-            for (final limit in (session.data['limitations'] as List? ?? [])) Text('$limit'),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton(onPressed: _busy ? null : () => _save(), child: const Text('검토 초안 저장')),
-                FilledButton(onPressed: _busy ? null : () => _save(validate: true), child: const Text('저장 후 전체 검증')),
-                FilledButton(
-                  key: const ValueKey('kr_export'),
-                  onPressed: !_busy && !_dirty && session.ready ? _exportRecord : null,
-                  child: const Text('검토된 record-kr.json 내보내기'),
-                ),
-              ],
-            ),
-            const Text(
-              '매번 새 출력 폴더를 사용합니다. 원본 record.json과 이전 결과는 교체하지 않습니다. '
-              '파생 결과를 기존 통계/목록에 자동 삽입하거나 upgradeFormat으로 재직렬화하지 않습니다.',
-            ),
-            if (_export != null)
-              SelectableText(
-                '출력: ${_export!['output']}\nSHA256: ${_export!['output_sha256']}\n'
-                '비교·검토 증거: ${_export!['evidence_output']}\nJP/KR 비교: ${_export!['comparison_counts']}',
+          if (!_questionsOnly)
+            _section('3 · 검토 저장·검증·안전 출력', [
+              for (final limit in (session.data['limitations'] as List? ?? [])) Text('$limit'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(onPressed: _busy ? null : () => _save(), child: const Text('검토 초안 저장')),
+                  FilledButton(onPressed: _busy ? null : () => _save(validate: true), child: const Text('저장 후 전체 검증')),
+                  FilledButton(
+                    key: const ValueKey('kr_export'),
+                    onPressed: !_busy && !_dirty && session.ready ? _exportRecord : null,
+                    child: const Text('검토된 record-kr.json 내보내기'),
+                  ),
+                ],
               ),
-          ]),
+              const Text(
+                '매번 새 출력 폴더를 사용합니다. 원본 record.json과 이전 결과는 교체하지 않습니다. '
+                '파생 결과를 기존 통계/목록에 자동 삽입하거나 upgradeFormat으로 재직렬화하지 않습니다.',
+              ),
+              if (_export != null)
+                SelectableText(
+                  '출력: ${_export!['output']}\nSHA256: ${_export!['output_sha256']}\n'
+                  '비교·검토 증거: ${_export!['evidence_output']}\nJP/KR 비교: ${_export!['comparison_counts']}',
+                ),
+            ]),
         ],
       ],
     );

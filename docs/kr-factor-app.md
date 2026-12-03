@@ -33,8 +33,7 @@ The home screen shows the actual executable, data/settings/capture/module paths.
 Configure the local Python executable (with the producer's pinned dependencies),
 adapter script, completed three-tab capture folder, Korean ONNX model, read-only
 Scout normalized master and SHA256, matching `factor_info.json` and SHA256, and
-matching `version_info.json`. Set a fresh OCR work directory and result directory
-outside protected inputs. The default script is relative to the executable's
+matching `version_info.json`. Set a result directory outside protected inputs. The default script is relative to the executable's
 package directory; a development checkout can be explicitly selected instead.
 **KR 경로 설정 저장** stores only this app's configuration under its KR data root.
 No runtime, Korean model or master is automatically installed or downloaded.
@@ -51,16 +50,25 @@ Preserved compatible captures can be selected directly in the KR workflow.
 
 ## OCR, review and export
 
-1. Select **한국어 OCR 실행**. The app runs the adapter with an explicit interpreter
-   and argument list, without a shell. Exit 2 is **검토 필요**, not failure or
-   completed export. **기존 작업 재개** reloads and revalidates a saved session.
-2. **오너 확인 요청** lists unanswered questions explicitly saved by the reviewing
+1. Select **한국어 OCR 실행** for each capture attempt. Each click uses a new
+   UUID directory under the KR data root's `kr-runs/`. The adapter reserves
+   it exclusively. If the directory already exists, press the same button again.
+   Exit 2 means review is pending. Give the reviewing agent the capture
+   identifier and the work path shown under **작업 상태**. The agent uses the
+   matching inputs, pinned tools and CLI `load`, `save-review` and
+   `validate-review` against that work path without running OCR again.
+2. When the agent sends an explicit question, enter or choose the supplied
+   work path under **전달받은 오너 질문** and press **저장된 오너 질문 열기**.
+   This reads the agent’s saved handoff. Keep the configured capture and
+   other inputs matched to the draft. If tool hashes have changed, preserve
+   the original folder and ask the agent to identify its matching tools.
+   **오너 확인 요청** lists unanswered questions explicitly saved by the reviewing
    agent. Open a question to see its reason and its bound name and star crops.
    **답변 저장** saves the answer against the loaded draft hash. The agent can
    read it on reopen; the reviewed factor decision stays separate. An empty list
    shows whether the agent marked the pass complete. A legacy draft without a
    handoff remains incomplete. See the [handoff format](../tool/kr_factor_ocr/APP_PROTOCOL.md).
-3. For a full audit or individual row review, enable **전체 검토 기록 보기**.
+3. In the session opened by a fresh run, for a full audit or individual row review, enable **전체 검토 기록 보기**.
    Open the complete `factor.png` and check capture beginning/end, group boundaries
    and missing/duplicate rows. Record the reviewer, three coverage confirmations
    and the coverage evidence; none is pre-accepted.
@@ -87,8 +95,8 @@ Preserved compatible captures can be selected directly in the KR workflow.
    accuracy. No downstream import is implied.
 
 Cancel waits for the local OCR process to settle. Failed/cancelled run artifacts
-and writer locks are not automatically removed; use a new work directory for a
-fresh attempt or resume a valid saved session. A previous valid result is retained.
+and writer locks are not automatically removed; use **한국어 OCR 실행** for a
+fresh attempt or the CLI to load a compatible saved session. A previous valid result is retained.
 Do not reuse one run across captures, bypass stale locks or edit immutable review
 bindings. No external AI, upload, global install or public release is added.
 

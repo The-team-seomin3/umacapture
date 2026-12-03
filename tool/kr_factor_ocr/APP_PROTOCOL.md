@@ -190,6 +190,10 @@ The existing lock/replacement/staging behavior is retained. An interrupted write
 can leave a stale lock; cancellation never authorizes removing another writer's
 lock or guessing a replacement pin.
 
+A failed exclusive `run` reservation returns `reason: working_dir_exists`.
+A saved draft whose OCR/export tool hashes have changed returns
+`reason: stale_review_tools` on `load`. Both use exit 1 and preserve the existing work.
+
 ## Session DTO
 
 `run`, `load`, `save-review`, `validate-review`, and incomplete `export` add:
