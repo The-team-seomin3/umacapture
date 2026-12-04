@@ -1,0 +1,148 @@
+"""Resolve KR campaign race rows using their saved rectangles and both race catalogs."""
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+import re
+import sqlite3
+import unicodedata
+
+import numpy as np
+
+
+def key(text):
+    return "".join(unicodedata.normalize("NFKC", text).split()).casefold()
+
+
+def race_catalog(race_info, master_path):
+    """Module title SIDs are distinct from the Korean master's race-instance IDs."""
+    entries = {}
+    by_name = defaultdict(set)
+    uri = Path(master_path).resolve().as_uri() + "?mode=ro"
+    seen_sids = set()
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        names = defaultdict(dict)
+        for gid, category, name in db.execute(
+            'SELECT "index", category, text FROM text_data WHERE category IN (28, 29)'
+        ):
+            names[gid][category] = name
+        venues = dict(db.execute(
+            'SELECT i.id, t.text FROM race_instance i JOIN race r ON i.race_id=r.id '
+            'JOIN race_course_set s ON r.course_set=s.id '
+            'JOIN text_data t ON t.category=35 AND t."index"=s.race_track_id'
+        ))
+    for race in race_info:
+        gid, sid = race["gid"], race["sid"]
+        if sid in seen_sids:
+            raise ValueError("Duplicate module race SID")
+        seen_sids.add(sid)
+        full = names[gid].get(28)
+        grades = [tag for tag in race["tags"] if tag.startswith("grade_")]
+        if not full or len(grades) != 1:
+            continue
+        entries[sid] = (gid, full, grades[0], venues.get(gid))
+        for alias in names[gid].values():
+            by_name[key(alias)].add(sid)
+    return entries, by_name
+
+
+def bounds(image, item):
+    a, b = (item["rect"][corner] for corner in ("top_left", "bottom_right"))
+    x, y, r, t = a["x"], a["y"], b["x"], b["y"]
+    if not (0 <= x < r <= image.shape[1] and 0 <= y < t <= image.shape[0]):
+        raise ValueError("Race rectangle outside image")
+    return x, y, r, t
+
+
+def text_line(crop):
+    """Remove unused trailing width so narrow Korean text retains its resolution."""
+    cols = np.flatnonzero((crop.min(axis=2) < 145).any(axis=0))
+    if not len(cols):
+        return crop
+    return crop[:, max(0, cols[0] - 2):cols[-1] + 3]
+
+
+def badge_grade(crop, raw):
+    # G badges use blue, pink and green respectively. Korean OCR can collapse
+    # two or three vertical Roman strokes; distinguish these with the badge fill.
+    token = unicodedata.normalize("NFKC", raw).replace(" ", "").upper()
+    if re.fullmatch(r"G(?:[123]|[IL]{1,3})", token):
+        pixels = crop.astype(np.int16)
+        vivid = pixels.max(axis=2) - pixels.min(axis=2) > 75
+        if vivid.mean() < 0.2:
+            return None
+        b, g, r = np.median(pixels[vivid], axis=0)
+        if b > g + 30 and g > r + 30:
+            color_grade = "G1"
+        elif r > b + 30 and b > g + 20:
+            color_grade = "G2"
+        elif g > max(b, r) + 45:
+            color_grade = "G3"
+        else:
+            return None
+        if token[1:].isdigit() and token != color_grade:
+            return None
+        return color_grade
+    return token if token in {"OP", "EX", "L", "데뷔", "미승리"} else None
+
+
+def read_races(image, predictions, race_info, master_path, ocr):
+    entries, by_name = race_catalog(race_info, master_path)
+    titles = [p for p in predictions if p["model"] == "race_title"]
+    places = [p for p in predictions if p["model"] == "race_place"]
+    positions = [p for p in predictions if p["model"] == "race_position"]
+    if not len(titles) == len(positions) == len(places):
+        raise ValueError("Incomplete race prediction rows")
+    if not titles:
+        return []
+    names, badges, venues = [], [], []
+    width = image.shape[1]
+    for i, (title, place, pos) in enumerate(zip(titles, places, positions)):
+        x, y, r, t = bounds(image, title)
+        px, py, pr, pt = bounds(image, place)
+        _, sy, _, st = bounds(image, pos)
+        next_y = bounds(image, titles[i + 1])[1] if i + 1 < len(titles) else image.shape[0]
+        if not (y <= py < pt <= next_y and y <= sy < st <= next_y):
+            raise ValueError("Race rows or rectangles out of order")
+        pad = max(1, round(width * 0.003))
+        names.append(text_line(image[max(0, y - pad):t + pad, x:r]))
+        left = x - round(width * 0.095)
+        right = x - round(width * 0.005)
+        if left < 0 or right <= left:
+            raise ValueError("Race grade badge outside campaign image")
+        badges.append(image[max(0, y - 1):t + pad, left:right])
+        venues.append(text_line(image[max(0, py - pad):min(pt + pad, py + t - y + pad), px:pr]))
+    readings = ocr(names + badges)
+    if len(readings) != len(titles) * 2:
+        raise ValueError("Incomplete race OCR output")
+    results = []
+    pending = []
+    for i, pos in enumerate(positions):
+        text, _ = readings[i]
+        badge, _ = readings[i + len(titles)]
+        grade = badge_grade(badges[i], badge)
+        candidates = sorted(by_name.get(key(text), ()))
+        matched_names = {entries[s][1] for s in candidates}
+        tag = "grade_" + grade.lower() if grade in {"G1", "G2", "G3"} else "grade_other"
+        valid = [s for s in candidates if grade and entries[s][2] == tag]
+        label = pos["prediction"]["label"]
+        position = label + 1 if type(label) is int and 0 <= label < 18 else None
+        result = {"ocr_title": text, "ocr_badge": badge, "grade": grade, "position": position,
+                  "candidate_sids": valid, "title_sid": None, "title_gid": None,
+                  "name_ko": next(iter(matched_names)) if len(matched_names) == 1 else None,
+                  "status": "unresolved"}
+        results.append(result)
+        if len(valid) > 1 and all(entries[s][3] for s in valid):
+            pending.append(i)
+    if pending:
+        for i, (venue_text, _) in zip(pending, ocr([venues[k] for k in pending]), strict=True):
+            row = results[i]
+            row["ocr_course"] = venue_text
+            # Only a unique visible course prefix can distinguish same-name IDs.
+            row["candidate_sids"] = [s for s in row["candidate_sids"]
+                                     if key(venue_text) == key(entries[s][3]) or
+                                        venue_text.strip().casefold().startswith(entries[s][3].strip().casefold() + " ")]
+    for row in results:
+        if len(row["candidate_sids"]) == 1 and row["position"] is not None:
+            sid = row["candidate_sids"][0]
+            row.update(title_sid=sid, title_gid=entries[sid][0], name_ko=entries[sid][1], status="resolved")
+    return results

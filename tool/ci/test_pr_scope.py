@@ -171,6 +171,12 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(previous=previous, changed=changed):
                 self.assertEqual(pr_scope.classify_paths(["AGENTS.md"], documents={"AGENTS.md": (previous, changed)}), "windows")
 
+    def test_campaign_reader_is_portable_but_windows_packaging_is_not(self):
+        reader = "tool/kr_campaign_ocr/kr_campaign.py"
+        self.assertEqual(pr_scope.classify_paths([reader]), "portable")
+        self.assertEqual(pr_scope.classify_paths([reader, "tool/build_ocr_apps.ps1"]), "windows")
+        self.assertEqual(pr_scope.classify_paths(["tool/kr_campaign_ocr/new_tool.py"]), "windows")
+
     def test_representative_identity_admits_only_the_listed_paths(self):
         paths = {
             "tool/kr_representative_identity/prepare_role_evidence.py",
