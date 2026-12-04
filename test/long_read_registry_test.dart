@@ -75,6 +75,7 @@ LongReadClaim _claimOf(List<DirectoryPath> paths, {LongReadKind kind = LongReadK
 List<String> _namesOf(LongReadKind kind) => [
   kind.name,
   ...switch (kind) {
+    LongReadKind.campaign => const ['전당 기록 보정'],
     LongReadKind.zip => const ['ZIP'],
     LongReadKind.archive => const ['殿堂入り', 'アーカイブ'],
     LongReadKind.export => const ['エクスポート', '書き出し', '取り出し'],
