@@ -16,4 +16,6 @@ Supply the raw Korean game master with race, course and localized name tables, t
 
 The scenario reader uses versioned Korean titles or unique canonical title lines. It resolves the matched canonical title against the supplied ordered module. Race names use full and abbreviated Korean master names. Where a name and grade indicate multiple races, the visible venue can resolve a unique race. Unsupported badges, missing fields and ambiguous identities leave the derived record pending. The known G1 count counts visible G1 badges on winning rows. The complete count additionally requires the visible race/win summary to agree and all winning badges to be classified. Completed output also checks this count against canonical G1 tags. Title-filtered counts require the resolved title SIDs.
 
+For a failed badge reading, the reader accepts the observed extra stroke on a green G3 badge, orange Pre-OP, or a leading bracket on orange OP only when one exact title entry corroborates the grade category. For a recognized G3 badge with no initial title match, it retries the title once without vertical padding. The diagnostic retains both OCR readings. The retry requires one exact G3 catalog entry. G1 titles follow the original lookup.
+
 Run `python -B -m unittest discover -s tool/kr_campaign_ocr` in the KR Python environment for focused regression tests.

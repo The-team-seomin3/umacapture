@@ -81,7 +81,7 @@ class CampaignProjection {
     var unknownWinningGrades = 0;
     var rowsResolved = true;
     final winningTitles = <int?>[];
-    const grades = {'G1', 'G2', 'G3', 'OP', 'EX', 'L', '데뷔', '미승리'};
+    const grades = {'G1', 'G2', 'G3', 'PRE-OP', 'OP', 'EX', 'L', '데뷔', '미승리'};
     for (final (index, row) in races.indexed) {
       if (row is! Map ||
           row['position'] != nativePlacings[index] ||

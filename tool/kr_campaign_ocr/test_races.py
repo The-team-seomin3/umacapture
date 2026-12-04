@@ -45,6 +45,29 @@ class RaceTests(TestCase):
         self.assertEqual(badge_grade(blue, "G1"), "G1")
         self.assertEqual(badge_grade(blue, "GIl"), "G1")
 
+    def test_badge_recovery_requires_matching_color_and_catalog(self):
+        for token, color, catalog, expected in (
+            ("GⅢl", (85, 200, 75), "grade_g3", "G3"),
+            ("Pre-OP", (0, 165, 255), "grade_other", "PRE-OP"),
+            ("[OP", (0, 165, 255), "grade_other", "OP"),
+        ):
+            with self.subTest(token=token):
+                crop = np.full((20, 50, 3), color, dtype=np.uint8)
+                self.assertEqual(badge_grade(crop, token, catalog), expected)
+                self.assertIsNone(badge_grade(crop, token))
+                self.assertIsNone(badge_grade(crop, token, "grade_g1"))
+                self.assertIsNone(badge_grade(self.frame[36:56, 45:99], token, catalog))
+
+    def test_retry_requires_unique_exact_g3_and_preserves_first_reading(self):
+        self.frame[35:60, 44:103] = (85, 200, 75)
+        for tags, expected in ((["grade_g3"], 0), (["grade_g1"], None), (["grade_g3"] * 2, None)):
+            with self.subTest(tags=tags):
+                entries = {s: (s + 1, "경주", tag, None) for s, tag in enumerate(tags)}
+                with mock.patch("races.race_catalog", return_value=(entries, {"경주": set(entries)})):
+                    batches = [[("경쥬", 1), ("G3", 1)], [("경주", 1)]]
+                    row = read_races(self.frame, self.rows, [], "", lambda crops: batches.pop(0))[0]
+                self.assertEqual((row["ocr_title"], row["ocr_title_retry"], row["title_sid"]), ("경쥬", "경주", expected))
+
     def test_missing_placing_is_not_interpreted_as_loss(self):
         with mock.patch("races.race_catalog", return_value=({}, {})), self.assertRaisesRegex(ValueError, "Incomplete"):
             read_races(self.frame, self.rows[:2], [], "", None)
