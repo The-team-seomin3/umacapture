@@ -127,7 +127,7 @@ These are CLI options; the Flutter settings and UI are unchanged.
 The KR record table shows Korean names in factor cells, factor selection and column tooltips.
 The shared statistics widget labels its four strategy slots 도주, 선행, 선입 and 추입.
 From the KR OCR home, choose **작전 채택률** to open this chart for stored records. Close it to return to the current OCR work.
-The cell's sort and CSV values still use the upstream labels. JSON, ZIP, stored records,
+The factor cell's sort and CSV values still use the upstream labels. JSON, ZIP, stored records,
 stars and user-entered titles retain their existing meanings.
 
 The table uses the KR Scout snapshot normalized on 2026-11-28 (source SHA-256
@@ -143,8 +143,33 @@ SID 0 maps to 코너 달인○. Recognition accuracy requires separate evidence.
 
 The KR app checks the installed recognizer revision and the exact factor metadata and
 label file digests. Other revisions retain the module labels. A missing display label
-uses the numeric ID. The original module files remain the source of export labels.
+uses the numeric ID. The original module files remain the source of factor export labels.
 
 To reproduce the checked-in table, run
 `python tool/kr_factor_ocr/display_names.py MODULE_DIR NORMALIZED_SCOUT_DB`
 and compare stdout with `lib/src/chara_detail/spec/kr_display_names.dart`.
+
+### Skills, characters and outfits
+
+The KR record table uses verified skill names in skill and difference columns, selectors
+and tooltips. Search accepts the Korean display name and upstream aliases. Skill CSV
+values and sorting use the original module data. The character column uses the same
+outfit and wearer name for the portrait tooltip and its CSV field. Choose UTF-8 with
+BOM when exporting Korean text for a spreadsheet.
+
+| Recognizer revision | Verified skills | Verified characters | Verified outfit + wearer names |
+| --- | ---: | ---: | ---: |
+| 2026-10-26 | No verified skill metadata | 125 / 135 | 230 / 272 |
+| 2026-11-16 | 1,581 / 1,946 | 125 / 136 | 230 / 274 |
+| 2026-11-30 | 1,581 / 1,963 | 125 / 136 | 230 / 276 |
+
+Skill and card GIDs must match unique rows in the same KR snapshot as the factor table.
+Character SIDs are linked through the wearer on a matched card; the relationship must
+be unique in both directions. Korean text and identical international titles are accepted.
+An unresolved outfit keeps the complete upstream label even when its wearer is known.
+A missing KR card in this snapshot does not establish the Korean server release date.
+
+The app checks the revision and label digest plus the metadata digests for each group
+before using the generated names. Unrecognized modules use upstream names. To reproduce
+the tables, run `python tool/kr_factor_ocr/game_display_names.py MODULE_DIR NORMALIZED_SCOUT_DB`
+with either November module and compare stdout with `lib/src/chara_detail/spec/kr_game_names.dart`.

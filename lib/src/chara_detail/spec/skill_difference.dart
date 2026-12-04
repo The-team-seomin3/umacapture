@@ -163,8 +163,8 @@ class SkillDifferenceColumnSpec extends ColumnSpec<List<Skill>>
       return "Any";
     }
     const sep = "\n";
-    final labels = ref.read(labelMapProvider)[labelKey]!;
-    final names = ids.map((e) => labels.getOrNull(e) ?? e.toString()).toList();
+    final labels = ref.watch(skillDisplayLabelsProvider);
+    final names = ids.map((id) => moduleDisplayLabel(labels, id)).toList();
     const limit = 30;
     final ellipsis = names.length > limit ? "$sep- ${names.length - limit} more" : "";
     return "${names.partial(0, limit).join(sep)}$ellipsis";
@@ -324,14 +324,14 @@ class _SkillDifferenceCells implements DifferenceCells<List<Skill>> {
     final labels = inputs.labels;
     final order = inputs.order;
     // A skill id beyond a lagging module label list degrades to the raw id for that cell.
-    String nameOf(int id) => labels.getOrNull(id) ?? id.toString();
-    final placeholders = DifferencePlaceholders.of(tally, order, (id) => ItemText(nameOf(id)));
+    ItemText displayText(int id) => ItemText(moduleDisplayLabel(inputs.displayLabels ?? labels, id));
+    final placeholders = DifferencePlaceholders.of(tally, order, displayText);
     return CellBuilder((value) {
       final skills = order.sort(spec.heldSkills(inputs.query, value), (e) => e.id);
-      final names = skills.map((e) => nameOf(e.id)).toList();
+      final names = [for (final skill in skills) labels.getOrNull(skill.id) ?? skill.id.toString()];
       final strengths = heldItemStrengths(value);
       final own = [
-        for (final (i, skill) in skills.indexed) OwnItem(skill.id, ItemText(names[i]), strength: strengths[skill.id]!),
+        for (final skill in skills) OwnItem(skill.id, displayText(skill.id), strength: strengths[skill.id]!),
       ];
       final data = ItemCellData.difference(
         own,

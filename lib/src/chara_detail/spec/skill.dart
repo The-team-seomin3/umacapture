@@ -175,7 +175,8 @@ mixin SkillItemsColumnSpec on ItemColumnSpec<List<Skill>> {
     return ItemCellInputs(
       query: query,
       order: ItemOrder(query: query, masterRank: ref.watch(skillMasterRankProvider)),
-      labels: ref.watch(labelMapProvider)[labelKey]!,
+      labels: ref.watch(labelMapProvider)[labelKey] ?? const [],
+      displayLabels: ref.watch(skillDisplayLabelsProvider),
     );
   }
 
@@ -377,12 +378,13 @@ class SkillColumnSpec extends ColumnSpec<List<Skill>>
 
   TrinaCell _cell(ItemCellInputs inputs, AggregateSkillPredicate predicate, List<Skill> value) {
     final labels = inputs.labels;
+    final displayLabels = inputs.displayLabels ?? labels;
     final order = inputs.order;
     final foundSkills = order.sort(heldSkills(inputs.query, value), (e) => e.id);
     // A skill id beyond a lagging module label list would throw out of a cell into _buildGrid and
     // blank every column; degrade to the raw id for that cell instead.
-    String nameOf(int id) => labels.getOrNull(id) ?? id.toString();
-    final skillNames = foundSkills.map((e) => nameOf(e.id)).toList();
+    final skillNames = [for (final skill in foundSkills) labels.getOrNull(skill.id) ?? skill.id.toString()];
+    ItemText displayText(int id) => ItemText(moduleDisplayLabel(displayLabels, id));
     // The value (sorting) and the CSV do not depend on whether missing items are marked.
     final csv = const CsvEncoder().convert([skillNames]);
     final cellValue = notatesValueOnly ? foundSkills.length.toString().padLeft(3, "0") : skillNames.join(", ");
@@ -390,10 +392,10 @@ class SkillColumnSpec extends ColumnSpec<List<Skill>>
     // While marking missing skills the count is drawn as the names, since a red mark belongs to an item.
     // A skill has no per-item threshold: holding a queried skill is meeting it.
     final own = [
-      for (final (i, skill) in foundSkills.indexed)
+      for (final skill in foundSkills)
         OwnItem(
           skill.id,
-          ItemText(skillNames[i]),
+          displayText(skill.id),
           meetsQuery: predicate.query.contains(skill.id) ? true : null,
           strength: 1,
         ),
@@ -402,7 +404,7 @@ class SkillColumnSpec extends ColumnSpec<List<Skill>>
         ? ItemCellData(items: const [], summary: foundSkills.length.toString(), csv: csv)
         : ItemCellData(
             items: marksMissing
-                ? missingMarkedItems(own, predicate.query, (id) => ItemText(nameOf(id)), order)
+                ? missingMarkedItems(own, predicate.query, displayText, order)
                 : [for (final item in own) CellItem(item.text, ItemState.normal)],
             csv: csv,
           );
@@ -429,8 +431,8 @@ class SkillColumnSpec extends ColumnSpec<List<Skill>>
       }
     }
 
-    final labels = ref.read(labelMapProvider)[labelKey]!;
-    final skills = predicate.query.map((e) => labels.getOrNull(e) ?? e.toString()).toList();
+    final labels = ref.watch(skillDisplayLabelsProvider);
+    final skills = predicate.query.map((id) => moduleDisplayLabel(labels, id)).toList();
     const limit = 30;
     final ellipsis = skills.length > limit ? "$sep- ${skills.length - limit} more" : "";
     return "${skills.partial(0, limit).join(sep)}$ellipsis$modeText";
@@ -510,7 +512,7 @@ class SkillSelectionGroup extends ConsumerStatefulWidget {
 class _SkillSelectionGroupState extends ConsumerState<SkillSelectionGroup> {
   String textQuery = "";
 
-  List<SkillInfo> _watchCandidateSkills(String specId) {
+  List<SkillInfo> _watchCandidateSkills(String specId, List<String>? displayLabels) {
     final spec = _selectionSpecProvider.watch(ref, specId);
     final info = ref.watch(spec.showAvailableOnly ? availableSkillInfoProvider : skillInfoProvider);
     final selected = ref.watch(_selectedTagsProvider(specId)).toSet();
@@ -520,7 +522,10 @@ class _SkillSelectionGroupState extends ConsumerState<SkillSelectionGroup> {
     } else {
       return info.where((skill) {
         final tagContains = skill.tags.containsAll(selected);
-        final queryContains = skill.names.any((name) => name.toLowerCase().contains(normalizedQuery));
+        final queryContains =
+            skill.names.any((name) => name.toLowerCase().contains(normalizedQuery)) ||
+            (displayLabels != null &&
+                moduleDisplayLabel(displayLabels, skill.sid).toLowerCase().contains(normalizedQuery));
         return tagContains && queryContains;
       }).toList();
     }
@@ -558,10 +563,12 @@ class _SkillSelectionGroupState extends ConsumerState<SkillSelectionGroup> {
 
   Widget selectorWidget(BuildContext context) {
     final selected = _selectionSpecProvider.watch(ref, widget.specId).selectedSkillIds.toSet();
-    final candidates = _watchCandidateSkills(widget.specId);
+    final displayLabels = ref.watch(krSkillNamesEnabledProvider) ? ref.watch(skillDisplayLabelsProvider) : null;
+    final candidates = _watchCandidateSkills(widget.specId, displayLabels);
     return SelectorWidget<SkillInfo>(
       description: Text("$tr_skill.selection.description".tr()),
       candidates: candidates,
+      displayLabels: displayLabels,
       selected: selected,
       onSelected: (newSelected) {
         _selectionSpecProvider.update(ref, widget.specId, (spec) => spec.withSkillSelection(ids: newSelected));

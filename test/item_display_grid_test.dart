@@ -226,6 +226,7 @@ _Built _build(
   List<int> factorMaster = _idOrder,
   Map<int, Set<String>> skillTags = const {},
   bool korean = false,
+  List<String>? skillDisplayLabels,
 }) {
   final container = ProviderContainer(
     overrides: [
@@ -233,6 +234,7 @@ _Built _build(
       currentColumnSpecsProvider.overrideWithValue(specs),
       labelMapProvider.overrideWithValue(_labels),
       krDisplayEnabledProvider.overrideWithValue(korean),
+      if (skillDisplayLabels != null) skillDisplayLabelsProvider.overrideWithValue(skillDisplayLabels),
       skillInfoProvider.overrideWithValue([
         for (final (i, sid) in skillMaster.indexed) _skillInfo(sid, i * 10, tags: skillTags[sid] ?? const {}),
       ]),
@@ -246,6 +248,74 @@ _Built _build(
 
 void main() {
   setUpAll(initializeMappers);
+
+  testWidgets('skill selector searches Korean and upstream names and retains selected SID', (tester) async {
+    loadAppTranslations();
+    final spec = _skill(
+      's',
+      query: {0},
+    ).copyWith(showAvailableOnly: false, hiddenElements: {SkillDialogElements.selectionTags});
+    final container = ProviderContainer(
+      overrides: [
+        specCloneProvider('s').overrideWithBuild((ref, notifier) => spec),
+        krSkillNamesEnabledProvider.overrideWithValue(true),
+        skillDisplayLabelsProvider.overrideWithValue(['코너 달인', 'S1']),
+        labelMapProvider.overrideWithValue(_labels),
+        skillInfoProvider.overrideWithValue([
+          SkillInfo(0, 0, ['S0', 'Original alias'], [''], const {}),
+          _skillInfo(1, 1),
+        ]),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: SkillSelectionGroup(specId: 's')),
+          ),
+        ),
+      ),
+    );
+    final ref = container.read(containerRefProvider);
+    expect(spec.tooltip(ref), contains('코너 달인'));
+    expect(_skillDiff('d', query: {0}).tooltip(ref), contains('코너 달인'));
+    expect(find.widgetWithText(FilterChip, 'S1'), findsOneWidget);
+    for (final term in ['코너', 's0', 'alias']) {
+      await tester.enterText(find.byType(TextField), term);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(find.widgetWithText(FilterChip, '코너 달인')).selected, isTrue);
+      expect(find.byType(FilterChip), findsOneWidget);
+    }
+  });
+
+  test('skill cells project names for held and missing skills while preserving upstream grid and CSV values', () {
+    final records = [
+      _rec('a', skills: [0, 1, 999]),
+      _rec('b', skills: [0]),
+    ];
+    final specs = [
+      _skill('normal'),
+      _skill('marked', query: {0, 1}, unmetRows: UnmetRows.markMissing),
+      _skillDiff('diff', query: {0, 1}),
+      _skill('count', notation: SkillNotationMode.count),
+    ];
+    final upstream = _build(records, specs);
+    final korean = _build(records, specs, skillDisplayLabels: ['코너 달인', '직선 달인']);
+    expect(korean.items('a', 'normal'), [('코너 달인', _normal), ('직선 달인', _normal), ('999', _normal)]);
+    expect(korean.items('b', 'marked'), [('코너 달인', _met), ('직선 달인', _missing)]);
+    expect(korean.items('b', 'diff'), [('코너 달인', _common), ('직선 달인', _partialMissing)]);
+    expect(korean.data('a', 'count').summary, '3');
+    for (final spec in specs) {
+      for (final record in records) {
+        expect(korean.cell(record.id, spec.id).value, upstream.cell(record.id, spec.id).value);
+        expect(korean.data(record.id, spec.id).csv, upstream.data(record.id, spec.id).csv);
+        expect(korean.data(record.id, spec.id).csv, contains('S0'));
+      }
+    }
+  });
 
   testWidgets('factor selector and column tooltip resolve names without changing the selected SID', (tester) async {
     loadAppTranslations();

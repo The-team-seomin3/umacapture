@@ -225,17 +225,19 @@ class _RankingIcon extends StatelessWidget {
   final Widget icon;
   final bool isFriend;
 
-  const _RankingIcon({required this.icon, required this.isFriend});
+  final String? name;
+
+  const _RankingIcon({required this.icon, required this.isFriend, this.name});
 
   @override
   Widget build(BuildContext context) {
-    if (!isFriend) {
-      return icon;
-    }
-    return SizedBox.square(
-      dimension: _rankingIconSize,
-      child: FriendMarkedIcon(icon: icon),
-    );
+    final image = isFriend
+        ? SizedBox.square(
+            dimension: _rankingIconSize,
+            child: FriendMarkedIcon(icon: icon),
+          )
+        : icon;
+    return name == null ? image : Tooltip(message: name, child: image);
   }
 }
 
@@ -488,6 +490,7 @@ class _MostFrequentCharacterStatisticWidgetState extends ConsumerState<MostFrequ
                   ),
                 ),
                 isFriend: entry.$2.first.isFriend,
+                name: ref.watch(characterDisplayNamesProvider)[entry.$2.first.trainee.character],
               ),
               value: entry.$2.length.toNumberString(),
               secondary: null,
@@ -589,6 +592,9 @@ Map<int, int> _factorCounts(List<CharaDetailRecord> records) {
 }
 
 String _skillLabelOf(WidgetRef ref, int sid) {
+  if (ref.watch(krSkillNamesEnabledProvider)) {
+    return moduleDisplayLabel(ref.watch(skillDisplayLabelsProvider), sid);
+  }
   return ref.watch(skillInfoProvider).firstWhereOrNull((info) => info.sid == sid)?.label ?? "?";
 }
 
