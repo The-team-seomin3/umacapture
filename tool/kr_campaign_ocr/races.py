@@ -61,6 +61,36 @@ def text_line(crop):
     return crop[:, max(0, cols[0] - 2):cols[-1] + 3]
 
 
+def cherry_title_pixels(crop):
+    """Check the distinguishing final ㅈ in 벚 at the retained campaign text scale."""
+    # Isolate the three syllables from dark type on the white title background.
+    ink = crop.mean(axis=2) < 155
+    columns = np.flatnonzero(ink.any(axis=0))
+    glyphs = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
+    if len(glyphs) != 3 or any(not 11 <= len(cols) <= 19 for cols in glyphs):
+        return False
+    first = ink[:, glyphs[0]]
+    rows = np.flatnonzero(first.any(axis=1))
+    glyph = first[rows[0]:rows[-1] + 1]
+    h, w = glyph.shape
+    if not 14 <= h <= 20:
+        return False
+    # ㅈ has a horizontal cap, a narrow right-hand junction, then two feet.
+    # ㅅ lacks the cap and ㄹ ends in a continuous horizontal stroke.
+    cap_rows = glyph[h // 2:3 * h // 4]
+    for offset, row in enumerate(cap_rows):
+        if not row[w // 4:3 * w // 4 + 1].all():
+            continue
+        below = glyph[h // 2 + offset + 1:]
+        neck = below[:, :w // 2].sum(axis=1) == 0
+        neck &= below[:, w // 2:].any(axis=1)
+        feet = below[:, :w // 3].any(axis=1) & below[:, -w // 4:].any(axis=1)
+        feet &= ~below[:, w // 2]
+        if any(feet[n + 1:].any() for n in np.flatnonzero(neck)):
+            return True
+    return False
+
+
 def badge_fill(crop):
     pixels = crop.astype(np.int16)
     vivid = pixels.max(axis=2) - pixels.min(axis=2) > 75
@@ -150,6 +180,12 @@ def read_races(image, predictions, race_info, master_path, ocr):
                   "candidate_sids": valid, "title_sid": None, "title_gid": None,
                   "name_ko": next(iter(matched_names)) if len(matched_names) == 1 else None,
                   "status": "unresolved"}
+        if grade == "G1" and not candidates and key(text) in {"벗꽃상", "벌꽃상"}:
+            matches = by_name.get(key("벚꽃상"), ())
+            if len(matches) == 1 and cherry_title_pixels(names[i]):
+                sid = next(iter(matches))
+                if entries[sid][1:3] == ("벚꽃상", "grade_g1"):
+                    result.update(candidate_sids=[sid], name_ko="벚꽃상", title_evidence="final_jieut_in_title_crop")
         results.append(result)
         if len(valid) > 1 and all(entries[s][3] for s in valid):
             pending.append(i)
