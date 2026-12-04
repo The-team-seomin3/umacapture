@@ -1081,8 +1081,7 @@ Grid _buildGrid(
   final displaySpecs = flattenForest(specList);
 
   final campaignColumns = <String, CampaignGridColumn>{
-    for (final spec in displaySpecs)
-      if (CampaignGridColumn.forSpec(ref, spec) case final column?) spec.id: column,
+    for (final spec in displaySpecs) spec.id: ?CampaignGridColumn.forSpec(ref, spec),
   };
 
   // Parse each leaf spec exactly once. Container columns have no value of their
