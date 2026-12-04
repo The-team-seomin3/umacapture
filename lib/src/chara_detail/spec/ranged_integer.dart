@@ -7,8 +7,8 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/parser.dart';
-import '/src/chara_detail/storage.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
@@ -193,10 +193,9 @@ class _RangedIntegerSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spec = _clonedSpecProvider.watch(ref, specId);
-    final records = ref.watch(charaDetailRecordStorageProvider);
     // Drop the "no value" sentinel (inheritance-only evaluation) so the slider's
     // minimum is a real value rather than -1. Inert for parsers that never emit it.
-    final values = spec.parse(ref.base, records).where((e) => e != evaluationValueAbsent).toList();
+    final values = campaignFilterValues(ref.base, spec).where((e) => e != evaluationValueAbsent).toList();
     final range = values.isEmpty ? Range<double>(min: 0, max: 0) : values.range().toDouble();
     return FormGroup(
       title: Text("$tr_ranged_integer.range.label".tr()),

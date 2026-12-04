@@ -1,0 +1,131 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:umacapture/src/core/campaign_queue.dart';
+import 'package:umacapture/src/gui/kr_factor_workflow.dart';
+
+class _Queue extends CampaignQueue {
+  int scans = 0;
+  int cancels = 0;
+  final batches = <(List<String>, bool)>[];
+  Map<String, String>? saved;
+
+  @override
+  CampaignQueueState build() => CampaignQueueState(
+    entries: {
+      for (final (shelf, id, known, status) in [
+        ('active', 'known', true, 'eligible'),
+        ('archive', 'legacy', false, 'eligible'),
+        ('active', 'absent', true, 'missing'),
+        ('active', 'working', true, 'queued'),
+      ])
+        '$shelf/$id': CampaignQueueEntry(
+          id: id,
+          shelf: shelf,
+          knownKr: known,
+          eligible: status == 'eligible',
+          status: status,
+          detail: status == 'missing' ? 'campaign.png' : '',
+        ),
+    },
+  );
+
+  @override
+  Future<void> inventory() async {
+    scans++;
+  }
+
+  @override
+  Future<void> enqueue(Iterable<String> keys, {required bool confirmKorean}) async {
+    batches.add((keys.toList(), confirmKorean));
+  }
+
+  @override
+  Future<void> cancelPending() async {
+    cancels++;
+  }
+
+  @override
+  Future<void> configure(Map<String, String> config) async {
+    saved = config;
+  }
+}
+
+Future<void> _open(WidgetTester tester, _Queue queue) async {
+  tester.view.physicalSize = const Size(1100, 850);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [campaignQueueProvider.overrideWith(() => queue)],
+      child: const MaterialApp(
+        home: Scaffold(body: KrFactorWorkflowPanel(dataRoot: '/kr-root', loadSettings: false)),
+      ),
+    ),
+  );
+  await tester.tap(find.text('전당 기록 보정'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('inventory limits bulk processing to known KR and confirms individually selected legacy records', (
+    tester,
+  ) async {
+    final queue = _Queue();
+    await _open(tester, queue);
+    expect(queue.scans, 1);
+    expect(find.textContaining('campaign.png'), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('active/absent'))).onChanged, isNull);
+    await tester.tap(find.text('확인된 KR 기록 모두 처리 (1)'));
+    await tester.pumpAndSettle();
+    expect(queue.batches.single.$1, ['active/known']);
+    expect(queue.batches.single.$2, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('archive/legacy')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('선택한 기록 처리 (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('돌아가기'));
+    await tester.pumpAndSettle();
+    expect(queue.batches.length, 1);
+
+    await tester.tap(find.text('선택한 기록 처리 (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('한국어 캡처로 확인'));
+    await tester.pumpAndSettle();
+    expect(queue.batches.last.$1, ['archive/legacy']);
+    expect(queue.batches.last.$2, isTrue);
+    await tester.tap(find.text('대기 작업 취소'));
+    await tester.pumpAndSettle();
+    expect(queue.cancels, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('campaign settings store their own raw master and SHA and refresh the inventory', (tester) async {
+    final queue = _Queue();
+    await _open(tester, queue);
+    await tester.tap(find.text('보정 설정'));
+    await tester.pumpAndSettle();
+    final values = {
+      'python': '/bin/python',
+      'master': '/private/master.mdb',
+      'master_sha256': '0' * 64,
+      'model': '/model.onnx',
+      'config': '/reference/recognizer.json',
+      'module': '/capture/module',
+    };
+    for (final entry in values.entries) {
+      final field = find.byKey(ValueKey('campaign-${entry.key}'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, entry.value);
+    }
+    final save = find.text('보정 설정 저장');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(queue.saved, values);
+    expect(queue.scans, 2);
+    expect(tester.takeException(), isNull);
+  });
+}

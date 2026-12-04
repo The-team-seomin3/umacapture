@@ -141,6 +141,9 @@ bool longReadHoldCovers(StorageHold hold, PathEntity target) {
 /// member owes is its own identity, stated once and completely enough that
 /// somebody wiring the next operation can tell whether it is already below.
 enum LongReadKind {
+  /// KR campaign OCR holds its source record and reference files while reading them.
+  campaign,
+
   /// Bundling a storage folder into a zip. Reads only.
   zip,
 

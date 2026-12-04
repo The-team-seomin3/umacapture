@@ -1,0 +1,172 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:trina_grid/trina_grid.dart';
+
+import '/src/chara_detail/campaign_projection.dart';
+import '/src/chara_detail/chara_detail_record.dart';
+import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/datetime.dart';
+import '/src/chara_detail/spec/parser.dart';
+import '/src/chara_detail/spec/race_grade.dart';
+import '/src/chara_detail/spec/ranged_integer.dart';
+import '/src/chara_detail/spec/simple_label.dart';
+import '/src/chara_detail/storage.dart';
+import '/src/core/app_variant.dart';
+import '/src/core/campaign_queue.dart';
+import '/src/core/utils.dart';
+
+/// Grid-only projection: stored records and the original cell's export remain native.
+class CampaignGridColumn {
+  final Map<String, CampaignProjection> projections;
+  final Object? Function(CampaignProjection) read;
+  final bool unrestricted;
+  final bool numeric;
+  final bool date;
+
+  const CampaignGridColumn._(this.projections, this.read, this.unrestricted, {this.numeric = false, this.date = false});
+
+  static CampaignGridColumn? forSpec(RefBase ref, ColumnSpec spec) {
+    if (!isKoreanFactorApp || kIsWeb) return null;
+    Map<String, CampaignProjection> projections() => ref.watch(campaignProjectionsProvider);
+    return switch (spec) {
+      RangedIntegerColumnSpec(parser: FansParser(), :final predicate) => CampaignGridColumn._(
+        projections(),
+        (p) => p.fans,
+        predicate.min == null && predicate.max == null,
+        numeric: true,
+      ),
+      SimpleLabelColumnSpec(parser: CampaignScenarioParser(), :final predicate) => CampaignGridColumn._(
+        projections(),
+        (p) => p.scenarioSid,
+        predicate.rejects.isEmpty,
+      ),
+      DateTimeColumnSpec(parser: TrainedDateParser(), :final predicate) => CampaignGridColumn._(
+        projections(),
+        (p) => p.trainedDate,
+        predicate.min == null && predicate.max == null,
+        date: true,
+      ),
+      RaceGradeWinningCountColumnSpec(grade: 'grade_g1', :final selection, :final predicate) => CampaignGridColumn._(
+        projections(),
+        (p) => p.countG1(selection),
+        predicate.min == null && predicate.max == null,
+        numeric: true,
+      ),
+      _ => null,
+    };
+  }
+
+  bool _missingNativeDate(CharaDetailRecord record) =>
+      date && DateTime.tryParse(record.trainedDate.replaceAll('/', '-')) == null;
+
+  /// Use the spec's own evaluator for known values (including zero). An unknown
+  /// value passes an unfiltered column, but cannot satisfy a value restriction.
+  List<bool> evaluate(RefBase ref, ColumnSpec spec, List<CharaDetailRecord> records, List native) {
+    final effective = native.toList();
+    final unknown = <int>[];
+    for (final (index, record) in records.indexed) {
+      final projection = projections[record.id];
+      if (projection == null) {
+        if (_missingNativeDate(record)) unknown.add(index);
+        continue;
+      }
+      final value = read(projection);
+      if (value == null) {
+        unknown.add(index);
+      } else {
+        effective[index] = value;
+      }
+    }
+    final result = spec.evaluate(ref, effective);
+    for (final index in unknown) {
+      result[index] = unrestricted;
+    }
+    return result;
+  }
+
+  TrinaCell cell(CharaDetailRecord record, TrinaCell native) {
+    final original = native.getUserData<CellData>()!;
+    final projection = projections[record.id];
+    final value = projection != null
+        ? read(projection)
+        : _missingNativeDate(record)
+        ? null
+        : native.value;
+    final display = switch (value) {
+      null => '미확인',
+      int n when numeric => n.toNumberString(),
+      DateTime day => day.toDateString(),
+      _ => projection?.scenarioLabel ?? value.toString(),
+    };
+    final sortValue = numeric
+        ? value ?? -1
+        : value == null
+        ? ''
+        : display;
+    return TrinaCell(value: sortValue)..setUserData(
+      CampaignGridCellData(
+        display,
+        projection == null
+            ? '원본 기록'
+            : value == null
+            ? '한국어 보정 미확인'
+            : '한국어 보정 결과',
+        original.csv,
+      ),
+    );
+  }
+
+  static Widget render(TrinaColumnRendererContext context) {
+    final data = context.cell.getUserData<CampaignGridCellData>()!;
+    return Tooltip(
+      message: data.source,
+      child: CellText(data.display, textAlign: TextAlign.center),
+    );
+  }
+}
+
+class CampaignGridCellData implements DisplayTextCellData {
+  @override
+  final String display;
+  final String source;
+  @override
+  final String csv;
+  const CampaignGridCellData(this.display, this.source, this.csv);
+
+  @override
+  Object get paintState => (display, source, csv);
+
+  @override
+  CellSelectedCallback? get onSelected => null;
+}
+
+/// Filter editors derive their bounds from the same known values as the grid.
+/// The caller chooses the existing no-values behavior when every value is pending.
+List<T> campaignFilterValues<T>(RefBase ref, ColumnSpec<T> spec) {
+  final column = CampaignGridColumn.forSpec(ref, spec);
+  final records = ref.watch(column == null ? charaDetailRecordStorageProvider : displayedRecordsProvider);
+  final native = spec.parse(ref, records);
+  if (column == null) return native;
+  final values = <T>[];
+  for (final (index, record) in records.indexed) {
+    final projection = column.projections[record.id];
+    if (projection != null) {
+      final value = column.read(projection);
+      if (value is T) values.add(value);
+    } else if (!column._missingNativeDate(record)) {
+      values.add(native[index]);
+    }
+  }
+  return values;
+}
+
+/// Use verified labels for the same bound scenario SIDs the predicate accepts.
+List<String> campaignScenarioOptions(RefBase ref, SimpleLabelColumnSpec spec, List<String> labels) {
+  final column = CampaignGridColumn.forSpec(ref, spec);
+  if (column == null) return labels;
+  final bySid = {
+    for (final p in column.projections.values)
+      if (p.scenarioSid != null && p.scenarioLabel != null) p.scenarioSid!: p.scenarioLabel!,
+  };
+  return [for (final (sid, label) in labels.indexed) bySid[sid] ?? label];
+}

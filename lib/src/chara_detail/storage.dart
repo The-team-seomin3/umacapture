@@ -14,6 +14,8 @@ import '/src/chara_detail/image_converter.dart';
 import '/src/chara_detail/inheritance.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/core/clipboard_alt.dart';
+import '/src/core/app_variant.dart';
+import '/src/core/campaign_queue.dart';
 import '/src/core/fs/record_mutation_lock.dart';
 import '/src/core/fs/record_recovery_gate.dart';
 import '/src/core/fs/record_loader.dart' as record_loader;
@@ -1200,9 +1202,21 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
         // The origin rides the event rather than being read back from the import's state here: the
         // two agree only while this callback is synchronous, and pinning the decision to the record
         // means it stays right if it ever is not. See [CharaDetailRecordCapturedEvent].
-        next.whenData((e) => addFromFile(e.id, notifyDuplicate: !e.fromVideoImport, effects: _captureArrivalEffects()));
+        next.whenData(
+          (e) => addFromFile(
+            e.id,
+            liveCapture: !e.fromVideoImport,
+            notifyDuplicate: !e.fromVideoImport,
+            effects: _captureArrivalEffects(),
+          ),
+        );
       });
       _scheduleRetainedCaptureDrain();
+      if (isKoreanFactorApp) {
+        scheduleMicrotask(() {
+          if (ref.mounted) startCampaignQueue(ref);
+        });
+      }
     }
     _checkRecordVersion(records);
     return records;
@@ -1242,7 +1256,12 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
         // gap the marker exists to survive.
         for (final (:id, :fromVideoImport) in capturedRecordRetention.pendingEvents) {
           try {
-            addFromFile(id, notifyDuplicate: !fromVideoImport, effects: _captureArrivalEffects());
+            addFromFile(
+              id,
+              liveCapture: !fromVideoImport,
+              notifyDuplicate: !fromVideoImport,
+              effects: _captureArrivalEffects(),
+            );
           } catch (error, stackTrace) {
             logger.e("Failed to ingest the retained captured record $id.", error, stackTrace);
           }
@@ -1479,7 +1498,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
   /// attempt the record belongs to; see [_reportRejectedDuplicate]).
   ///
   /// Defaulted to true, so every caller that does not know about imports keeps a live capture's cue.
-  void add(CharaDetailRecord record, {bool notifyDuplicate = true}) {
+  bool add(CharaDetailRecord record, {bool notifyDuplicate = true}) {
     final plan = _resolveAddition(record);
     if (plan.duplicatedId != null) {
       // A directory named by an id the store already holds is that stored
@@ -1489,7 +1508,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
         _discardRejectedDuplicateSync(rootDirectory / discardableId);
       }
       _reportRejectedDuplicate(record.id, plan.duplicatedId, notifyDuplicate: notifyDuplicate);
-      return;
+      return false;
     }
 
     for (final updated in plan.activePersists) {
@@ -1505,6 +1524,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
 
     _surfaceInheritance(plan.resolution!);
     _warnIfCandidateSetIncomplete();
+    return true;
   }
 
   /// Asynchronous, web-safe counterpart of [addFromFile] for the video import.
@@ -1922,11 +1942,19 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
   /// [effects] is applied to `<id>`'s directory once the id is handled: a known id's arrival
   /// replaces that record's files in place (see [duplicateCharaIdIn]), so the pictures cached by its
   /// paths are as stale as the storage view's totals.
-  void addFromFile(String id, {bool notifyDuplicate = true, required RecordWriteEffects effects}) {
+  void addFromFile(
+    String id, {
+    bool liveCapture = false,
+    bool notifyDuplicate = true,
+    required RecordWriteEffects effects,
+  }) {
     final result = CharaDetailRecord.load(rootDirectory / id);
     switch (result) {
       case RecordLoaded(:final record):
-        add(record, notifyDuplicate: notifyDuplicate);
+        final admitted = add(record, notifyDuplicate: notifyDuplicate);
+        if (admitted && liveCapture && isKoreanFactorApp && !record.isInheritanceOnly) {
+          admitCampaignCapture(ref, record.id, record.metadata.capturedDate);
+        }
       case RecordQuarantined():
         _surfaceQuarantines(ref, [result]);
     }

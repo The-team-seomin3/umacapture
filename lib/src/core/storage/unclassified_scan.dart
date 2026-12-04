@@ -26,6 +26,7 @@ List<DirectoryPath> unclassifiedScanRoots(PathInfo info) {
 /// the bootstrap, saved settings, review runs and reviewed outputs in place.
 List<PathEntity> krWorkflowPaths(PathInfo info, {required bool useKrDataRoot}) {
   final root = useKrDataRoot ? info.dataRoot : null;
+  final campaign = info.storageDir / krCampaignDirectoryName;
   return [
     info.supportDir.filePath(koreanBootstrapFileName),
     info.supportDir / koreanDefaultDataDirName,
@@ -33,6 +34,9 @@ List<PathEntity> krWorkflowPaths(PathInfo info, {required bool useKrDataRoot}) {
       root.filePath(krWorkflowSettingsFileName),
       root / krWorkflowRunsDirName,
       root / krWorkflowResultsDirName,
+      campaign,
+      campaign.filePath('queue.json'),
+      campaign / 'results',
     ],
   ];
 }

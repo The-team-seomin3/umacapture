@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '/const.dart';
 import '/src/core/kr_factor_workflow.dart';
 import '/src/core/providers.dart';
+import '/src/gui/kr_campaign_dialog.dart';
 
 class KoreanFactorWorkflowPage extends ConsumerWidget {
   const KoreanFactorWorkflowPage({super.key});
@@ -407,6 +408,32 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
             ),
           ),
         ]),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => KrCampaignDialog(
+                defaults: {
+                  'python': _fields['interpreter']!.text,
+                  'model': _fields['model']!.text,
+                  'module': p.join(widget.dataRoot, 'modules'),
+                  'config': p.join(
+                    p.dirname(Platform.resolvedExecutable),
+                    'data',
+                    'flutter_assets',
+                    'assets',
+                    'config',
+                    'chara_detail',
+                    'recognizer.json',
+                  ),
+                },
+              ),
+            ),
+            icon: const Icon(Icons.manage_history),
+            label: const Text('전당 기록 보정'),
+          ),
+        ),
         _section('1 · 로컬 입력과 경로', [
           for (final entry in labels.entries.where((e) => e.key != 'working_dir')) _pathField(entry),
           Wrap(

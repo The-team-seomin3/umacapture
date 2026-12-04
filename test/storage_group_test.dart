@@ -95,12 +95,23 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
   (file: 'kr_factor_workflow.dart', base: 'temporary', segment: 'request.json'),
   (file: 'kr_factor_workflow_io.dart', base: 'destination', segment: 'record-kr.json'),
   (file: 'kr_factor_workflow_io.dart', base: 'destination', segment: 'evidence'),
+  // A fresh attempt directory is allocated under the KR campaign results root.
+  (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'output'),
+  (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
 };
 
-// KR startup only inspects these JP paths to reject an overlapping root.
+// These reads inspect JP roots, packaged executables, or bound inputs and outputs.
 const readOnlyPathExemptions = {
   (file: 'bootstrap.dart', base: 'documentsDirectory', segment: 'umacapture'),
   (file: 'bootstrap.dart', base: 'supportDirectory', segment: 'umacapture'),
+  (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),
+  (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_campaign_ocr'),
+  (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_factor_ocr'),
+  (file: 'campaign_runtime_io.dart', base: 'output', segment: 'campaign-review.json'),
+  (file: 'campaign_runtime_io.dart', base: 'output', segment: 'record-kr-campaign.json'),
+  (file: 'campaign_runtime_io.dart', base: 'capture', segment: 'record.json'),
+  (file: 'campaign_runtime_io.dart', base: 'module', segment: 'race_title_info.json'),
+  (file: 'campaign_runtime_io.dart', base: 'module', segment: 'labels.json'),
 };
 
 /// Every directory name the app joins onto a path as a literal, with repeats —
@@ -762,6 +773,8 @@ void main() {
       write('elsewhere/$krWorkflowSettingsFileName');
       write('elsewhere/$krWorkflowRunsDirName/retained-review.json');
       write('elsewhere/$krWorkflowResultsDirName/record-kr.json');
+      write('elsewhere/storage/kr_campaign/queue.json');
+      write('elsewhere/storage/kr_campaign/results/retained-review.json');
       write('documents/$krWorkflowResultsDirName/unrelated.json');
 
       final paths = (await scanUnclassifiedEntries(info)).map((entry) => entry.entity.path).toSet();

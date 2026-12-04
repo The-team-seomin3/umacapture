@@ -478,7 +478,7 @@ Map<String, DirectoryPath> pathInfoDirectories(PathInfo info) => {
 /// group's directory really does sit strictly below it. A container that stopped
 /// containing a group would fail that check rather than quietly hide a group.
 const storageGroupContainerGetters = <String>{
-  // Holds `sound/` and `chara_detail/`, nothing else.
+  // Contains sound, character records, and the KR campaign queue and results.
   'storageDir',
   // Holds active / archive / quarantine / retired / metadata.
   'charaDetailDir',

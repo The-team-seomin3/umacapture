@@ -439,7 +439,10 @@ abstract class ColumnSpec<T> with ColumnSpecMappable<T> {
   /// Defaults to the trina-formatted cell value; specs whose renderer
   /// substitutes text (e.g. memo's null placeholder, the family-registration
   /// all-slots label) override this so the measured size matches what is shown.
-  String measuredText(TrinaCell? cell, String formatted) => formatted;
+  String measuredText(TrinaCell? cell, String formatted) {
+    final data = cell?.getUserData<Object>();
+    return data is DisplayTextCellData ? data.display : formatted;
+  }
 
   /// What the cell actually lays out, which the row-height pass and the
   /// column-width auto-fit measure. Defaults to [measuredText] as wrapping text;
@@ -2026,4 +2029,9 @@ abstract class CellData implements Exportable {
 abstract interface class RenderedCellData implements CellData {
   /// A value-comparable snapshot of everything the cell paints beyond its value.
   Object get paintState;
+}
+
+/// A text cell whose rendered label differs from its sorting key.
+abstract interface class DisplayTextCellData implements RenderedCellData {
+  String get display;
 }

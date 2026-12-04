@@ -1,0 +1,214 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:umacapture/src/core/campaign_runtime_io.dart';
+import 'package:umacapture/src/core/kr_factor_workflow.dart';
+
+/// Exercises the filesystem and persisted receipt with a small producer double.
+class _CampaignReader implements KrCommandTransport {
+  int calls = 0;
+  bool partial = false;
+  bool changeInput = false;
+  bool corruptBinding = false;
+  bool alterDerived = false;
+  bool changeCode = false;
+  int? forcedExit;
+
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  Future<KrProcessOutput> execute(String executable, List<String> arguments) async {
+    calls++;
+    String arg(String key) => arguments[arguments.indexOf('--$key') + 1];
+    final root = arg('capture');
+    final module = arg('module');
+    final reader = arguments[3];
+    final paths = {
+      for (final f in ['record.json', 'prediction.json', 'campaign.json', 'campaign.png']) f: p.join(root, f),
+      for (final f in ['labels.json', 'version_info.json', 'race_title_info.json']) f: p.join(module, f),
+      'config': arg('config'),
+      'master': arg('master'),
+      'model': arg('model'),
+      'scenario_aliases': p.join(p.dirname(reader), 'scenario_aliases.v1.json'),
+    };
+    final hashes = {for (final e in paths.entries) e.key: sha256.convert(File(e.value).readAsBytesSync()).toString()};
+    if (corruptBinding) hashes['model'] = 'incorrect';
+    final out = Directory(arg('output'))..createSync();
+    final report = <String, dynamic>{
+      'schema_version': 1,
+      'complete': !partial,
+      'fields': {
+        'fans': {'status': 'resolved', 'value': 0},
+        'scenario': {'status': 'resolved', 'value': 0},
+        'trained_date': {'status': partial ? 'unresolved' : 'resolved', 'value': partial ? null : '2026/12/01'},
+        'race_summary': {
+          'status': 'resolved',
+          'value': {'races': 0, 'wins': 0},
+        },
+      },
+      'races': [],
+      'race_summary_matches': true,
+      'known_g1_wins': 0,
+      'unclassified_wins': 0,
+      'g1_wins': 0,
+      'inputs_sha256': hashes,
+    };
+    if (!partial) {
+      final native = jsonDecode(File(paths['record.json']!).readAsStringSync()) as Map<String, dynamic>;
+      native['fans'] = 0;
+      native['scenario']['id'] = 0;
+      native['trained_date'] = '2026/12/01';
+      if (alterDerived) native['evaluation_value'] = 999;
+      final derived = File(p.join(out.path, 'record-kr-campaign.json'))..writeAsStringSync(jsonEncode(native));
+      report['derived_sha256'] = sha256.convert(derived.readAsBytesSync()).toString();
+    }
+    File(p.join(out.path, 'campaign-review.json')).writeAsStringSync(jsonEncode(report));
+    if (changeInput) File(paths['campaign.png']!).writeAsStringSync('replacement');
+    if (changeCode) File(p.join(p.dirname(reader), 'fields.py')).writeAsStringSync('new reader');
+    return (exitCode: forcedExit ?? (partial ? 2 : 0), stderr: '', stdout: '');
+  }
+}
+
+void main() {
+  late Directory root;
+  late String capture;
+  late String module;
+  late String cache;
+  late String reader;
+  late String master;
+  late String model;
+  late String config;
+  late _CampaignReader transport;
+  String write(String name, Object value) {
+    final file = File(p.join(root.path, name));
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(value is String ? value : jsonEncode(value));
+    return file.path;
+  }
+
+  CampaignRuntime runtime({String? cachePath, String? pin}) => CampaignRuntime(
+    python: 'local python',
+    reader: reader,
+    master: master,
+    masterSha256: pin ?? sha256.convert(utf8.encode('master')).toString(),
+    model: model,
+    module: module,
+    config: config,
+    cacheDirectory: cachePath ?? cache,
+    transport: transport,
+  );
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('campaign-runtime-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    transport = _CampaignReader();
+    capture = p.join(root.path, 'active', 'r');
+    module = p.join(root.path, 'modules');
+    cache = p.join(root.path, 'campaign-results');
+    reader = write('package/kr_campaign_ocr/kr_campaign.py', 'synthetic');
+    write('package/kr_campaign_ocr/fields.py', 'synthetic');
+    write('package/kr_campaign_ocr/races.py', 'synthetic');
+    write('package/kr_campaign_ocr/scenario_aliases.v1.json', {
+      'JP': ['한국어'],
+    });
+    write('package/kr_factor_ocr/kr_factor_ocr.py', 'synthetic');
+    model = write('model', 'model');
+    master = write('master', 'master');
+    config = write('config', 'config');
+    final version = {'region': 'JPN', 'recognizer_version': 'snapshot'};
+    write('modules/version_info.json', version);
+    write('modules/labels.json', {
+      'scenario.name': ['JP'],
+    });
+    write('modules/race_title_info.json', []);
+    write('active/r/record.json', {
+      'metadata': {
+        ...version,
+        'record_id': {'self': 'r'},
+        'record_type': 'Standard',
+      },
+      'races': [],
+      'fans': 22,
+      'scenario': {'id': 4},
+      'trained_date': '1999/12/31',
+      'evaluation_value': 123,
+    });
+    for (final f in ['campaign.png', 'campaign.json', 'prediction.json']) {
+      write('active/r/$f', 'synthetic');
+    }
+  });
+
+  test('complete and partial results survive restart; source record and confirmed zero survive both', () async {
+    final original = File(p.join(capture, 'record.json')).readAsStringSync();
+    for (final partial in [false, true]) {
+      transport.partial = partial;
+      write('active/r/campaign.png', 'input-$partial');
+      expect(await runtime().cached('r', capture), isNull);
+      final projection = await runtime().process('r', capture);
+      expect(projection.fans, 0);
+      expect(projection.g1Wins, 0);
+      expect(projection.scenarioLabel, '한국어');
+      expect(projection.trainedDate, partial ? null : DateTime(2026, 12, 1));
+      expect((await runtime().cached('r', capture))?.fans, 0);
+      expect((await runtime().process('r', capture)).g1Wins, 0);
+      expect(File(p.join(capture, 'record.json')).readAsStringSync(), original);
+    }
+    expect(transport.calls, 2);
+    transport.partial = false;
+    final retried = await runtime().process('r', capture, force: true);
+    expect(retried.complete, isTrue);
+    expect(transport.calls, 3);
+  });
+
+  test('changed model, reader or corrupted output invalidates the cache and can be retried', () async {
+    await runtime().process('r', capture);
+    write('model', 'changed');
+    expect(await runtime().cached('r', capture), isNull);
+    await runtime().process('r', capture);
+    write('package/kr_factor_ocr/kr_factor_ocr.py', 'changed code');
+    expect(await runtime().cached('r', capture), isNull);
+    await runtime().process('r', capture);
+    final pointer = Directory(cache).listSync().whereType<File>().single;
+    final current = jsonDecode(pointer.readAsStringSync())['attempt'] as String;
+    File(p.join(cache, current, 'output', 'campaign-review.json')).writeAsStringSync('{}');
+    expect(await runtime().cached('r', capture), isNull);
+    expect((await runtime().process('r', capture)).fans, 0);
+  });
+
+  test('rejects inconsistent bindings, output, status and in-flight input or package changes', () async {
+    for (final cause in ['binding', 'derived', 'exit', 'input', 'code']) {
+      transport = _CampaignReader()
+        ..corruptBinding = cause == 'binding'
+        ..alterDerived = cause == 'derived'
+        ..forcedExit = cause == 'exit' ? 2 : null
+        ..changeInput = cause == 'input'
+        ..changeCode = cause == 'code';
+      await expectLater(runtime().process('r', capture), throwsFormatException);
+      expect(await runtime().cached('r', capture), isNull);
+    }
+  });
+
+  test('preflight rejects a different record or module, inheritance, missing evidence and unsafe output', () async {
+    await expectLater(runtime().checkEligible('x', capture), throwsFormatException);
+    await expectLater(runtime(cachePath: p.join(capture, 'results')).process('r', capture), throwsFormatException);
+    expect(Directory(p.join(capture, 'results')).existsSync(), isFalse);
+    await expectLater(runtime(pin: '0' * 64).process('r', capture), throwsFormatException);
+    final native = jsonDecode(File(p.join(capture, 'record.json')).readAsStringSync());
+    for (final type in ['InheritanceOnly', 'FriendInheritance']) {
+      native['metadata']['record_type'] = type;
+      write('active/r/record.json', native);
+      await expectLater(runtime().checkEligible('r', capture), throwsFormatException);
+    }
+    native['metadata']['record_type'] = 'FriendStandard';
+    write('active/r/record.json', native);
+    write('modules/version_info.json', {'region': 'JPN', 'recognizer_version': 'other'});
+    await expectLater(runtime().checkEligible('r', capture), throwsFormatException);
+    File(p.join(capture, 'campaign.png')).deleteSync();
+    await expectLater(runtime().checkEligible('r', capture), throwsA(isA<FileSystemException>()));
+    expect(transport.calls, 0);
+  });
+}
