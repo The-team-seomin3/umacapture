@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/chara_detail/campaign_projection.dart';
+import '/src/chara_detail/numeric_projection.dart';
 
+final numericProjectionsProvider = Provider<Map<String, NumericProjection>>((ref) => const {});
 final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>((ref) => const {});
 
 void startCampaignQueue(Ref ref) {}

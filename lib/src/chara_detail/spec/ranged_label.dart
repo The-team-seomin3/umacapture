@@ -10,7 +10,7 @@ import '/src/chara_detail/spec/base.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/parser.dart';
 import '/src/chara_detail/spec/ranged_integer.dart';
-import '/src/chara_detail/storage.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
@@ -188,12 +188,11 @@ class _RangedLabelSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final spec = _clonedSpecProvider.watch(ref, specId);
     final labels = ref.watch(labelMapProvider)[spec.labelKey]!;
-    final records = ref.watch(charaDetailRecordStorageProvider);
     // Drop the "no value" sentinel (e.g. an inheritance-only record's absent rank)
     // before computing the range: it is not a valid label index, so leaving it in
     // would make range.min -1 and crash the slider formatter's `labels[-1]` lookup.
     // Inert for label columns that never emit it.
-    final values = spec.parse(ref.base, records).where((e) => e != evaluationValueAbsent).toList();
+    final values = campaignFilterValues(ref.base, spec).where((e) => e != evaluationValueAbsent).toList();
     final range = values.isEmpty ? Range<double>(min: 0, max: 0) : values.range().toDouble();
     return FormGroup(
       title: Text("$tr_ranged_label.range.label".tr()),

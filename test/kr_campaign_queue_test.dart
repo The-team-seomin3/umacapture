@@ -7,11 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
+import 'package:umacapture/src/chara_detail/numeric_projection.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/core/campaign_queue_io.dart';
 import 'package:umacapture/src/core/campaign_runtime_io.dart';
 import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/numeric_runtime_io.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
 import 'package:umacapture/src/core/platform_controller.dart';
@@ -27,6 +29,7 @@ final _refProvider = Provider<Ref>((ref) => ref);
 /// Leaves scheduling, metadata/provenance, the native capture event, storage
 /// admission and grid-facing publication live; only recognition is substituted.
 class _Runs {
+  final numericCalls = <(String, bool)>[];
   final calls = <String>[];
   final lookups = <String>[];
   final cache = <String, CampaignProjection>{};
@@ -93,6 +96,29 @@ class _Runtime extends CampaignRuntime {
     );
     runs.cache[id] = result;
     return result;
+  }
+}
+
+class _Numeric extends NumericRuntime {
+  _Numeric(NumericRuntime config, this.runs)
+    : super(python: config.python, reader: config.reader, model: config.model, cacheDirectory: config.cacheDirectory);
+  final _Runs runs;
+  @override
+  Future<void> checkEligible(String id, String captureDirectory, {String? expectedCapturedDate}) async {
+    if (!File(p.join(captureDirectory, 'skill.png')).existsSync()) throw const FileSystemException('missing skill.png');
+  }
+
+  @override
+  Future<NumericProjection> process(
+    String id,
+    String captureDirectory, {
+    bool force = false,
+    String? expectedCapturedDate,
+  }) async {
+    await checkEligible(id, captureDirectory);
+    runs.numericCalls.add((id, force));
+    final score = int.parse(await File(p.join(captureDirectory, 'skill.png')).readAsString());
+    return NumericProjection(score: score, speed: force ? 1 : null, stamina: 1, power: 1, guts: 1, intelligence: 1);
   }
 }
 
@@ -183,6 +209,7 @@ void main() {
         pathInfoLoader.overrideWith((ref) async => paths),
         moduleVersionLoader.overrideWith((ref) async => null),
         campaignRuntimeFactoryProvider.overrideWithValue((config) => _Runtime(config, runs)),
+        numericRuntimeFactoryProvider.overrideWithValue((config) => _Numeric(config, runs)),
         if (onScanned != null) charaDetailRecordStorageLoaderProvider.overrideWith(() => _Late(onScanned)),
       ],
     );
@@ -221,6 +248,7 @@ void main() {
     );
     expect(store.state.entries, isEmpty);
     expect(store.container.read(campaignProjectionsProvider), isEmpty);
+    expect(store.container.read(numericProjectionsProvider), isEmpty);
     expect(runs.calls, isEmpty);
   }, skip: isKoreanFactorApp);
 
@@ -255,9 +283,10 @@ void main() {
       write('fresh', 6);
       store.finish('fresh');
       await waitFor(
-        () => store.state.entries['active/fresh']?.status == 'current',
+        () => store.state.entries['active/fresh']?.numeric.status == 'missing',
         'admitted capture reached projected grid values',
       );
+      expect(store.state.entries['active/fresh']?.status, 'current');
       expect(store.container.read(campaignProjectionsProvider)['fresh']!.g1Wins, 0);
       expect(runs.calls, ['replay', 'fresh']);
       expect(store.state.entries.keys, unorderedEquals(['active/replay', 'active/fresh']));
@@ -273,6 +302,41 @@ void main() {
       expect(next.container.read(campaignProjectionsProvider)['fresh']!.scenarioLabel, '무인도');
       expect(runs.calls, ['replay', 'fresh']);
       expect(File(p.join(paths.charaDetailActiveDir.path, 'fresh', 'record.json')).readAsBytesSync(), original);
+    },
+    skip: !isKoreanFactorApp,
+  );
+
+  test(
+    'numeric-only inventory, explicit KR origin, partial retry and changed evidence reach the active shelf',
+    () async {
+      write('legacy', 8);
+      final skill = File(p.join(paths.charaDetailActiveDir.path, 'legacy', 'skill.png'))..writeAsStringSync('123');
+      final store = await boot();
+      await store.queue.configure({'python': 'python', 'model': config()['model']!});
+      await store.queue.inventory();
+      const key = 'active/legacy';
+      expect(store.state.entries[key]?.eligible, isFalse);
+      expect(store.state.entries[key]?.numeric.eligible, isTrue);
+      await store.queue.enqueue([key], confirmKorean: false);
+      expect(runs.numericCalls, isEmpty);
+      expect(store.container.read(numericProjectionsProvider), isEmpty);
+
+      await store.queue.enqueue([key], confirmKorean: true);
+      await waitFor(() => store.state.entries[key]?.numeric.status == 'partial', 'independent numeric result');
+      expect(store.state.entries[key]?.status, 'error');
+      expect(store.container.read(numericProjectionsProvider)['legacy']?.score, 123);
+      expect(store.container.read(numericProjectionsProvider)['legacy']?.speed, isNull);
+      await store.queue.enqueue([key], confirmKorean: false);
+      await waitFor(() => store.state.entries[key]?.numeric.status == 'current', 'retry of partial receipt');
+      expect(runs.numericCalls, [('legacy', false), ('legacy', true)]);
+      expect(store.container.read(numericProjectionsProvider)['legacy']?.speed, 1);
+      await skill.writeAsString('987', flush: true);
+      await waitFor(
+        () => store.container.read(numericProjectionsProvider)['legacy']?.score == 987,
+        'skill evidence changed',
+      );
+      expect(store.container.read(numericProjectionsProvider)['legacy']?.speed, isNull);
+      expect(runs.calls, isEmpty);
     },
     skip: !isKoreanFactorApp,
   );

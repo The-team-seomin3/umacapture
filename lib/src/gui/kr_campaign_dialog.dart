@@ -179,7 +179,7 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
 
   Widget _records(CampaignQueueState state) {
     final entries = state.entries;
-    final eligible = entries.keys.where((key) => entries[key]!.eligible).toList();
+    final eligible = entries.keys.where((key) => entries[key]!.canProcess).toList();
     final selected = eligible.where(_selected.contains).toList();
     final known = eligible.where((key) => entries[key]!.knownKr).toList();
     final rows = entries.entries.toList();
@@ -219,7 +219,9 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
                     final row = rows[index];
                     final entry = row.value;
                     final details = [
-                      _statusLabels[entry.status] ?? entry.status,
+                      '캠페인 ${_statusLabels[entry.status] ?? entry.status}',
+                      '평가점·스탯 ${_statusLabels[entry.numeric.status] ?? entry.numeric.status}',
+                      if (entry.numeric.detail.isNotEmpty) entry.numeric.detail,
                       if (!entry.knownKr) '캡처 언어 미확인',
                       if (entry.detail.isNotEmpty) entry.detail,
                     ].join(' · ');
@@ -227,8 +229,8 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
                       key: ValueKey(row.key),
                       title: Text('${entry.shelf == 'archive' ? '보관' : '활성'} · ${entry.id}'),
                       subtitle: Text(details),
-                      value: entry.eligible && _selected.contains(row.key),
-                      onChanged: entry.eligible
+                      value: entry.canProcess && _selected.contains(row.key),
+                      onChanged: entry.canProcess
                           ? (value) => setState(() {
                               if (value == true) {
                                 _selected.add(row.key);

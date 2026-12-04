@@ -87,6 +87,22 @@ The reader keeps the original capture and its native record. A partial diagnosti
 verified display fields; only a complete campaign result can produce a derived record.
 Factor review and its export gate operate separately.
 
+## Hall of Fame score, stats and rank
+
+The same KR correction queue also reads the evaluation score and the five stats
+from the saved skill-tab image. This reader needs the Python executable, pinned
+Korean OCR model, and the original `record.json`, `prediction.json`, and
+`skill.png`. Configure Python and the model in **보정 설정**. A missing campaign
+master or campaign image does not prevent numeric correction. Historical captures
+use the same KR-origin confirmation described above.
+
+Each verified number is available independently for display, sorting and filters.
+A queued KR record shows **미확인** for a number the reader could not verify.
+Management rank uses the verified score and the module’s rank thresholds.
+The trainee badge and aptitude columns keep their original values. CSV and native
+record exports retain their original numeric values. Bound numeric results under
+`storage/kr_campaign/numeric-results/` can be reused after reopening the app.
+
 ## OCR, review and export
 
 1. Select **한국어 OCR 실행** for each capture attempt. Each click uses a new
