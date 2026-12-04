@@ -61,16 +61,61 @@ def text_line(crop):
     return crop[:, max(0, cols[0] - 2):cols[-1] + 3]
 
 
-def badge_grade(crop, raw):
-    # G badges use blue, pink and green respectively. Korean OCR can collapse
-    # two or three vertical Roman strokes; distinguish these with the badge fill.
+def cherry_title_pixels(crop):
+    """Check the distinguishing final ㅈ in 벚 at the retained campaign text scale."""
+    # Isolate the three syllables from dark type on the white title background.
+    ink = crop.mean(axis=2) < 155
+    columns = np.flatnonzero(ink.any(axis=0))
+    glyphs = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
+    if len(glyphs) != 3 or any(not 11 <= len(cols) <= 19 for cols in glyphs):
+        return False
+    first = ink[:, glyphs[0]]
+    rows = np.flatnonzero(first.any(axis=1))
+    glyph = first[rows[0]:rows[-1] + 1]
+    h, w = glyph.shape
+    if not 14 <= h <= 20:
+        return False
+    # ㅈ has a horizontal cap, a narrow right-hand junction, then two feet.
+    # ㅅ lacks the cap and ㄹ ends in a continuous horizontal stroke.
+    cap_rows = glyph[h // 2:3 * h // 4]
+    for offset, row in enumerate(cap_rows):
+        if not row[w // 4:3 * w // 4 + 1].all():
+            continue
+        below = glyph[h // 2 + offset + 1:]
+        neck = below[:, :w // 2].sum(axis=1) == 0
+        neck &= below[:, w // 2:].any(axis=1)
+        feet = below[:, :w // 3].any(axis=1) & below[:, -w // 4:].any(axis=1)
+        feet &= ~below[:, w // 2]
+        if any(feet[n + 1:].any() for n in np.flatnonzero(neck)):
+            return True
+    return False
+
+
+def badge_fill(crop):
+    pixels = crop.astype(np.int16)
+    vivid = pixels.max(axis=2) - pixels.min(axis=2) > 75
+    if vivid.mean() < 0.2:
+        return None
+    return np.median(pixels[vivid], axis=0)
+
+
+def badge_grade(crop, raw, catalog_grade=None):
     token = unicodedata.normalize("NFKC", raw).replace(" ", "").upper()
-    if re.fullmatch(r"G(?:[123]|[IL]{1,3})", token):
-        pixels = crop.astype(np.int16)
-        vivid = pixels.max(axis=2) - pixels.min(axis=2) > 75
-        if vivid.mean() < 0.2:
+    if token in {"GIIIL", "PRE-OP", "[OP"}:
+        fill = badge_fill(crop)
+        if fill is None:
             return None
-        b, g, r = np.median(pixels[vivid], axis=0)
+        b, g, r = fill
+        if token == "GIIIL":
+            return "G3" if catalog_grade == "grade_g3" and g > max(b, r) + 45 else None
+        if catalog_grade == "grade_other" and r > g + 30 and g > b + 60:
+            return "PRE-OP" if token == "PRE-OP" else "OP"
+        return None
+    if re.fullmatch(r"G(?:[123]|[IL]{1,3})", token):
+        fill = badge_fill(crop)
+        if fill is None:
+            return None
+        b, g, r = fill
         if b > g + 30 and g > r + 30:
             color_grade = "G1"
         elif r > b + 30 and b > g + 20:
@@ -116,11 +161,16 @@ def read_races(image, predictions, race_info, master_path, ocr):
         raise ValueError("Incomplete race OCR output")
     results = []
     pending = []
+    retry_titles = []
     for i, pos in enumerate(positions):
         text, _ = readings[i]
         badge, _ = readings[i + len(titles)]
-        grade = badge_grade(badges[i], badge)
         candidates = sorted(by_name.get(key(text), ()))
+        catalog_grade = entries[candidates[0]][2] if len(candidates) == 1 else None
+        grade = badge_grade(badges[i], badge, catalog_grade)
+        if grade == "G3" and not candidates:
+            x, y, r, t = bounds(image, titles[i])
+            retry_titles.append((i, text_line(image[y:t, x:r])))
         matched_names = {entries[s][1] for s in candidates}
         tag = "grade_" + grade.lower() if grade in {"G1", "G2", "G3"} else "grade_other"
         valid = [s for s in candidates if grade and entries[s][2] == tag]
@@ -130,9 +180,25 @@ def read_races(image, predictions, race_info, master_path, ocr):
                   "candidate_sids": valid, "title_sid": None, "title_gid": None,
                   "name_ko": next(iter(matched_names)) if len(matched_names) == 1 else None,
                   "status": "unresolved"}
+        if grade == "G1" and not candidates and key(text) in {"벗꽃상", "벌꽃상"}:
+            matches = by_name.get(key("벚꽃상"), ())
+            if len(matches) == 1 and cherry_title_pixels(names[i]):
+                sid = next(iter(matches))
+                if entries[sid][1:3] == ("벚꽃상", "grade_g1"):
+                    result.update(candidate_sids=[sid], name_ko="벚꽃상", title_evidence="final_jieut_in_title_crop")
         results.append(result)
         if len(valid) > 1 and all(entries[s][3] for s in valid):
             pending.append(i)
+    if retry_titles:
+        rereadings = ocr([crop for _, crop in retry_titles])
+        for (i, _), (text, _) in zip(retry_titles, rereadings, strict=True):
+            row = results[i]
+            row["ocr_title_retry"] = text
+            matches = by_name.get(key(text), ())
+            if len(matches) == 1:
+                sid = next(iter(matches))
+                if entries[sid][2] == "grade_g3":
+                    row.update(candidate_sids=[sid], name_ko=entries[sid][1])
     if pending:
         for i, (venue_text, _) in zip(pending, ocr([venues[k] for k in pending]), strict=True):
             row = results[i]

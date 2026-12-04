@@ -90,6 +90,7 @@ void main() {
     expect(_decode(_report([_row(null)])).g1Wins, null);
     expect(_decode(_report([_row('G1', 1)], coverage: false)).g1Wins, null);
     expect(_decode(_report([])).g1Wins, 0);
+    expect(_decode(_report([_row('PRE-OP')])).g1Wins, 0);
   });
 
   test('rejects inconsistent grade or reported totals and invalid calendar dates', () {
