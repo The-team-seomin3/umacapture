@@ -8,8 +8,8 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/parser.dart';
-import '/src/chara_detail/storage.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
@@ -198,25 +198,20 @@ class _DateTimeSelector extends ConsumerStatefulWidget {
 }
 
 class _DateTimeSelectorState extends ConsumerState<_DateTimeSelector> {
-  late DateTime _focusedDay;
-  late final Range<DateTime> range;
-
-  @override
-  void initState() {
-    super.initState();
-    final spec = _clonedSpecProvider.read(ref, widget.specId);
-    final records = ref.read(charaDetailRecordStorageProvider);
-    // range() throws on an empty list, so fall back to "today" when there are no
-    // records yet (mirrors the empty-records guard in the ranged-int/label selectors).
-    final today = DateTime.now();
-    range = records.isEmpty ? Range<DateTime>(min: today, max: today) : spec.parse(ref.base, records).range();
-    _focusedDay = range.max;
-  }
+  DateTime? _focusedDay;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final predicate = _clonedSpecProvider.watch(ref, widget.specId).predicate;
+    final spec = _clonedSpecProvider.watch(ref, widget.specId);
+    final predicate = spec.predicate;
+    final values = campaignFilterValues(ref.base, spec);
+    final today = DateTime.now();
+    final range = values.isEmpty ? Range<DateTime>(min: today, max: today) : values.range();
+    final previous = _focusedDay;
+    final focusedDay = previous != null && !previous.isBefore(range.min) && !previous.isAfter(range.max)
+        ? previous
+        : range.max;
     return Column(
       children: [
         FormGroup(
@@ -247,7 +242,7 @@ class _DateTimeSelectorState extends ConsumerState<_DateTimeSelector> {
                   rangeSelectionMode: RangeSelectionMode.enforced,
                   firstDay: range.min,
                   lastDay: range.max,
-                  focusedDay: _focusedDay,
+                  focusedDay: focusedDay,
                   rangeStartDay: predicate.min,
                   rangeEndDay: predicate.max,
                   onRangeSelected: (start, end, focusedDay) {

@@ -7,9 +7,9 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/ranged_integer.dart';
-import '/src/chara_detail/storage.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
@@ -232,8 +232,8 @@ class _RangeSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spec = _clonedSpecProvider.watch(ref, specId);
-    final records = ref.watch(charaDetailRecordStorageProvider);
-    final range = records.isEmpty ? Range<double>(min: 0, max: 0) : spec.parse(ref.base, records).range().toDouble();
+    final values = campaignFilterValues(ref.base, spec);
+    final range = values.isEmpty ? Range<double>(min: 0, max: 0) : values.range().toDouble();
     return FormGroup(
       title: Text("$tr_race_grade.range.label".tr()),
       description: Text("$tr_race_grade.range.description".tr()),

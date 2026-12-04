@@ -12,6 +12,7 @@ const String koreanDefaultDataDirName = 'kr-factor-app';
 const String krWorkflowSettingsFileName = 'kr-workflow-settings.json';
 const String krWorkflowRunsDirName = 'kr-runs';
 const String krWorkflowResultsDirName = 'kr-results';
+const String krCampaignDirectoryName = 'kr_campaign';
 
 /// Name of the crash-reporting SDK's own database directory, created directly
 /// under the application support directory.

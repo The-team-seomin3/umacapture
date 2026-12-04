@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/parser.dart';
 import '/src/core/utils.dart';
@@ -171,7 +172,7 @@ class SimpleLabelColumnSpec extends ColumnSpec<int> with SimpleLabelColumnSpecMa
 
   @override
   String tooltip(RefBase ref) {
-    final labels = ref.read(labelMapProvider)[labelKey]!;
+    final labels = campaignScenarioOptions(ref.readOnly, this, ref.read(labelMapProvider)[labelKey]!);
     final indices = labels.length.range().toList();
     const sep = "\n";
     if (predicate.rejects.isEmpty) {
@@ -204,7 +205,7 @@ class _SimpleLabelSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spec = _clonedSpecProvider.watch(ref, specId);
-    final labels = ref.watch(labelMapProvider)[spec.labelKey]!;
+    final labels = campaignScenarioOptions(ref.base, spec, ref.watch(labelMapProvider)[spec.labelKey]!);
     final indices = labels.length.range().toList();
     return FormGroup(
       title: Text("$tr_simple_label.selection.label".tr()),

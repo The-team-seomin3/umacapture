@@ -27,7 +27,11 @@ capture/master files. Configure an
 existing local Python runtime with the pinned OCR dependencies, local Korean
 ONNX model and pinned normalized master/module in the KR workflow. Packaging
 includes the Python adapter source; it does not install Python or download
-models. See the [producer runtime and review contract](../tool/kr_factor_ocr/README.md).
+models. For campaign correction, the KR package also needs `tool/kr_campaign_ocr/`
+including `kr_campaign.py` and `scenario_aliases.v1.json`, and the shared factor OCR helpers.
+Configure a separate raw KR game master and pin in **전당 기록 보정**.
+See the [campaign settings](kr-factor-app.md#hall-of-fame-campaign-correction)
+and the [factor producer runtime and review contract](../tool/kr_factor_ocr/README.md).
 
 For a compile without packaging, select the variant explicitly:
 
@@ -96,6 +100,14 @@ Retain JP/KR comparison evidence and prior outputs on failure. The derived bytes
 are not round-tripped through the original app's format-upgrading record writer.
 
 ## Verification boundary
+
+For campaign acceptance, launch the packaged KR application from outside the checkout.
+Use a new owner-operated full capture to verify automatic processing and a known
+historical KR record to verify reprocessing. Reopen the app and compare the four
+campaign columns, filters and selected-title G1 counts to the capture evidence.
+Record the installed executable/helper revision, module and master digests, queue
+status and original record integrity. The offline producer fixtures alone do not
+verify this installed path.
 
 A successful compile/package is not actual OCR, capture or release acceptance.
 Record both variant executable paths/hashes, fresh source provenance, startup and

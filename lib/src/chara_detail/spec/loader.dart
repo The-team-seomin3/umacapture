@@ -12,6 +12,7 @@ import 'package:trina_grid/trina_grid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/item_cell.dart';
 import '/src/chara_detail/spec/item_display.dart';
 import '/src/chara_detail/spec/spec_tree.dart';
@@ -1079,6 +1080,11 @@ Grid _buildGrid(
   // container columns show a pass/fail cell), so flatten the forest for display.
   final displaySpecs = flattenForest(specList);
 
+  final campaignColumns = <String, CampaignGridColumn>{
+    for (final spec in displaySpecs)
+      if (CampaignGridColumn.forSpec(ref, spec) case final column?) spec.id: column,
+  };
+
   // Parse each leaf spec exactly once. Container columns have no value of their
   // own; their cells come from the combined condition computed below.
   final parsedById = <String, List>{};
@@ -1103,7 +1109,8 @@ Grid _buildGrid(
       final childConditions = spec.children.map(resolve).toList();
       condition = spec.combineChildren(childConditions, recordList.length);
     } else {
-      condition = spec.evaluate(ref, parsedById[spec.id]!);
+      final native = parsedById[spec.id]!;
+      condition = campaignColumns[spec.id]?.evaluate(ref, spec, recordList, native) ?? spec.evaluate(ref, native);
     }
     conditionsById[spec.id] = condition;
     return condition;
@@ -1119,7 +1126,11 @@ Grid _buildGrid(
   // feeds the pass-count badge) but contribute no visible column or cell. Everything below
   // that builds the rendered grid works from [visibleSpecs] instead.
   final visibleSpecs = displaySpecs.where((spec) => !spec.hidden).toList();
-  final columns = visibleSpecs.map((spec) => spec.plutoColumn(ref)).toList();
+  final columns = visibleSpecs.map((spec) {
+    final column = spec.plutoColumn(ref);
+    if (campaignColumns.containsKey(spec.id)) column.renderer = CampaignGridColumn.render;
+    return column;
+  }).toList();
   // Sanitize pinned widths read back from storage (see ColumnSpec.clampedWidth):
   // trina clamps to minColumnWidth only on interactive resize, not at build, so a
   // corrupted persisted value would otherwise render broken. Index-aligned with
@@ -1164,7 +1175,8 @@ Grid _buildGrid(
     if (spec is ContainerColumnSpec) {
       return spec.conditionCell(conditionsById[spec.id]![rowIndex]);
     }
-    return cellBuilders[spec.id]!(parsedById[spec.id]![rowIndex]);
+    final native = cellBuilders[spec.id]!(parsedById[spec.id]![rowIndex]);
+    return campaignColumns[spec.id]?.cell(recordList[rowIndex], native) ?? native;
   }
 
   final rows = visibleIndices

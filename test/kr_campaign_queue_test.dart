@@ -1,0 +1,327 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:umacapture/src/chara_detail/campaign_projection.dart';
+import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
+import 'package:umacapture/src/chara_detail/storage.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/campaign_queue_io.dart';
+import 'package:umacapture/src/core/campaign_runtime_io.dart';
+import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/path_entity.dart';
+import 'package:umacapture/src/core/platform_channel.dart';
+import 'package:umacapture/src/core/platform_controller.dart';
+import 'package:umacapture/src/core/providers.dart';
+import 'package:umacapture/src/core/version_check.dart';
+import 'package:umacapture/src/core/video_import_ops.dart';
+
+import 'support/hive.dart';
+import 'support/records.dart';
+
+final _refProvider = Provider<Ref>((ref) => ref);
+
+/// Leaves scheduling, metadata/provenance, the native capture event, storage
+/// admission and grid-facing publication live; only recognition is substituted.
+class _Runs {
+  final calls = <String>[];
+  final lookups = <String>[];
+  final cache = <String, CampaignProjection>{};
+  final missing = <String>{};
+  final waits = <String, Completer<void>>{};
+}
+
+class _Runtime extends CampaignRuntime {
+  _Runtime(CampaignRuntime config, this.runs)
+    : super(
+        python: config.python,
+        reader: config.reader,
+        master: config.master,
+        masterSha256: config.masterSha256,
+        model: config.model,
+        module: config.module,
+        config: config.config,
+        cacheDirectory: config.cacheDirectory,
+      );
+  final _Runs runs;
+
+  @override
+  Future<void> checkEligible(String id, String captureDirectory) async {
+    if (runs.missing.contains(id)) throw FileSystemException('missing campaign.png', captureDirectory);
+  }
+
+  @override
+  Future<CampaignProjection?> cached(String id, String captureDirectory) async {
+    runs.lookups.add(id);
+    return runs.cache[id];
+  }
+
+  @override
+  Future<CampaignProjection> process(String id, String captureDirectory, {bool force = false}) async {
+    runs.calls.add(id);
+    await runs.waits[id]?.future;
+    await checkEligible(id, captureDirectory);
+    final result = CampaignProjection.fromReport(
+      {
+        'schema_version': 1,
+        'complete': true,
+        'fields': {
+          'fans': {'status': 'resolved', 'value': 0},
+          'scenario': {'status': 'resolved', 'value': 0},
+          'trained_date': {'status': 'resolved', 'value': '2026/12/01'},
+          'race_summary': {
+            'status': 'resolved',
+            'value': {'races': 0, 'wins': 0},
+          },
+        },
+        'races': [],
+        'race_summary_matches': true,
+        'known_g1_wins': 0,
+        'unclassified_wins': 0,
+        'g1_wins': 0,
+      },
+      nativePlacings: [],
+      titleGids: {},
+      g1Sids: {},
+      scenarioLabels: ['island'],
+      scenarioAliases: {
+        'island': ['무인도'],
+      },
+    );
+    runs.cache[id] = result;
+    return result;
+  }
+}
+
+class _Late extends CharaDetailRecordStorage {
+  _Late(this.onScanned);
+  final void Function() onScanned;
+  @override
+  Future<RecordScanResult> scanRecords(DirectoryPath dir) async {
+    final result = await super.scanRecords(dir);
+    onScanned();
+    return result;
+  }
+}
+
+class _Store {
+  _Store(this.container, this.controller);
+  final ProviderContainer container;
+  final PlatformController controller;
+  CampaignQueue get queue => container.read(campaignQueueProvider.notifier);
+  CampaignQueueState get state => container.read(campaignQueueProvider);
+  void finish(String id, {bool success = true, bool imported = false}) {
+    controller.handleNativeMessage(
+      jsonEncode({
+        'type': 'onCharaDetailFinished',
+        'id': id,
+        'success': success,
+        if (imported) 'origin': harvestOriginVideoImport,
+      }),
+    );
+  }
+
+  void dispose() {
+    controller.dispose();
+    container.dispose();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(initializeMappers);
+  useHiveForTest(['settings']);
+  late Directory temp;
+  late PathInfo paths;
+  late _Runs runs;
+  late List<_Store> stores;
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('campaign-queue-');
+    final root = DirectoryPath(temp.path);
+    paths = PathInfo(
+      documentDir: root,
+      supportDir: root,
+      executableDir: root / 'exe',
+      downloadDir: root / 'dl',
+      dataRoot: root,
+    );
+    Directory(paths.charaDetailActiveDir.path).createSync(recursive: true);
+    capturedRecordRetention.clear();
+    runs = _Runs();
+    stores = [];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformChannel.channel,
+      (call) async => null,
+    );
+  });
+  tearDown(() async {
+    for (final store in stores) {
+      store.dispose();
+    }
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformChannel.channel,
+      null,
+    );
+    capturedRecordRetention.clear();
+    await temp.delete(recursive: true);
+  });
+
+  CharaDetailRecord write(String id, int card, {bool archived = false, RecordType type = RecordType.standard}) {
+    final record = makeRecord(id: id, card: card, recordType: type);
+    final shelf = archived ? paths.charaDetailArchiveDir : paths.charaDetailActiveDir;
+    final file = File(p.join(shelf.path, id, 'record.json'))..createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode(record.toMap()));
+    return record;
+  }
+
+  Future<_Store> boot({void Function()? onScanned}) async {
+    final container = ProviderContainer(
+      overrides: [
+        pathInfoLoader.overrideWith((ref) async => paths),
+        moduleVersionLoader.overrideWith((ref) async => null),
+        campaignRuntimeFactoryProvider.overrideWithValue((config) => _Runtime(config, runs)),
+        if (onScanned != null) charaDetailRecordStorageLoaderProvider.overrideWith(() => _Late(onScanned)),
+      ],
+    );
+    container.listen(charaDetailRecordStorageLoaderProvider, (_, _) {});
+    container.listen(campaignQueueProvider, (_, _) {});
+    await container.read(charaDetailRecordStorageLoaderProvider.future);
+    await container.read(charaDetailArchiveStorageLoaderProvider.future);
+    final store = _Store(container, PlatformController(container.read(_refProvider), const {}));
+    stores.add(store);
+    return store;
+  }
+
+  Map<String, String> config() => {
+    'python': 'python',
+    'model': p.join(temp.path, 'model'),
+    'master': p.join(temp.path, 'master'),
+    'master_sha256': 'a' * 64,
+    'module': paths.modulesDir.path,
+    'config': p.join(temp.path, 'config'),
+  };
+  Future<void> waitFor(bool Function() condition, String reason) async {
+    final end = DateTime.now().add(const Duration(seconds: 8));
+    while (!condition() && DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
+    expect(condition(), isTrue, reason: reason);
+  }
+
+  test('capture completion does not activate the KR queue on JP', () async {
+    final store = await boot();
+    write('ordinary', 1);
+    store.finish('ordinary');
+    await waitFor(
+      () => store.container.read(charaDetailRecordStorageLoaderProvider.notifier).getBy(id: 'ordinary') != null,
+      'JP admission',
+    );
+    expect(store.state.entries, isEmpty);
+    expect(store.container.read(campaignProjectionsProvider), isEmpty);
+    expect(runs.calls, isEmpty);
+  }, skip: isKoreanFactorApp);
+
+  test(
+    'automatic live admission and retained replay exclude failed, duplicate, imported and inheritance captures',
+    () async {
+      write('stored', 1);
+      final store = await boot(
+        onScanned: () {
+          write('replay', 2);
+          capturedRecordRetention.retain('replay');
+        },
+      );
+      await waitFor(
+        () => store.state.entries['active/replay']?.status == 'error',
+        'unconfigured replay shows a retry reason',
+      );
+      expect(store.state.entries['active/replay']!.detail, contains('python'));
+      await store.queue.configure(config());
+      await waitFor(
+        () => store.state.entries['active/replay']?.status == 'current',
+        'replay recognized after configuration',
+      );
+      write('duplicate', 1);
+      store.finish('duplicate');
+      write('notlive', 3);
+      store.finish('notlive', imported: true);
+      write('failed', 4);
+      store.finish('failed', success: false);
+      write('inherit', 5, type: RecordType.friendInheritance);
+      store.finish('inherit');
+      write('fresh', 6);
+      store.finish('fresh');
+      await waitFor(
+        () => store.state.entries['active/fresh']?.status == 'current',
+        'admitted capture reached projected grid values',
+      );
+      expect(store.container.read(campaignProjectionsProvider)['fresh']!.g1Wins, 0);
+      expect(runs.calls, ['replay', 'fresh']);
+      expect(store.state.entries.keys, unorderedEquals(['active/replay', 'active/fresh']));
+      expect(capturedRecordRetention.pending, isEmpty);
+      final original = File(p.join(paths.charaDetailActiveDir.path, 'fresh', 'record.json')).readAsBytesSync();
+      store.dispose();
+      stores.remove(store);
+      final next = await boot();
+      await waitFor(
+        () => next.state.entries['active/fresh']?.status == 'current',
+        'stored eligibility and cache reopened',
+      );
+      expect(next.container.read(campaignProjectionsProvider)['fresh']!.scenarioLabel, '무인도');
+      expect(runs.calls, ['replay', 'fresh']);
+      expect(File(p.join(paths.charaDetailActiveDir.path, 'fresh', 'record.json')).readAsBytesSync(), original);
+    },
+    skip: !isKoreanFactorApp,
+  );
+
+  test('an unreadable or unsupported saved journal cannot be silently replaced', () async {
+    final journal = File(p.join(paths.storageDir.path, 'kr_campaign', 'queue.json'))..createSync(recursive: true);
+    const original = '{"version":999,"captures":{"old":"preserved"}}';
+    journal.writeAsStringSync(original);
+    write('legacy', 4);
+    final store = await boot();
+    await store.queue.configure(config());
+    expect(store.state.error, isNotNull);
+    expect(store.state.config, isEmpty);
+    expect(journal.readAsStringSync(), original);
+    expect(runs.calls, isEmpty);
+  }, skip: !isKoreanFactorApp);
+
+  test('historical inventory requires KR selection and cancels only records still waiting', () async {
+    write('historical', 8);
+    write('archived', 9, archived: true);
+    write('missing', 10);
+    runs.missing.add('missing');
+    final store = await boot();
+    await store.queue.configure(config());
+    await store.queue.inventory();
+    expect(store.state.entries['active/missing']?.status, 'missing');
+    expect(store.state.entries['archive/archived']?.eligible, isTrue);
+    const selected = ['active/historical', 'archive/archived'];
+    await store.queue.enqueue(selected, confirmKorean: false);
+    expect(runs.calls, isEmpty);
+    final gate = runs.waits['historical'] = Completer<void>();
+    await store.queue.enqueue(selected, confirmKorean: true);
+    await waitFor(() => runs.calls.contains('historical'), 'historical run started');
+    expect(store.container.read(campaignProjectionsProvider)['historical']!.fans, isNull);
+    await store.queue.cancelPending();
+    gate.complete();
+    await waitFor(
+      () => store.state.entries['active/historical']?.status == 'current',
+      'running result preserved on cancel',
+    );
+    expect(store.state.entries['archive/archived']?.status, 'cancelled');
+    expect(runs.calls, ['historical']);
+    await store.queue.enqueue(['archive/archived'], confirmKorean: false);
+    await waitFor(
+      () => store.state.entries['archive/archived']?.status == 'current',
+      'previously consented archive can retry',
+    );
+    expect(store.container.read(campaignProjectionsProvider).containsKey('archived'), isFalse);
+    store.container.read(recordSourceProvider.notifier).set(RecordSource.archive);
+    expect(store.container.read(campaignProjectionsProvider)['archived']!.fans, 0);
+  }, skip: !isKoreanFactorApp);
+}

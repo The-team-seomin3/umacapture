@@ -1,0 +1,171 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:umacapture/src/chara_detail/campaign_projection.dart';
+import 'package:umacapture/src/chara_detail/spec/base.dart';
+import 'package:umacapture/src/chara_detail/spec/campaign_column.dart';
+import 'package:umacapture/src/chara_detail/spec/datetime.dart';
+import 'package:umacapture/src/chara_detail/spec/loader.dart';
+import 'package:umacapture/src/chara_detail/spec/race_grade.dart';
+import 'package:umacapture/src/chara_detail/spec/ranged_integer.dart';
+import 'package:umacapture/src/chara_detail/spec/simple_label.dart';
+import 'package:umacapture/src/chara_detail/storage.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/campaign_queue.dart';
+import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/providers.dart';
+
+import 'support/kr_campaign_grid.dart';
+import 'support/records.dart';
+
+const labels = ['Native', 'Island'];
+Map<String, dynamic> _row(String? grade, [int? sid]) => {
+  'grade': grade,
+  'position': 1,
+  'title_sid': sid,
+  'title_gid': sid == null ? null : 100 + sid,
+  'candidate_sids': [?sid],
+  'status': sid == null ? 'unresolved' : 'resolved',
+};
+Map<String, dynamic> _field(Object? value) => {'status': value == null ? 'unresolved' : 'resolved', 'value': value};
+Map<String, dynamic> _report(List<Map<String, dynamic>> races, {String? date = '2026/06/01', bool coverage = true}) {
+  final wins = races.where((r) => r['grade'] == 'G1').length;
+  final unknown = races.where((r) => r['grade'] == null).length;
+  return {
+    'schema_version': 1,
+    'fields': {
+      'fans': _field(0),
+      'scenario': _field(1),
+      'trained_date': _field(date),
+      'race_summary': _field({'races': races.length + (coverage ? 0 : 1), 'wins': races.length}),
+    },
+    'races': races,
+    'complete': coverage && races.every((r) => r['status'] == 'resolved') && date != null,
+    'race_summary_matches': coverage,
+    'known_g1_wins': wins,
+    'unclassified_wins': unknown,
+    'g1_wins': coverage && unknown == 0 ? wins : null,
+  };
+}
+
+CampaignProjection _decode(Map<String, dynamic> report) => CampaignProjection.fromReport(
+  report,
+  nativePlacings: [for (final _ in report['races'] as List) 1],
+  titleGids: {1: 101, 2: 102},
+  g1Sids: {1, 2},
+  scenarioLabels: labels,
+  scenarioAliases: {
+    'Island': ['무인도'],
+  },
+);
+
+Grid _grid(CampaignProjection projection, List<ColumnSpec> specs) {
+  final container = ProviderContainer.test(
+    overrides: [
+      displayedRecordsProvider.overrideWithValue([
+        makeRecord(id: 'a', card: 1, fans: 99, trainedDate: '2025/01/02', races: [race(2), race(2)]),
+      ]),
+      currentColumnSpecsProvider.overrideWithValue(specs),
+      labelMapProvider.overrideWithValue({LabelKeys.campaignScenario: labels}),
+      raceGradeSidProvider('grade_g1').overrideWithValue({1, 2}),
+      campaignProjectionsProvider.overrideWithValue({'a': projection}),
+    ],
+  );
+  container.read(pinnedRecordIdsProvider.notifier).set({});
+  return container.read(currentGridProvider);
+}
+
+void main() {
+  setUpAll(initializeMappers);
+  test('partial report counts known G1 independently from unresolved non-G1 identities', () {
+    final partial = _decode(_report([_row('G1', 1), _row('G3')]));
+    expect(partial.complete, isFalse);
+    expect(partial.g1Wins, 1);
+    expect(partial.countG1({2}), 0);
+    expect(partial.countG1({1}), 1);
+    final unresolvedWin = _decode(_report([_row('G1')]));
+    expect(unresolvedWin.g1Wins, 1);
+    expect(unresolvedWin.countG1({1}), null);
+    expect(unresolvedWin.countG1({1, 2}), 1);
+    expect(unresolvedWin.countG1({77}), 0);
+    expect(_decode(_report([_row(null)])).g1Wins, null);
+    expect(_decode(_report([_row('G1', 1)], coverage: false)).g1Wins, null);
+    expect(_decode(_report([])).g1Wins, 0);
+  });
+
+  test('rejects inconsistent grade or reported totals and invalid calendar dates', () {
+    expect(() => _decode(_report([_row('G3', 1)])), throwsFormatException);
+    expect(() => _decode(_report([_row('G1', 1)])..['g1_wins'] = 0), throwsFormatException);
+    expect(() => _decode(_report([], date: '2026/02/30')), throwsFormatException);
+  });
+  test('grid uses effective sort keys and bound labels with original CSV', () {
+    final projection = _decode(_report([_row('G1', 1), _row('G3')]));
+    final specs = campaignTestSpecs(selected: {1});
+    final grid = _grid(projection, specs);
+    final cells = grid.rows.single.cells;
+    if (!isKoreanFactorApp) {
+      expect(cells['fans']!.value, 99);
+      expect(cells['scenario']!.value, 'Native');
+      expect(cells['g1']!.value, 2);
+      return;
+    }
+    expect(cells['fans']!.value, 0);
+    expect(cells['fans']!.getUserData<CampaignGridCellData>()!.csv, '99');
+    expect(cells['scenario']!.value, '무인도');
+    expect(cells['scenario']!.getUserData<CampaignGridCellData>()!.csv, 'Native');
+    expect(cells['date']!.value, '2026-06-01');
+    expect(cells['date']!.getUserData<CampaignGridCellData>()!.csv, '2025-01-02');
+    expect(cells['g1']!.value, 1);
+    expect(cells['g1']!.getUserData<CampaignGridCellData>()!.csv, '2');
+    expect(cells['selection']!.value, 1);
+    expect(cells['selection']!.getUserData<CampaignGridCellData>()!.csv, '0');
+    final hiddenFilters = <ColumnSpec>[
+      (specs[0] as RangedIntegerColumnSpec).copyWith(predicate: IsInRangeIntegerPredicate(max: 0), hidden: true),
+      (specs[1] as SimpleLabelColumnSpec).copyWith(predicate: SimpleLabelPredicate(rejects: {0}), hidden: true),
+      (specs[2] as DateTimeColumnSpec).copyWith(predicate: IsInRangeDateTimePredicate(min: DateTime(2026))),
+      (specs[4] as RaceGradeWinningCountColumnSpec).copyWith(predicate: IsInRangeIntegerPredicate(min: 1)),
+    ];
+    expect(_grid(projection, hiddenFilters).rows, hasLength(1));
+    for (final filter in hiddenFilters) {
+      expect(_grid(const CampaignProjection.pending(), [filter]).rows, isEmpty);
+    }
+    final unresolved = _grid(const CampaignProjection.pending(), specs).rows.single.cells;
+    expect(unresolved['fans']!.value, -1);
+    expect(unresolved['date']!.getUserData<CampaignGridCellData>()!.display, '미확인');
+  });
+  test(
+    'selector bounds and scenario options include only available values from the displayed shelf',
+    () {
+      final records = [
+        makeRecord(id: 'corrected', card: 1, fans: 91),
+        makeRecord(id: 'pending', card: 2, fans: 92),
+        makeRecord(id: 'legacy', card: 3, fans: 15, trainedDate: ''),
+      ];
+      final specs = campaignTestSpecs();
+      final container = ProviderContainer.test(
+        overrides: [
+          displayedRecordsProvider.overrideWithValue(records),
+          currentColumnSpecsProvider.overrideWithValue(specs),
+          labelMapProvider.overrideWithValue({LabelKeys.campaignScenario: labels}),
+          raceGradeSidProvider('grade_g1').overrideWithValue({1, 2}),
+          campaignProjectionsProvider.overrideWithValue({
+            'corrected': _decode(_report([_row('G1', 1)])),
+            'pending': const CampaignProjection.pending(),
+          }),
+        ],
+      );
+      final ref = container.read(containerRefProvider).readOnly;
+      expect(campaignFilterValues(ref, specs[0] as RangedIntegerColumnSpec), [0, 15]);
+      expect(campaignFilterValues(ref, specs[2] as DateTimeColumnSpec), [DateTime(2026, 6, 1)]);
+      expect(campaignScenarioOptions(ref, specs[1] as SimpleLabelColumnSpec, labels), ['Native', '무인도']);
+      final grid = container.read(currentGridProvider);
+      final legacyCells = grid.rows.singleWhere((r) => r.cells['fans']!.value == 15).cells;
+      final missing = legacyCells['date']!.getUserData<CampaignGridCellData>()!;
+      expect(missing.display, '미확인');
+      expect(missing.source, '원본 기록');
+      expect(missing.csv, '1999-12-31');
+      expect(legacyCells['date']!.value, '');
+      expect(legacyCells['scenario']!.value, 'Native');
+    },
+    skip: !isKoreanFactorApp,
+  );
+}

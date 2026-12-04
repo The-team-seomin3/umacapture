@@ -48,6 +48,45 @@ the baseline `record.json` using the unchanged native Japanese path. Complete al
 three tabs; this phase adds no factor-tab-only or agent-operated game control.
 Preserved compatible captures can be selected directly in the KR workflow.
 
+## Hall of Fame campaign correction
+
+Open **전당 기록 보정** on the KR home screen. Under **보정 설정**, enter the local
+Python executable with the [campaign reader's dependencies](../tool/kr_campaign_ocr/README.md),
+pinned Korean PP-OCRv5 model, **raw Korean game master** (`master.mdb`) and its approved SHA-256,
+the current KR app's `modules` directory and the capture-compatible `recognizer.json` configuration. The factor
+workflow uses a different, normalized Scout database. Choose **보정 설정 저장**.
+The KR package supplies the campaign helper and scenario aliases relative to its executable.
+
+After ordinary live three-tab capture, a record accepted into KR storage is queued for campaign
+OCR. Continue capturing while it runs. Under **기존 기록**, check progress and input errors.
+To process existing records:
+
+1. Choose **새로고침** to check the active and archive shelves. An eligible full capture needs
+   its native record, prediction history, stitched campaign PNG and geometry, plus matching
+   local references. A record-only export cannot supply these inputs.
+2. Use **확인된 KR 기록 모두 처리** for eligible records whose KR provenance is known.
+   Alternatively, select individual rows and choose **선택한 기록 처리**. For older records with
+   unknown capture language, confirm **한국어 캡처로 확인** only for records you know came from
+   the Korean game. Some KR captures carry JPN metadata.
+3. Fix missing or incompatible inputs, refresh and select the affected eligible records to retry.
+   **대기 작업 취소** cancels waiting records between runs. Reopening the KR app reuses current
+   bound results and lets you retry incomplete work.
+
+In the Hall of Fame table, fans, scenario and training date can be verified independently.
+Unrestricted G1 wins requires complete race/win coverage and classified winning grades.
+A selected-title G1 count requires enough title evidence to decide membership for every
+potentially qualifying win. An unresolved G3 winner can leave the race list partial while
+the unrestricted G1 total is known. A confirmed zero is a usable count. An unresolved field on a queued or attempted record
+shows **미확인** and cannot satisfy a restricted filter. Before a record enters correction,
+its original values remain visible. Sorting and filters use the same effective values
+as the displayed campaign columns. CSV for these four columns retains the native values,
+and native JSON/ZIP exports continue to use the original data.
+
+The KR data root stores the local queue and bound results under `storage/kr_campaign/`.
+The reader keeps the original capture and its native record. A partial diagnostic can supply
+verified display fields; only a complete campaign result can produce a derived record.
+Factor review and its export gate operate separately.
+
 ## OCR, review and export
 
 1. Select **한국어 OCR 실행** for each capture attempt. Each click uses a new

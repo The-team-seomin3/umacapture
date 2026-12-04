@@ -50,7 +50,7 @@ falling back to a slower path.
 | --- | --- |
 | Current delivery, evidence and remaining work | [Implementation status](docs/implementation-status.md) |
 | Korean application UI and its validation | [Korean localization](docs/korean-ui-localization.md) |
-| KR factor app paths and review/export UI | [Korean factor application workflow](docs/kr-factor-app.md) |
+| KR app paths, factor review/export and Hall of Fame campaign correction | [Korean factor application workflow](docs/kr-factor-app.md) |
 | Japanese and Korean-factor app builds | [Two Windows OCR variants](docs/windows-ocr-variants.md) |
 | Windows local delivery | [Install-free build and verification](docs/windows-portable.md), [#15 integration validation](docs/validation/windows-isolation-integration-2026-10-31.md) |
 | Approved factor workflow, contracts and task entrypoints | [AGENTS.md](AGENTS.md) |
