@@ -19,6 +19,7 @@ import '/src/chara_detail/storage.dart';
 import '/src/core/mapper_init.dart';
 import '/src/core/app_variant.dart';
 import '/src/chara_detail/spec/kr_display_names.dart';
+import '/src/chara_detail/spec/kr_game_names.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/providers.dart';
 import '/src/core/sentry_util.dart';
@@ -119,6 +120,71 @@ final factorDisplayLabelsProvider = Provider<List<String>>((ref) {
   if (!ref.watch(krDisplayEnabledProvider)) return upstream;
   return [for (final (sid, name) in upstream.indexed) koreanFactorNames[sid] ?? name];
 });
+
+enum GameNameGroup { skills, characters }
+
+const _gameNameFiles = <String, Map<String, String>>{
+  '2026-10-26T02:00:00.000Z': {
+    'labels.json': '60dffa7b70c1876f076d47cc380183ce78c518106958143fc4cb04cb7f28baf4',
+    'character_info.json': '25d814dd63e6ca8eff5365e052aa9782022d6030007c062f1a4c38cb2466aafa',
+    'character_card_info.json': '7cd75daedf00fc1baab530712d134b5d079dbf4094b15a7b629acd2ec6e10477',
+  },
+  '2026-11-16T02:00:00.000Z': {
+    'labels.json': '66fff3e0b3f8cf7fa981371e7644ffe850368b38b62b61d6eff6967b4f41798f',
+    'skill_info.json': '82e807f7f066563d88a32cd350b61741e1ec72693ff85e6bb6d67193f3dc31d7',
+    'character_info.json': '18a183e5a12c46584db37734490ba524b6179a1e39472b6c5e334bc1c8964390',
+    'character_card_info.json': 'a3a33c9debd90f4cc5f55a40f58356709da569dfe0ef8929493ceff3e108311b',
+  },
+  '2026-11-30T02:00:00.000Z': {
+    'labels.json': '4bfef1b11c13ccc88a762d5787596931ce5db8865e144ccdee2ae093c089ddea',
+    'skill_info.json': '4889506cf789c4b574477fcf846432542e9df18b2641e4ab8c4b6c7e84d69d4b',
+    'character_info.json': '18a183e5a12c46584db37734490ba524b6179a1e39472b6c5e334bc1c8964390',
+    'character_card_info.json': '41f5c78bfbb35b70879cce28a9bd77f1ca6043d63d4dcba7802f3681fd9c2d12',
+  },
+};
+
+final gameNameModuleCompatible = FutureProvider.family<bool, GameNameGroup>((ref, group) async {
+  final versionFuture = ref.watch(moduleVersionLoader.future);
+  final pathsFuture = ref.watch(pathInfoLoader.future);
+  final revision = (await versionFuture)?.recognizerVersion.toUtc().toIso8601String();
+  final expected = _gameNameFiles[revision];
+  if (expected == null) return false;
+  final dir = (await pathsFuture).modulesDir;
+  final files = [
+    'labels.json',
+    if (group == GameNameGroup.skills) 'skill_info.json' else ...['character_info.json', 'character_card_info.json'],
+  ];
+  for (final file in files) {
+    if (!expected.containsKey(file)) return false;
+    if (sha256.convert(await dir.filePath(file).readAsBytes()).toString() != expected[file]) return false;
+  }
+  return true;
+});
+
+final krSkillNamesEnabledProvider = Provider<bool>(
+  (ref) =>
+      isKoreanFactorApp &&
+      ref.watch(gameNameModuleCompatible(GameNameGroup.skills)).unwrapPrevious().asData?.value == true,
+);
+
+final skillDisplayLabelsProvider = Provider<List<String>>((ref) {
+  final upstream = ref.watch(labelMapProvider)[LabelKeys.skill] ?? const <String>[];
+  if (!ref.watch(krSkillNamesEnabledProvider)) return upstream;
+  return [for (final (sid, name) in upstream.indexed) koreanSkillNames[sid] ?? name];
+});
+
+final _krCharacterNamesEnabled = Provider<bool>(
+  (ref) =>
+      isKoreanFactorApp &&
+      ref.watch(gameNameModuleCompatible(GameNameGroup.characters)).unwrapPrevious().asData?.value == true,
+);
+
+final characterDisplayNamesProvider = Provider<Map<int, String>>(
+  (ref) => ref.watch(_krCharacterNamesEnabled) ? koreanCharacterNames : const {},
+);
+final cardDisplayNamesProvider = Provider<Map<int, String>>(
+  (ref) => ref.watch(_krCharacterNamesEnabled) ? koreanCardNames : const {},
+);
 
 String moduleDisplayLabel(List<String> labels, int id) {
   final label = labels.getOrNull(id);

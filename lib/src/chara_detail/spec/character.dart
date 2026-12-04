@@ -43,6 +43,9 @@ class CharacterCardPredicate with CharacterCardPredicateMappable {
   }
 }
 
+String _cardName(CharaCardInfo card, Map<int, String> displayNames) =>
+    displayNames[card.sid] ?? card.names.firstOrNull ?? card.sid.toString();
+
 class CharacterCardCellData implements CellData {
   final String name;
 
@@ -143,6 +146,7 @@ class CharacterCardColumnSpec extends ColumnSpec<int> with CharacterCardColumnSp
   @override
   CellBuilder<int> cellBuilder(RefBase ref) {
     final cards = ref.watch(charaCardInfoProvider);
+    final displayNames = ref.watch(cardDisplayNamesProvider);
     return CellBuilder((value) {
       // Degrade to the raw card id when it is outside the currently loaded
       // character_card_info list (e.g. a module lagging behind a game update),
@@ -151,7 +155,7 @@ class CharacterCardColumnSpec extends ColumnSpec<int> with CharacterCardColumnSp
       if (card == null) {
         return TrinaCell(value: value)..setUserData(CharacterCardCellData(value.toString()));
       }
-      return TrinaCell(value: card.sortKey)..setUserData(CharacterCardCellData(card.names.first));
+      return TrinaCell(value: card.sortKey)..setUserData(CharacterCardCellData(_cardName(card, displayNames)));
     });
   }
 
@@ -160,6 +164,7 @@ class CharacterCardColumnSpec extends ColumnSpec<int> with CharacterCardColumnSp
     // Resolve trainee icons from the currently displayed source: archived records
     // live under archive/, not active/.
     final pathInfo = ref.watch(pathInfoProvider);
+    final displayNames = ref.watch(cardDisplayNamesProvider);
     final recordRootDir = ref.watch(recordSourceProvider) == RecordSource.active
         ? pathInfo.charaDetailActiveDir
         : pathInfo.charaDetailArchiveDir;
@@ -184,10 +189,12 @@ class CharacterCardColumnSpec extends ColumnSpec<int> with CharacterCardColumnSp
         );
         // The icon is fit to the cell and would otherwise paint over the 1 px row separators at its top and
         // bottom edges. Row heights are measured from text, never from this icon, so the inset only shrinks it.
-        return Padding(
+        final portrait = Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
           child: record.isFriend ? FriendMarkedIcon(icon: icon) : icon,
         );
+        final name = displayNames.isEmpty ? null : context.cell.getUserData<CharacterCardCellData>()?.name;
+        return name == null ? portrait : Tooltip(message: name, child: portrait);
       },
     )..setUserData(this);
   }
@@ -195,15 +202,16 @@ class CharacterCardColumnSpec extends ColumnSpec<int> with CharacterCardColumnSp
   @override
   String tooltip(RefBase ref) {
     final cards = ref.watch(charaCardInfoProvider).sortedBy<num>((e) => e.sortKey);
+    final displayNames = ref.watch(cardDisplayNamesProvider);
     const sep = "\n";
     if (predicate.rejects.isEmpty) {
       return "Any";
     } else if (predicate.rejects.length >= cards.length / 2) {
       final accepted = cards.where((e) => !predicate.rejects.contains(e.sid));
-      return "${"$tr_character.tooltip.accept".tr()}:$sep${accepted.map((e) => e.names.first).join(sep)}";
+      return "${"$tr_character.tooltip.accept".tr()}:$sep${accepted.map((e) => _cardName(e, displayNames)).join(sep)}";
     } else {
       final rejected = cards.where((e) => predicate.rejects.contains(e.sid));
-      return "${"$tr_character.tooltip.reject".tr()}:$sep${rejected.map((e) => e.names.first).join(sep)}";
+      return "${"$tr_character.tooltip.reject".tr()}:$sep${rejected.map((e) => _cardName(e, displayNames)).join(sep)}";
     }
   }
 
@@ -277,9 +285,10 @@ final _clonedSpecProvider = SpecProviderAccessor<CharacterCardColumnSpec>();
 class _CharaCardChip extends ConsumerWidget {
   final String specId;
   final AvailableCharaCardInfo card;
+  final String label;
   final bool selected;
 
-  const _CharaCardChip({required this.specId, required this.card, required this.selected});
+  const _CharaCardChip({required this.specId, required this.card, required this.label, required this.selected});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -290,7 +299,7 @@ class _CharaCardChip extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.only(left: 4),
           child: FilterChip(
-            label: Padding(padding: const EdgeInsets.only(left: 36), child: Text(card.cardInfo.names.first)),
+            label: Padding(padding: const EdgeInsets.only(left: 36), child: Text(label)),
             showCheckmark: false,
             selected: selected,
             onSelected: (selected) {
@@ -335,13 +344,14 @@ class _CharacterCardSelector extends ConsumerStatefulWidget {
 class _CharacterCardSelectorState extends ConsumerState<_CharacterCardSelector> {
   String textQuery = "";
 
-  List<AvailableCharaCardInfo> _filterCards(List<AvailableCharaCardInfo> cards) {
+  List<AvailableCharaCardInfo> _filterCards(List<AvailableCharaCardInfo> cards, Map<int, String> displayNames) {
     final normalizedQuery = textQuery.toLowerCase().trim();
     if (normalizedQuery.isEmpty) {
       return cards;
     }
     return cards.where((card) {
-      return card.cardInfo.names.any((name) => name.toLowerCase().contains(normalizedQuery));
+      return _cardName(card.cardInfo, displayNames).toLowerCase().contains(normalizedQuery) ||
+          card.cardInfo.names.any((name) => name.toLowerCase().contains(normalizedQuery));
     }).toList();
   }
 
@@ -410,7 +420,8 @@ class _CharacterCardSelectorState extends ConsumerState<_CharacterCardSelector> 
   Widget build(BuildContext context) {
     final charaCards = ref.watch(availableCharaCardsProvider);
     final rejected = _clonedSpecProvider.watch(ref, widget.specId).predicate.rejects;
-    final candidates = _filterCards(charaCards);
+    final displayNames = ref.watch(cardDisplayNamesProvider);
+    final candidates = _filterCards(charaCards, displayNames);
     return FormGroup(
       title: Text("$tr_character.selection.label".tr()),
       description: Text("$tr_character.selection.description".tr()),
@@ -429,7 +440,12 @@ class _CharacterCardSelectorState extends ConsumerState<_CharacterCardSelector> 
               children: [
                 if (candidates.isEmpty) Text("$tr_common.selector.not_found_message".tr()),
                 for (final card in candidates)
-                  _CharaCardChip(specId: widget.specId, card: card, selected: !rejected.contains(card.cardInfo.sid)),
+                  _CharaCardChip(
+                    specId: widget.specId,
+                    card: card,
+                    label: _cardName(card.cardInfo, displayNames),
+                    selected: !rejected.contains(card.cardInfo.sid),
+                  ),
               ],
             ),
           ),
