@@ -23,6 +23,7 @@ import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
 import 'package:umacapture/src/core/platform_controller.dart';
 import 'package:umacapture/src/core/providers.dart';
+import 'package:umacapture/src/core/utils.dart';
 import 'package:umacapture/src/core/version_check.dart';
 
 import 'support/hive.dart';
@@ -103,7 +104,7 @@ void main() {
             charaDetailRecordMemoStorageDataLoader.overrideWith((ref) async => []),
             currentColumnSpecsProvider.overrideWith(
               (ref) => [
-                ref.watch(columnBuilderProvider).singleWhere((b) => b.builderId == 'skill_status_up').build(ref),
+                ref.watch(columnBuilderProvider).singleWhere((b) => b.builderId == 'skill_status_up').build(ref.base),
               ],
             ),
           ],
