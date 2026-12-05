@@ -138,8 +138,9 @@ class _Green extends GreenSkillRuntime {
   final _Runs runs;
   @override
   Future<void> checkEligible(String id, String captureDirectory, {String? expectedCapturedDate}) async {
-    if (!await File(p.join(captureDirectory, 'skill.png')).exists())
+    if (!await File(p.join(captureDirectory, 'skill.png')).exists()) {
       throw const FileSystemException('missing skill.png');
+    }
   }
 
   @override
