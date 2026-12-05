@@ -1,0 +1,134 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:umacapture/src/core/kr_factor_workflow.dart';
+import 'package:umacapture/src/core/numeric_runtime_io.dart';
+
+class _Reader implements KrCommandTransport {
+  int calls = 0;
+  bool partial = false;
+  bool changeImage = false;
+  bool wrongNative = false;
+  bool wrongDigest = false;
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  Future<KrProcessOutput> execute(String executable, List<String> arguments) async {
+    calls++;
+    String arg(String key) => arguments[arguments.indexOf(key) + 1];
+    final capture = arg('--capture');
+    final output = await Directory(arg('--output')).create();
+    final inputs = {
+      for (final name in ['record.json', 'prediction.json', 'skill.png']) name: p.join(capture, name),
+      'model': arg('--model'),
+    };
+    final report = {
+      'schema_version': 1,
+      'complete': !partial,
+      'inputs_sha256': {
+        for (final e in inputs.entries) e.key: sha256.convert(await File(e.value).readAsBytes()).toString(),
+        if (wrongDigest) 'model': 'invalid',
+      },
+      'fields': {
+        for (final key in ['evaluation_value', 'speed', 'stamina', 'power', 'guts', 'intelligence'])
+          key: {
+            'status': partial && key == 'speed' ? 'unresolved' : 'resolved',
+            'value': partial && key == 'speed' ? null : 100,
+            'native': wrongNative ? 10 : 300,
+            'readings': ['100', partial && key == 'speed' ? '10' : '100'],
+          },
+      },
+    };
+    await File(p.join(output.path, 'numeric-review.json')).writeAsString(jsonEncode(report));
+    if (changeImage) await File(inputs['skill.png']!).writeAsString('new image');
+    return (exitCode: partial ? 2 : 0, stdout: '', stderr: '');
+  }
+}
+
+void main() {
+  late Directory temp;
+  late String capture;
+  late NumericRuntime runtime;
+  late _Reader reader;
+
+  setUp(() async {
+    temp = await Directory.systemTemp.createTemp('kr-numeric-');
+    capture = p.join(temp.path, 'capture');
+    Future<File> file(String path, String text) async {
+      final f = File(p.join(temp.path, path));
+      await f.parent.create(recursive: true);
+      return f.writeAsString(text);
+    }
+
+    await file(
+      'capture/record.json',
+      jsonEncode({
+        'metadata': {
+          'record_id': {'self': 'test'},
+          'record_type': 'Normal',
+        },
+        'evaluation_value': 300,
+        'status': {
+          for (final k in ['speed', 'stamina', 'power', 'guts', 'intelligence']) k: 300,
+        },
+      }),
+    );
+    await file('capture/prediction.json', '{}');
+    await file('capture/skill.png', 'image');
+    final script = await file('tool/kr_numeric_ocr/kr_numeric.py', 'reader');
+    await file('tool/kr_factor_ocr/kr_factor_ocr.py', 'shared OCR');
+    final model = await file('model', 'model');
+    reader = _Reader();
+    runtime = NumericRuntime(
+      python: 'python',
+      reader: script.path,
+      model: model.path,
+      cacheDirectory: p.join(temp.path, 'cache'),
+      transport: reader,
+    );
+  });
+  tearDown(() => temp.delete(recursive: true));
+
+  test('reopens bound partial results and re-reads when shared OCR changes', () async {
+    reader.partial = true;
+    final first = await runtime.process('test', capture);
+    expect(first.speed, isNull);
+    expect(first.guts, 100);
+    expect((await runtime.process('test', capture)).complete, isFalse);
+    expect(reader.calls, 1);
+    reader.partial = false;
+    await File(p.join(temp.path, 'tool/kr_factor_ocr/kr_factor_ocr.py')).writeAsString('edited');
+    expect((await runtime.process('test', capture)).complete, isTrue);
+    expect(reader.calls, 2);
+    expect((jsonDecode(await File(p.join(capture, 'record.json')).readAsString()))['status']['guts'], 300);
+  });
+
+  test('refuses inconsistent native values, model digest and input changes during OCR', () async {
+    reader.wrongNative = true;
+    await expectLater(runtime.process('test', capture), throwsFormatException);
+    reader.wrongNative = false;
+    reader.wrongDigest = true;
+    await expectLater(runtime.process('test', capture), throwsFormatException);
+    reader.wrongDigest = false;
+    reader.changeImage = true;
+    await expectLater(runtime.process('test', capture), throwsFormatException);
+    expect(Directory(runtime.cacheDirectory).listSync().whereType<File>(), isEmpty);
+  });
+  test('rejects unsafe IDs and a cache under the original capture', () async {
+    await expectLater(runtime.process('../test', capture), throwsFormatException);
+    final unsafe = NumericRuntime(
+      python: 'python',
+      reader: runtime.reader,
+      model: runtime.model,
+      cacheDirectory: p.join(capture, 'new'),
+      transport: reader,
+    );
+    await expectLater(unsafe.process('test', capture), throwsFormatException);
+    expect(await Directory(unsafe.cacheDirectory).exists(), isFalse);
+    expect(reader.calls, 0);
+  });
+}

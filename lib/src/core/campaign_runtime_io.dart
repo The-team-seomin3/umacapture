@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '/src/chara_detail/campaign_projection.dart';
 import '/src/core/fs/record_id_safety.dart';
+import '/src/core/fs/resolve_future_directory_io.dart';
 import '/src/core/kr_factor_workflow.dart';
 
 const _captureFiles = ['record.json', 'prediction.json', 'campaign.json', 'campaign.png'];
@@ -140,7 +141,7 @@ class CampaignRuntime {
   Future<CampaignProjection> process(String id, String captureDirectory, {bool force = false}) async {
     await checkEligible(id, captureDirectory);
     final cache = Directory(cacheDirectory);
-    final cachePath = await _resolvedDirectory(cache);
+    final cachePath = await resolveFutureDirectory(cache);
     for (final path in [captureDirectory, module]) {
       final protected = await Directory(path).resolveSymbolicLinks();
       if (p.equals(cachePath, protected) || p.isWithin(protected, cachePath)) {
@@ -260,10 +261,3 @@ class CampaignRuntime {
 
 Future<dynamic> _json(String path) async => jsonDecode(await File(path).readAsString());
 Future<Map<String, dynamic>> _object(String path) async => (await _json(path)) as Map<String, dynamic>;
-
-Future<String> _resolvedDirectory(Directory dir) async {
-  if (await dir.exists()) return dir.resolveSymbolicLinks();
-  final absolute = dir.absolute;
-  if (p.equals(absolute.parent.path, absolute.path)) throw FileSystemException('저장 볼륨을 찾을 수 없습니다.', absolute.path);
-  return p.join(await _resolvedDirectory(absolute.parent), p.basename(absolute.path));
-}

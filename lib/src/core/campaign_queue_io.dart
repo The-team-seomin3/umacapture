@@ -8,13 +8,22 @@ import 'package:path/path.dart' as p;
 import '/const.dart';
 import '/src/chara_detail/campaign_projection.dart';
 import '/src/chara_detail/chara_detail_record.dart';
+import '/src/chara_detail/numeric_projection.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/app_variant.dart';
 import '/src/core/campaign_runtime_io.dart';
 import '/src/core/fs/record_id_safety.dart';
+import '/src/core/numeric_runtime_io.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/providers.dart';
 import '/src/core/storage/long_read_registry.dart';
+
+class NumericQueueResult {
+  const NumericQueueResult(this.status, {this.detail = '', this.eligible = false, this.projection});
+  final String status, detail;
+  final bool eligible;
+  final NumericProjection? projection;
+}
 
 class CampaignQueueEntry {
   const CampaignQueueEntry({
@@ -25,10 +34,14 @@ class CampaignQueueEntry {
     this.knownKr = false,
     this.eligible = false,
     this.projection,
+    this.numeric = const NumericQueueResult('queued'),
   });
   final String id, shelf, status, detail;
   final bool knownKr, eligible;
   final CampaignProjection? projection;
+  final NumericQueueResult numeric;
+  bool get canProcess =>
+      status != 'queued' && status != 'running' && numeric.status != 'running' && (eligible || numeric.eligible);
 }
 
 class CampaignQueueState {
@@ -43,6 +56,18 @@ final campaignRuntimeFactoryProvider = Provider<CampaignRuntime Function(Campaig
   (ref) =>
       (runtime) => runtime,
 );
+final numericRuntimeFactoryProvider = Provider<NumericRuntime Function(NumericRuntime)>(
+  (ref) =>
+      (runtime) => runtime,
+);
+final numericProjectionsProvider = Provider<Map<String, NumericProjection>>((ref) {
+  if (!isKoreanFactorApp) return const {};
+  final shelf = ref.watch(recordSourceProvider).name;
+  return {
+    for (final row in ref.watch(campaignQueueProvider).entries.values)
+      if (row.shelf == shelf && row.knownKr) row.id: row.numeric.projection ?? const NumericProjection.pending(),
+  };
+});
 final campaignQueueProvider = NotifierProvider<CampaignQueue, CampaignQueueState>(CampaignQueue.new);
 final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>((ref) {
   if (!isKoreanFactorApp) return const {};
@@ -72,6 +97,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       paths,
       ref.read(longReadRegistryProvider.notifier),
       ref.watch(campaignRuntimeFactoryProvider),
+      ref.watch(numericRuntimeFactoryProvider),
       (next) => state = next,
     );
     _work = work;
@@ -98,8 +124,9 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
 }
 
 class _Work {
-  _Work(this.paths, this.registry, this.runtimeFactory, this.publish);
+  _Work(this.paths, this.registry, this.runtimeFactory, this.numericFactory, this.publish);
   final CampaignRuntime Function(CampaignRuntime) runtimeFactory;
+  final NumericRuntime Function(NumericRuntime) numericFactory;
   final PathInfo paths;
   final LongReadRegistry registry;
   final void Function(CampaignQueueState) publish;
@@ -110,6 +137,7 @@ class _Work {
   Set<String> _cancelled = {};
   final _jobs = <String>{};
   final _force = <String>{};
+  final _forceNumeric = <String>{};
   final _epochs = <String, int>{};
   final _watches = <String, StreamSubscription<FileSystemEvent>>{};
   Map<String, String> _config = {};
@@ -213,7 +241,14 @@ class _Work {
     return row != null && _known[row.id] == row.metadata.capturedDate;
   }
 
-  void _set(String key, String status, {String detail = '', bool eligible = false, CampaignProjection? projection}) {
+  void _set(
+    String key,
+    String status, {
+    String detail = '',
+    bool eligible = false,
+    CampaignProjection? projection,
+    NumericQueueResult? numeric,
+  }) {
     final row = _rows[key];
     if (row == null) return;
     _entries[key] = CampaignQueueEntry(
@@ -224,6 +259,7 @@ class _Work {
       eligible: eligible,
       detail: detail,
       projection: projection,
+      numeric: numeric ?? _entries[key]?.numeric ?? const NumericQueueResult('queued'),
     );
   }
 
@@ -232,6 +268,7 @@ class _Work {
     _entries.remove(key);
     _jobs.remove(key);
     _force.remove(key);
+    _forceNumeric.remove(key);
   }
 
   void updateShelf(String shelf, List<CharaDetailRecord> records) {
@@ -263,10 +300,10 @@ class _Work {
     final row = _rows[key];
     if (!_isKnown(key) || row!.isInheritanceOnly) return;
     if (_cancelled.contains(row.id)) {
-      _set(key, 'cancelled', eligible: true);
+      _set(key, 'cancelled', eligible: true, numeric: const NumericQueueResult('cancelled', eligible: true));
       return;
     }
-    _set(key, 'queued');
+    _set(key, 'queued', numeric: const NumericQueueResult('queued'));
     _jobs.add(key);
   }
 
@@ -305,6 +342,20 @@ class _Work {
     );
   }
 
+  NumericRuntime _numericRuntime() {
+    for (final key in ['python', 'model']) {
+      if ((_config[key] ?? '').isEmpty) throw FormatException('평가점·스탯 보정 설정 필요 ($key)');
+    }
+    return numericFactory(
+      NumericRuntime(
+        python: _config['python']!,
+        reader: p.join(paths.executableDir.path, 'tool', 'kr_numeric_ocr', 'kr_numeric.py'),
+        model: _config['model']!,
+        cacheDirectory: p.join(_home.path, 'numeric-results'),
+      ),
+    );
+  }
+
   Future<void> configure(Map<String, String> input) async {
     await _loaded.future;
     await _serial(() async {
@@ -325,17 +376,57 @@ class _Work {
       if (_closed) return;
       final row = _rows[key];
       final epoch = _epochs[key];
-      if (row == null || _jobs.contains(key) || _running == key || _entries[key]?.projection != null) continue;
-      try {
-        if (row.isInheritanceOnly) throw const FormatException('계승 전용 기록');
-        await _runtime().checkEligible(row.id, _capture(key));
-        if (_epochs[key] == epoch && !_jobs.contains(key) && _running != key) {
-          _set(key, _cancelled.contains(row.id) ? 'cancelled' : 'eligible', eligible: true);
+      if (row == null || _jobs.contains(key) || _running == key) continue;
+      final previous = _entries[key];
+      if (previous?.projection != null && previous?.numeric.projection != null) continue;
+      final eligible = _cancelled.contains(row.id) ? 'cancelled' : 'eligible';
+      var status = previous?.status ?? eligible;
+      var detail = previous?.detail ?? '';
+      var campaignEligible = previous?.eligible ?? false;
+      var numeric = previous?.numeric ?? NumericQueueResult(eligible);
+      if (row.isInheritanceOnly) {
+        status = 'incompatible';
+        detail = '계승 전용 기록';
+        numeric = NumericQueueResult(status);
+      } else {
+        if (numeric.projection == null) {
+          try {
+            await _numericRuntime().checkEligible(
+              row.id,
+              _capture(key),
+              expectedCapturedDate: row.metadata.capturedDate,
+            );
+            numeric = NumericQueueResult(eligible, eligible: true);
+          } catch (e) {
+            numeric = NumericQueueResult(e is FileSystemException ? 'missing' : 'incompatible', detail: e.toString());
+          }
         }
-      } catch (e) {
-        if (_epochs[key] == epoch && !_jobs.contains(key) && _running != key) {
-          _set(key, e is FileSystemException ? 'missing' : 'incompatible', detail: e.toString());
+        if (previous?.projection == null) {
+          try {
+            await _runtime().checkEligible(row.id, _capture(key));
+            status = eligible;
+            detail = '';
+            campaignEligible = true;
+          } catch (e) {
+            status = e is FileSystemException ? 'missing' : 'incompatible';
+            detail = e.toString();
+            campaignEligible = false;
+          }
         }
+      }
+      if (!_closed &&
+          _epochs[key] == epoch &&
+          identical(_entries[key], previous) &&
+          !_jobs.contains(key) &&
+          _running != key) {
+        _set(
+          key,
+          status,
+          detail: detail,
+          eligible: campaignEligible,
+          projection: previous?.projection,
+          numeric: numeric,
+        );
       }
     }
     _emit();
@@ -348,7 +439,8 @@ class _Work {
       for (final key in keys) {
         final row = _rows[key];
         if (row == null || row.isInheritanceOnly || (!_isKnown(key) && !confirmKorean)) continue;
-        if (_running == key || _entries[key]?.status == 'current') continue;
+        final entry = _entries[key];
+        if (_running == key || (entry?.status == 'current' && entry?.numeric.status == 'current')) continue;
         accepted[key] = row;
       }
       if (accepted.isEmpty) return;
@@ -358,6 +450,7 @@ class _Work {
       );
       for (final key in accepted.keys) {
         if (_entries[key]?.status == 'partial') _force.add(key);
+        if (_entries[key]?.numeric.status == 'partial') _forceNumeric.add(key);
         _scheduleKnown(key);
       }
       _syncWatches();
@@ -386,6 +479,7 @@ class _Work {
       }
       for (final key in waiting) {
         _force.remove(key);
+        _forceNumeric.remove(key);
         _scheduleKnown(key);
       }
     });
@@ -405,51 +499,99 @@ class _Work {
         _jobs.remove(key);
         _running = key;
         final force = _force.remove(key);
+        final forceNumeric = _forceNumeric.remove(key);
         final epoch = _epochs[key];
         final row = _rows[key];
         if (row == null) continue;
-        _set(key, 'running');
-        _emit();
-        try {
-          final run = _runtime();
-          final projection = await registry.holdWhenFree(
-            kind: LongReadKind.campaign,
-            paths: [
-              DirectoryPath(_capture(key)),
-              DirectoryPath(run.module),
-              DirectoryPath(_home.path),
-              FilePath(run.master),
-              FilePath(run.config),
-              FilePath(run.model),
-            ],
-            contention: LongReadContention.defer,
-            // Capture can remain armed across many trainees. The admitted record is
-            // read-only here and the runner rechecks the source before publication.
-            disregarding: const {LongReadKind.liveCapture},
-            action: (_) async {
-              if (_closed || _epochs[key] != epoch) return null;
-              final cached = force ? null : await run.cached(row.id, _capture(key));
-              return cached ?? await run.process(row.id, _capture(key), force: force);
-            },
-          );
-          if (!_closed && projection != null && _epochs[key] == epoch) {
-            _set(
-              key,
-              projection.complete ? 'current' : 'partial',
-              eligible: !projection.complete,
-              projection: projection,
-            );
-          }
-        } catch (e) {
-          if (!_closed && _epochs[key] == epoch) {
-            _set(key, e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true);
-          }
+        await _processCampaign(key, row, epoch, force);
+        if (!_closed && _epochs[key] == epoch) {
+          await _processNumeric(key, row, epoch, forceNumeric);
         }
       }
     } finally {
       _running = null;
       _working = false;
       _emit();
+    }
+  }
+
+  Future<void> _processCampaign(String key, CharaDetailRecord row, int? epoch, bool force) async {
+    _set(key, 'running');
+    _emit();
+    try {
+      final run = _runtime();
+      final projection = await registry.holdWhenFree(
+        kind: LongReadKind.campaign,
+        paths: [
+          DirectoryPath(_capture(key)),
+          DirectoryPath(run.module),
+          DirectoryPath(_home.path),
+          FilePath(run.master),
+          FilePath(run.config),
+          FilePath(run.model),
+        ],
+        contention: LongReadContention.defer,
+        // Capture can remain armed across many trainees. The admitted record is
+        // read-only here and the runner rechecks the source before publication.
+        disregarding: const {LongReadKind.liveCapture},
+        action: (_) async {
+          if (_closed || _epochs[key] != epoch) return null;
+          final cached = force ? null : await run.cached(row.id, _capture(key));
+          return cached ?? await run.process(row.id, _capture(key), force: force);
+        },
+      );
+      if (!_closed && projection != null && _epochs[key] == epoch) {
+        _set(key, projection.complete ? 'current' : 'partial', eligible: !projection.complete, projection: projection);
+      }
+    } catch (e) {
+      if (!_closed && _epochs[key] == epoch) {
+        _set(key, e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true);
+      }
+    }
+  }
+
+  Future<void> _processNumeric(String key, CharaDetailRecord row, int? epoch, bool force) async {
+    void setNumeric(NumericQueueResult result) {
+      final entry = _entries[key]!;
+      _set(
+        key,
+        entry.status,
+        detail: entry.detail,
+        eligible: entry.eligible,
+        projection: entry.projection,
+        numeric: result,
+      );
+    }
+
+    setNumeric(const NumericQueueResult('running'));
+    _emit();
+    try {
+      final run = _numericRuntime();
+      final projection = await registry.holdWhenFree(
+        kind: LongReadKind.campaign,
+        paths: [DirectoryPath(_capture(key)), DirectoryPath(_home.path), FilePath(run.model)],
+        contention: LongReadContention.defer,
+        disregarding: const {LongReadKind.liveCapture},
+        action: (_) async {
+          if (_closed || _epochs[key] != epoch) return null;
+          return run.process(row.id, _capture(key), force: force, expectedCapturedDate: row.metadata.capturedDate);
+        },
+      );
+      if (!_closed && projection != null && _epochs[key] == epoch) {
+        setNumeric(
+          NumericQueueResult(
+            projection.complete ? 'current' : 'partial',
+            eligible: !projection.complete,
+            projection: projection,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!_closed && _epochs[key] == epoch) {
+        setNumeric(
+          NumericQueueResult(e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true),
+        );
+      }
     }
   }
 
@@ -475,12 +617,13 @@ class _Work {
       watchFile(p.join(tools, 'kr_campaign_ocr', name));
     }
     watchFile(p.join(tools, 'kr_factor_ocr', 'kr_factor_ocr.py'));
+    watchFile(p.join(tools, 'kr_numeric_ocr', 'kr_numeric.py'));
     _watchTargets = targets;
     final captureKeys = <String, String>{};
     for (final key in _rows.keys.where(_isKnown)) {
       final dir = _capture(key);
       captureKeys[dir] = key;
-      targets[dir] = {'record.json', 'prediction.json', 'campaign.png', 'campaign.json'};
+      targets[dir] = {'record.json', 'prediction.json', 'campaign.png', 'campaign.json', 'skill.png'};
     }
     _watchedCaptures = captureKeys;
     for (final dir in _watches.keys.where((dir) => !targets.containsKey(dir)).toList()) {

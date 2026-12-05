@@ -15,7 +15,7 @@ class _Queue extends CampaignQueue {
     entries: {
       for (final (shelf, id, known, status) in [
         ('active', 'known', true, 'eligible'),
-        ('archive', 'legacy', false, 'eligible'),
+        ('archive', 'legacy', false, 'incompatible'),
         ('active', 'absent', true, 'missing'),
         ('active', 'working', true, 'queued'),
       ])
@@ -25,6 +25,7 @@ class _Queue extends CampaignQueue {
           knownKr: known,
           eligible: status == 'eligible',
           status: status,
+          numeric: NumericQueueResult(id == 'legacy' ? 'eligible' : status, eligible: id == 'legacy'),
           detail: status == 'missing' ? 'campaign.png' : '',
         ),
     },
@@ -75,6 +76,7 @@ void main() {
     final queue = _Queue();
     await _open(tester, queue);
     expect(queue.scans, 1);
+    expect(find.textContaining('캠페인 호환되지 않음 · 평가점·스탯 처리 가능'), findsOneWidget);
     expect(find.textContaining('campaign.png'), findsOneWidget);
     expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('active/absent'))).onChanged, isNull);
     await tester.tap(find.text('확인된 KR 기록 모두 처리 (1)'));
