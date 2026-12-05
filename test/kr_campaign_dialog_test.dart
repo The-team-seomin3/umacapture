@@ -26,6 +26,7 @@ class _Queue extends CampaignQueue {
           eligible: status == 'eligible',
           status: status,
           numeric: NumericQueueResult(id == 'legacy' ? 'eligible' : status, eligible: id == 'legacy'),
+          greenSkill: GreenSkillQueueResult(id == 'legacy' ? 'partial' : status, eligible: id == 'legacy'),
           detail: status == 'missing' ? 'campaign.png' : '',
         ),
     },
@@ -77,6 +78,7 @@ void main() {
     await _open(tester, queue);
     expect(queue.scans, 1);
     expect(find.textContaining('캠페인 호환되지 않음 · 평가점·스탯 처리 가능'), findsOneWidget);
+    expect(find.textContaining('녹색 스킬'), findsWidgets);
     expect(find.textContaining('campaign.png'), findsOneWidget);
     expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('active/absent'))).onChanged, isNull);
     await tester.tap(find.text('확인된 KR 기록 모두 처리 (1)'));
