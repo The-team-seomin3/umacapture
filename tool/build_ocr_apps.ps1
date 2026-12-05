@@ -45,10 +45,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $repoRoot "tool/kr_campaign_ocr/$name") -Destination $campaignTools -ErrorAction Stop
     }
 
+    $numericTools = Join-Path $package 'tool/kr_numeric_ocr'
+    New-Item -ItemType Directory -Path $numericTools -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'tool/kr_numeric_ocr/kr_numeric.py') -Destination $numericTools -ErrorAction Stop
+
     $files = Get-ChildItem -LiteralPath $package -Recurse -File | ForEach-Object {
         [ordered]@{path=[IO.Path]::GetRelativePath($package,$_.FullName);sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash;bytes=$_.Length}
     }
-    $sourceFiles = @(git ls-files --cached --others --exclude-standard windows lib native/src native/CMakeLists.txt assets/config pubspec.yaml pubspec.lock .fvmrc tool/kr_factor_ocr tool/kr_campaign_ocr tool/build_ocr_apps.ps1) | Sort-Object -Unique | ForEach-Object {
+    $sourceFiles = @(git ls-files --cached --others --exclude-standard windows lib native/src native/CMakeLists.txt assets/config pubspec.yaml pubspec.lock .fvmrc tool/kr_factor_ocr tool/kr_campaign_ocr tool/kr_numeric_ocr tool/build_ocr_apps.ps1) | Sort-Object -Unique | ForEach-Object {
         if (Test-Path -LiteralPath $_ -PathType Leaf) { [ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash} }
     }
     [ordered]@{variant='kr';source_head=$head;source_files=$sourceFiles;flutter=$pin;built_utc=[DateTime]::UtcNow.ToString('o');executable=$exeName;files=$files;limits='Local build only. Configure local Python/model/master in KR UI. No private master/model bundled. No game capture or release acceptance implied.'} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $package 'build-manifest.json') -Encoding utf8

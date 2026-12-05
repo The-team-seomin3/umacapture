@@ -17,6 +17,13 @@ part 'chara_rank.mapper.dart';
 // explicitly cleared back to null (which `?? this` would never allow).
 const _unset = Object();
 
+/// The module lists the exclusive upper border of each rank except the highest.
+int rankIndexForScore(int score, List<int> borders) {
+  if (score == evaluationValueAbsent) return evaluationValueAbsent;
+  final index = borders.indexWhere((border) => border > score);
+  return index < 0 ? borders.length : index;
+}
+
 @MappableClass(discriminatorValue: 'CharaRankColumnSpec', ignoreNull: true)
 class CharaRankColumnSpec extends RangedLabelColumnSpec with CharaRankColumnSpecMappable {
   CharaRankColumnSpec({
@@ -37,21 +44,7 @@ class CharaRankColumnSpec extends RangedLabelColumnSpec with CharaRankColumnSpec
   @override
   List<int> parse(RefBase ref, List<CharaDetailRecord> records) {
     final charaRankBorder = ref.watch(charaRankBorderProvider);
-    return List<int>.from(
-      records.map(parser.parse).map((evaluation) {
-        // Records with no evaluation value (inheritance-only / friend-inheritance)
-        // have no rank either: pass the sentinel through so the cell renders an
-        // empty cell instead of the lowest rank.
-        if (evaluation == evaluationValueAbsent) {
-          return evaluationValueAbsent;
-        }
-        // indexWhere returns -1 when the evaluation exceeds every border, i.e. the
-        // top-most bucket. Map it to the last rank index instead so the highest rank
-        // (e.g. LS24) stays reachable for both display and filtering.
-        final index = charaRankBorder.indexWhere((border) => border > evaluation);
-        return index < 0 ? charaRankBorder.length : index;
-      }),
-    );
+    return [for (final record in records) rankIndexForScore(parser.parse(record), charaRankBorder)];
   }
 
   @override
