@@ -98,6 +98,9 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
   // A fresh attempt directory is allocated under the KR campaign results root.
   (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'output'),
   (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
+  // Numeric attempts live under kr_campaign/numeric-results.
+  (file: 'numeric_runtime_io.dart', base: 'attempt', segment: 'output'),
+  (file: 'numeric_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
 };
 
 // These reads inspect JP roots, packaged executables, or bound inputs and outputs.
@@ -106,10 +109,13 @@ const readOnlyPathExemptions = {
   (file: 'bootstrap.dart', base: 'supportDirectory', segment: 'umacapture'),
   (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_campaign_ocr'),
+  (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_numeric_ocr'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_factor_ocr'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'campaign-review.json'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'record-kr-campaign.json'),
   (file: 'campaign_runtime_io.dart', base: 'capture', segment: 'record.json'),
+  (file: 'numeric_runtime_io.dart', base: 'captureDirectory', segment: 'record.json'),
+  (file: 'numeric_runtime_io.dart', base: 'output', segment: 'numeric-review.json'),
   (file: 'campaign_runtime_io.dart', base: 'module', segment: 'race_title_info.json'),
   (file: 'campaign_runtime_io.dart', base: 'module', segment: 'labels.json'),
 };
@@ -775,11 +781,14 @@ void main() {
       write('elsewhere/$krWorkflowResultsDirName/record-kr.json');
       write('elsewhere/storage/kr_campaign/queue.json');
       write('elsewhere/storage/kr_campaign/results/retained-review.json');
+      write('elsewhere/storage/kr_campaign/numeric-results/attempt-a/output/numeric-review.json');
+      write('elsewhere/numeric-results/unrelated.json');
       write('documents/$krWorkflowResultsDirName/unrelated.json');
 
       final paths = (await scanUnclassifiedEntries(info)).map((entry) => entry.entity.path).toSet();
       expect(paths, {
         (info.documentDir / krWorkflowResultsDirName).path,
+        (info.dataRoot! / 'numeric-results').path,
         if (!isKoreanFactorApp) ...[
           info.dataRoot!.filePath(krWorkflowSettingsFileName).path,
           (info.dataRoot! / krWorkflowRunsDirName).path,

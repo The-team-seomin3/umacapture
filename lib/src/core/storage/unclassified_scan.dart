@@ -37,6 +37,7 @@ List<PathEntity> krWorkflowPaths(PathInfo info, {required bool useKrDataRoot}) {
       campaign,
       campaign.filePath('queue.json'),
       campaign / 'results',
+      campaign / 'numeric-results',
     ],
   ];
 }
