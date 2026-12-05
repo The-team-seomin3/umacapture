@@ -35,10 +35,21 @@ class NumericHeaderTests(unittest.TestCase):
         self.assertEqual(result["evaluation_value"]["readings"], ["1,000", "1,000"])
 
     def test_weak_or_disagreeing_views_withhold_only_affected_fields(self):
-        result = self.read(lambda _: [("1000", 1), ("1100", 1), ("1234", .8), ("1234", .99)] + [("1234", 1)] * 8)
+        initial = [("1000", 1), ("1100", 1), ("1234", .8), ("1234", .99)] + [("1234", 1)] * 8
+        batches = iter([initial, [("1234", .80)]])
+        result = self.read(lambda _: next(batches))
         for name in ("evaluation_value", "speed"):
             self.assertEqual((result[name]["status"], result[name]["value"]), ("unresolved", None))
         self.assertEqual(result["power"]["value"], 1234)
+
+    def test_agreeing_weak_read_needs_second_confident_view(self):
+        initial = [("1000", .8), ("1000", .99)] + [("1234", 1)] * 10
+        for text, expected in (("1000", 1000), ("1001", None)):
+            with self.subTest(text=text):
+                batches = iter([initial, [(text, .97)]])
+                result = self.read(lambda _: next(batches))["evaluation_value"]
+                self.assertEqual(result["value"], expected)
+                self.assertEqual(result["readings"], ["1000", "1000", text])
 
     def test_numeric_format_does_not_discard_extraneous_characters(self):
         for text in ("1,00", "12pt", "-1", "", "01", "1.2", "1234,567"):

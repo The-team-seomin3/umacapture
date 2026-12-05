@@ -25,6 +25,7 @@ def read_fields(record, predictions, image, recognize):
         raise ValueError("Invalid numeric prediction header")
     height, width = image.shape[:2]
     crops = []
+    wider_crops = []
     native_values = []
     last_right = 0
     for field, pred in zip(FIELDS, numeric, strict=True):
@@ -44,17 +45,28 @@ def read_fields(record, predictions, image, recognize):
             score_bottom = bottom
         pad = max(1, round((bottom - y) / 9))
         crops.extend((image[y:bottom, x:right], image[max(y - pad, 0):min(bottom + pad, height), x:right]))
+        wider_pad = pad + 1
+        wider_crops.append(image[max(y - wider_pad, 0):min(bottom + wider_pad, height), x:right])
         native_values.append(native)
     readings = recognize(crops)
     if len(readings) != len(crops):
         raise ValueError("Incomplete numeric OCR batch")
     fields = {}
+    retry = []
     for i, field in enumerate(FIELDS):
         pair = readings[2 * i:2 * i + 2]
         a, b = (reading_value(text, score) for text, score in pair)
         value = a if a == b else None
+        if (a is None) != (b is None) and pair[0][0] == pair[1][0]:
+            retry.append((field, wider_crops[i], a if a is not None else b))
         fields[field] = {"status": "resolved" if value is not None else "unresolved", "value": value,
                          "native": native_values[i], "readings": [text for text, _ in pair]}
+    if retry:
+        checks = recognize([crop for _, crop, _ in retry])
+        for (field, _, expected), (text, confidence) in zip(retry, checks, strict=True):
+            fields[field]["readings"].append(text)
+            if reading_value(text, confidence) == expected:
+                fields[field].update(status="resolved", value=expected)
     return fields
 
 
