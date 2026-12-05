@@ -1,0 +1,85 @@
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+import cv2
+import numpy as np
+
+import read_green_skills as skills
+
+
+class GreenReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.image = np.full((769, 656, 3), 240, dtype=np.uint8)
+        self.record = {"skills": [{"id": 0}]}
+        self.anchor = {"h": "ScreenStart", "v": "ScreenStart"}
+        self.row = {"model": "skill", "prediction": {"label": 0}, "rect": {
+            "top_left": {"x": 68, "y": 554, "anchor": self.anchor},
+            "bottom_right": {"x": 310, "y": 572, "anchor": self.anchor},
+        }}
+        self.predictions = {"skill_tab": [self.row]}
+
+    def read(self):
+        return skills.read_positions(self.record, self.predictions, self.image, {},
+                                     lambda crops: [("", 0)] * len(crops))
+
+    def test_category_and_absence_need_positive_evidence(self):
+        self.image[550:576, 34:62] = (55, 238, 152)
+        rows, complete = self.read()
+        self.assertTrue(complete)
+        self.assertEqual(rows[0], {"index": 0, "category": "green", "skill_id": None, "name": None})
+        self.image[550:576, 34:62] = (32, 160, 255)
+        rows, complete = self.read()
+        self.assertEqual(rows[0]["category"], "non_green")
+        self.assertTrue(complete)
+        self.image[550:576, 339:367] = (55, 238, 152)
+        self.assertFalse(self.read()[1], "The unrecorded last slot contains an icon")
+        self.image[:] = 240
+        rows, complete = self.read()
+        self.assertEqual(rows[0]["category"], "unknown")
+        self.assertFalse(complete)
+
+    def test_truncated_rows_and_wrong_native_binding(self):
+        self.image[550:576, 34:62] = (32, 160, 255)
+        self.image = self.image[:700]
+        self.assertFalse(self.read()[1])
+        self.row["prediction"]["label"] = True
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            self.read()
+        self.row["prediction"]["label"] = 0
+        self.row["rect"]["bottom_right"]["x"] = 657
+        with self.assertRaisesRegex(ValueError, "rectangle"):
+            self.read()
+
+    def test_positive_circle_tier_geometry(self):
+        mask = np.zeros((18, 40), np.uint8)
+        cv2.circle(mask, (25, 8), 5, 1, 1)
+        self.assertEqual(skills.ring_suffix(mask > 0), ("○", 20))
+        cv2.circle(mask, (25, 8), 3, 1, 1)
+        self.assertEqual(skills.ring_suffix(mask > 0), ("◎", 20))
+        mask[3:14, 20:31] = 1
+        self.assertEqual(skills.ring_suffix(mask > 0)[0], "")
+
+    def test_lookup_preserves_circle_tiers_and_ambiguity(self):
+        catalog = {"예시○": {(13, "예시○")}, "예시◎": {(17, "예시◎"), (19, "예시◎")}}
+        pair = [("예 시", 0.98), ("예시", 0.99)]
+        self.assertEqual(skills.lookup(pair, "○", catalog), (13, "예시○"))
+        self.assertEqual(skills.lookup(pair, "◎", catalog), (None, None))
+        self.assertEqual(skills.lookup(pair, "", catalog), (None, None))
+        catalog["예시"] = {(11, "예시")}
+        self.assertEqual(skills.lookup(pair, "", catalog), (None, None))
+        self.assertEqual(skills.lookup([("예시", 0.9), ("예사", 0.9)], "○", catalog), (None, None))
+        self.assertEqual(skills.lookup([("예시", 0.99), ("예시", 0.3)], "○", catalog), (None, None))
+
+    def test_catalog_binds_game_skill_and_green_icon(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "master.mdb"
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                    CREATE TABLE skill_data (id INTEGER, icon_id INTEGER);
+                    CREATE TABLE text_data (category INTEGER, "index" INTEGER, text TEXT);
+                    INSERT INTO skill_data VALUES (17, 10041), (18, 20011), (19, 10021);
+                    INSERT INTO text_data VALUES (47, 17, '하나○'), (47, 18, '둘'), (48, 19, '설명');
+                """)
+            self.assertEqual(skills.green_catalog(path), {"하나○": {(17, "하나○")}})

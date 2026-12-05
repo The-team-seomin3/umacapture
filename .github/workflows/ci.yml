@@ -75,6 +75,10 @@ jobs:
         run: >-
           uv run --no-project --python 3.12 --with numpy==2.5.4
           python -B -m unittest discover -s tool/kr_numeric_ocr -v
+      - name: Test offline KR green skill recognition
+        run: >-
+          uv run --no-project --python 3.12 --with numpy==2.5.4 --with opencv-python-headless==4.13.0.92
+          python -B -m unittest discover -s tool/kr_green_skill_ocr -v
       - name: Test offline KR representative identity
         run: python3 -B -m unittest discover -s tool/kr_representative_identity -v
 

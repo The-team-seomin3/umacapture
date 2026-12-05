@@ -98,9 +98,9 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
   // A fresh attempt directory is allocated under the KR campaign results root.
   (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'output'),
   (file: 'campaign_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
-  // Numeric attempts live under kr_campaign/numeric-results.
-  (file: 'numeric_runtime_io.dart', base: 'attempt', segment: 'output'),
-  (file: 'numeric_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
+  // Skill-image attempts live under the owning reader’s KR results directory.
+  (file: 'skill_image_runtime_io.dart', base: 'attempt', segment: 'output'),
+  (file: 'skill_image_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
 };
 
 // These reads inspect JP roots, packaged executables, or bound inputs and outputs.
@@ -110,12 +110,14 @@ const readOnlyPathExemptions = {
   (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_campaign_ocr'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_numeric_ocr'),
+  (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_green_skill_ocr'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_factor_ocr'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'campaign-review.json'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'record-kr-campaign.json'),
   (file: 'campaign_runtime_io.dart', base: 'capture', segment: 'record.json'),
-  (file: 'numeric_runtime_io.dart', base: 'captureDirectory', segment: 'record.json'),
+  (file: 'skill_image_runtime_io.dart', base: 'captureDirectory', segment: 'record.json'),
   (file: 'numeric_runtime_io.dart', base: 'output', segment: 'numeric-review.json'),
+  (file: 'green_skill_runtime_io.dart', base: 'output', segment: 'green-skill-review.json'),
   (file: 'campaign_runtime_io.dart', base: 'module', segment: 'race_title_info.json'),
   (file: 'campaign_runtime_io.dart', base: 'module', segment: 'labels.json'),
 };
@@ -783,12 +785,15 @@ void main() {
       write('elsewhere/storage/kr_campaign/results/retained-review.json');
       write('elsewhere/storage/kr_campaign/numeric-results/attempt-a/output/numeric-review.json');
       write('elsewhere/numeric-results/unrelated.json');
+      write('elsewhere/storage/kr_campaign/green-skill-results/attempt-a/output/green-skill-review.json');
+      write('elsewhere/green-skill-results/unrelated.json');
       write('documents/$krWorkflowResultsDirName/unrelated.json');
 
       final paths = (await scanUnclassifiedEntries(info)).map((entry) => entry.entity.path).toSet();
       expect(paths, {
         (info.documentDir / krWorkflowResultsDirName).path,
         (info.dataRoot! / 'numeric-results').path,
+        (info.dataRoot! / 'green-skill-results').path,
         if (!isKoreanFactorApp) ...[
           info.dataRoot!.filePath(krWorkflowSettingsFileName).path,
           (info.dataRoot! / krWorkflowRunsDirName).path,

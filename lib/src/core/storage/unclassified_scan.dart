@@ -38,6 +38,7 @@ List<PathEntity> krWorkflowPaths(PathInfo info, {required bool useKrDataRoot}) {
       campaign.filePath('queue.json'),
       campaign / 'results',
       campaign / 'numeric-results',
+      campaign / 'green-skill-results',
     ],
   ];
 }

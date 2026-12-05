@@ -9,20 +9,26 @@ import '/const.dart';
 import '/src/chara_detail/campaign_projection.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/numeric_projection.dart';
+import '/src/chara_detail/green_skill_projection.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/app_variant.dart';
 import '/src/core/campaign_runtime_io.dart';
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/numeric_runtime_io.dart';
+import '/src/core/green_skill_runtime_io.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/providers.dart';
 import '/src/core/storage/long_read_registry.dart';
+import '/src/core/skill_image_runtime_io.dart';
 
-class NumericQueueResult {
-  const NumericQueueResult(this.status, {this.detail = '', this.eligible = false, this.projection});
+typedef NumericQueueResult = ReaderQueueResult<NumericProjection>;
+typedef GreenSkillQueueResult = ReaderQueueResult<GreenSkillProjection>;
+
+class ReaderQueueResult<T> {
+  const ReaderQueueResult(this.status, {this.detail = '', this.eligible = false, this.projection});
   final String status, detail;
   final bool eligible;
-  final NumericProjection? projection;
+  final T? projection;
 }
 
 class CampaignQueueEntry {
@@ -35,13 +41,19 @@ class CampaignQueueEntry {
     this.eligible = false,
     this.projection,
     this.numeric = const NumericQueueResult('queued'),
+    this.greenSkill = const GreenSkillQueueResult('queued'),
   });
   final String id, shelf, status, detail;
   final bool knownKr, eligible;
   final CampaignProjection? projection;
   final NumericQueueResult numeric;
+  final GreenSkillQueueResult greenSkill;
   bool get canProcess =>
-      status != 'queued' && status != 'running' && numeric.status != 'running' && (eligible || numeric.eligible);
+      status != 'queued' &&
+      status != 'running' &&
+      numeric.status != 'running' &&
+      greenSkill.status != 'running' &&
+      (eligible || numeric.eligible || greenSkill.eligible);
 }
 
 class CampaignQueueState {
@@ -66,6 +78,18 @@ final numericProjectionsProvider = Provider<Map<String, NumericProjection>>((ref
   return {
     for (final row in ref.watch(campaignQueueProvider).entries.values)
       if (row.shelf == shelf && row.knownKr) row.id: row.numeric.projection ?? const NumericProjection.pending(),
+  };
+});
+final greenSkillRuntimeFactoryProvider = Provider<GreenSkillRuntime Function(GreenSkillRuntime)>(
+  (ref) =>
+      (runtime) => runtime,
+);
+final greenSkillProjectionsProvider = Provider<Map<String, GreenSkillProjection>>((ref) {
+  if (!isKoreanFactorApp) return const {};
+  final shelf = ref.watch(recordSourceProvider).name;
+  return {
+    for (final row in ref.watch(campaignQueueProvider).entries.values)
+      if (row.shelf == shelf && row.knownKr) row.id: row.greenSkill.projection ?? const GreenSkillProjection.pending(),
   };
 });
 final campaignQueueProvider = NotifierProvider<CampaignQueue, CampaignQueueState>(CampaignQueue.new);
@@ -98,6 +122,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       ref.read(longReadRegistryProvider.notifier),
       ref.watch(campaignRuntimeFactoryProvider),
       ref.watch(numericRuntimeFactoryProvider),
+      ref.watch(greenSkillRuntimeFactoryProvider),
       (next) => state = next,
     );
     _work = work;
@@ -124,9 +149,10 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
 }
 
 class _Work {
-  _Work(this.paths, this.registry, this.runtimeFactory, this.numericFactory, this.publish);
+  _Work(this.paths, this.registry, this.runtimeFactory, this.numericFactory, this.greenSkillFactory, this.publish);
   final CampaignRuntime Function(CampaignRuntime) runtimeFactory;
   final NumericRuntime Function(NumericRuntime) numericFactory;
+  final GreenSkillRuntime Function(GreenSkillRuntime) greenSkillFactory;
   final PathInfo paths;
   final LongReadRegistry registry;
   final void Function(CampaignQueueState) publish;
@@ -138,6 +164,7 @@ class _Work {
   final _jobs = <String>{};
   final _force = <String>{};
   final _forceNumeric = <String>{};
+  final _forceGreenSkill = <String>{};
   final _epochs = <String, int>{};
   final _watches = <String, StreamSubscription<FileSystemEvent>>{};
   Map<String, String> _config = {};
@@ -248,6 +275,7 @@ class _Work {
     bool eligible = false,
     CampaignProjection? projection,
     NumericQueueResult? numeric,
+    GreenSkillQueueResult? greenSkill,
   }) {
     final row = _rows[key];
     if (row == null) return;
@@ -260,6 +288,7 @@ class _Work {
       detail: detail,
       projection: projection,
       numeric: numeric ?? _entries[key]?.numeric ?? const NumericQueueResult('queued'),
+      greenSkill: greenSkill ?? _entries[key]?.greenSkill ?? const GreenSkillQueueResult('queued'),
     );
   }
 
@@ -269,6 +298,7 @@ class _Work {
     _jobs.remove(key);
     _force.remove(key);
     _forceNumeric.remove(key);
+    _forceGreenSkill.remove(key);
   }
 
   void updateShelf(String shelf, List<CharaDetailRecord> records) {
@@ -300,10 +330,16 @@ class _Work {
     final row = _rows[key];
     if (!_isKnown(key) || row!.isInheritanceOnly) return;
     if (_cancelled.contains(row.id)) {
-      _set(key, 'cancelled', eligible: true, numeric: const NumericQueueResult('cancelled', eligible: true));
+      _set(
+        key,
+        'cancelled',
+        eligible: true,
+        numeric: const NumericQueueResult('cancelled', eligible: true),
+        greenSkill: const GreenSkillQueueResult('cancelled', eligible: true),
+      );
       return;
     }
-    _set(key, 'queued', numeric: const NumericQueueResult('queued'));
+    _set(key, 'queued', numeric: const NumericQueueResult('queued'), greenSkill: const GreenSkillQueueResult('queued'));
     _jobs.add(key);
   }
 
@@ -356,6 +392,22 @@ class _Work {
     );
   }
 
+  GreenSkillRuntime _greenSkillRuntime() {
+    for (final key in ['python', 'model', 'master', 'master_sha256']) {
+      if ((_config[key] ?? '').isEmpty) throw FormatException('녹색 스킬 보정 설정 필요 ($key)');
+    }
+    return greenSkillFactory(
+      GreenSkillRuntime(
+        python: _config['python']!,
+        reader: p.join(paths.executableDir.path, 'tool', 'kr_green_skill_ocr', 'read_green_skills.py'),
+        model: _config['model']!,
+        master: _config['master']!,
+        masterSha256: _config['master_sha256']!,
+        cacheDirectory: p.join(_home.path, 'green-skill-results'),
+      ),
+    );
+  }
+
   Future<void> configure(Map<String, String> input) async {
     await _loaded.future;
     await _serial(() async {
@@ -378,29 +430,38 @@ class _Work {
       final epoch = _epochs[key];
       if (row == null || _jobs.contains(key) || _running == key) continue;
       final previous = _entries[key];
-      if (previous?.projection != null && previous?.numeric.projection != null) continue;
+      if (previous?.projection != null &&
+          previous?.numeric.projection != null &&
+          previous?.greenSkill.projection != null) {
+        continue;
+      }
       final eligible = _cancelled.contains(row.id) ? 'cancelled' : 'eligible';
       var status = previous?.status ?? eligible;
       var detail = previous?.detail ?? '';
       var campaignEligible = previous?.eligible ?? false;
       var numeric = previous?.numeric ?? NumericQueueResult(eligible);
+      var greenSkill = previous?.greenSkill ?? GreenSkillQueueResult(eligible);
       if (row.isInheritanceOnly) {
         status = 'incompatible';
         detail = '계승 전용 기록';
         numeric = NumericQueueResult(status);
+        greenSkill = GreenSkillQueueResult(status);
       } else {
-        if (numeric.projection == null) {
+        Future<ReaderQueueResult<T>> inspect<T>(
+          ReaderQueueResult<T> current,
+          SkillImageRuntime<T> Function() runtime,
+        ) async {
+          if (current.projection != null) return current;
           try {
-            await _numericRuntime().checkEligible(
-              row.id,
-              _capture(key),
-              expectedCapturedDate: row.metadata.capturedDate,
-            );
-            numeric = NumericQueueResult(eligible, eligible: true);
+            await runtime().checkEligible(row.id, _capture(key), expectedCapturedDate: row.metadata.capturedDate);
+            return ReaderQueueResult<T>(eligible, eligible: true);
           } catch (e) {
-            numeric = NumericQueueResult(e is FileSystemException ? 'missing' : 'incompatible', detail: e.toString());
+            return ReaderQueueResult<T>(e is FileSystemException ? 'missing' : 'incompatible', detail: e.toString());
           }
         }
+
+        numeric = await inspect(numeric, _numericRuntime);
+        greenSkill = await inspect(greenSkill, _greenSkillRuntime);
         if (previous?.projection == null) {
           try {
             await _runtime().checkEligible(row.id, _capture(key));
@@ -426,6 +487,7 @@ class _Work {
           eligible: campaignEligible,
           projection: previous?.projection,
           numeric: numeric,
+          greenSkill: greenSkill,
         );
       }
     }
@@ -440,7 +502,12 @@ class _Work {
         final row = _rows[key];
         if (row == null || row.isInheritanceOnly || (!_isKnown(key) && !confirmKorean)) continue;
         final entry = _entries[key];
-        if (_running == key || (entry?.status == 'current' && entry?.numeric.status == 'current')) continue;
+        if (_running == key ||
+            (entry?.status == 'current' &&
+                entry?.numeric.status == 'current' &&
+                entry?.greenSkill.status == 'current')) {
+          continue;
+        }
         accepted[key] = row;
       }
       if (accepted.isEmpty) return;
@@ -451,6 +518,7 @@ class _Work {
       for (final key in accepted.keys) {
         if (_entries[key]?.status == 'partial') _force.add(key);
         if (_entries[key]?.numeric.status == 'partial') _forceNumeric.add(key);
+        if (_entries[key]?.greenSkill.status == 'partial') _forceGreenSkill.add(key);
         _scheduleKnown(key);
       }
       _syncWatches();
@@ -480,6 +548,7 @@ class _Work {
       for (final key in waiting) {
         _force.remove(key);
         _forceNumeric.remove(key);
+        _forceGreenSkill.remove(key);
         _scheduleKnown(key);
       }
     });
@@ -500,12 +569,32 @@ class _Work {
         _running = key;
         final force = _force.remove(key);
         final forceNumeric = _forceNumeric.remove(key);
+        final forceGreenSkill = _forceGreenSkill.remove(key);
         final epoch = _epochs[key];
         final row = _rows[key];
         if (row == null) continue;
         await _processCampaign(key, row, epoch, force);
         if (!_closed && _epochs[key] == epoch) {
-          await _processNumeric(key, row, epoch, forceNumeric);
+          await _processReader<NumericProjection>(
+            key,
+            row,
+            epoch,
+            forceNumeric,
+            _numericRuntime,
+            (p) => p.complete,
+            (result) => _setReader(key, numeric: result),
+          );
+        }
+        if (!_closed && _epochs[key] == epoch) {
+          await _processReader<GreenSkillProjection>(
+            key,
+            row,
+            epoch,
+            forceGreenSkill,
+            _greenSkillRuntime,
+            (p) => p.complete,
+            (result) => _setReader(key, greenSkill: result),
+          );
         }
       }
     } finally {
@@ -550,26 +639,41 @@ class _Work {
     }
   }
 
-  Future<void> _processNumeric(String key, CharaDetailRecord row, int? epoch, bool force) async {
-    void setNumeric(NumericQueueResult result) {
-      final entry = _entries[key]!;
-      _set(
-        key,
-        entry.status,
-        detail: entry.detail,
-        eligible: entry.eligible,
-        projection: entry.projection,
-        numeric: result,
-      );
-    }
+  void _setReader(String key, {NumericQueueResult? numeric, GreenSkillQueueResult? greenSkill}) {
+    final entry = _entries[key]!;
+    _set(
+      key,
+      entry.status,
+      detail: entry.detail,
+      eligible: entry.eligible,
+      projection: entry.projection,
+      numeric: numeric,
+      greenSkill: greenSkill,
+    );
+  }
 
-    setNumeric(const NumericQueueResult('running'));
+  Future<void> _processReader<T>(
+    String key,
+    CharaDetailRecord row,
+    int? epoch,
+    bool force,
+    SkillImageRuntime<T> Function() prepare,
+    bool Function(T) complete,
+    void Function(ReaderQueueResult<T>) update,
+  ) async {
+    update(ReaderQueueResult<T>('running'));
     _emit();
     try {
-      final run = _numericRuntime();
-      final projection = await registry.holdWhenFree(
+      final run = prepare();
+      final projection = await registry.holdWhenFree<T?>(
         kind: LongReadKind.campaign,
-        paths: [DirectoryPath(_capture(key)), DirectoryPath(_home.path), FilePath(run.model)],
+        paths: [
+          DirectoryPath(_capture(key)),
+          DirectoryPath(_home.path),
+          FilePath(run.model),
+          FilePath(run.reader),
+          for (final path in run.additionalInputs.values) FilePath(path),
+        ],
         contention: LongReadContention.defer,
         disregarding: const {LongReadKind.liveCapture},
         action: (_) async {
@@ -578,18 +682,13 @@ class _Work {
         },
       );
       if (!_closed && projection != null && _epochs[key] == epoch) {
-        setNumeric(
-          NumericQueueResult(
-            projection.complete ? 'current' : 'partial',
-            eligible: !projection.complete,
-            projection: projection,
-          ),
-        );
+        final done = complete(projection);
+        update(ReaderQueueResult<T>(done ? 'current' : 'partial', eligible: !done, projection: projection));
       }
     } catch (e) {
       if (!_closed && _epochs[key] == epoch) {
-        setNumeric(
-          NumericQueueResult(e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true),
+        update(
+          ReaderQueueResult<T>(e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true),
         );
       }
     }
@@ -618,6 +717,7 @@ class _Work {
     }
     watchFile(p.join(tools, 'kr_factor_ocr', 'kr_factor_ocr.py'));
     watchFile(p.join(tools, 'kr_numeric_ocr', 'kr_numeric.py'));
+    watchFile(p.join(tools, 'kr_green_skill_ocr', 'read_green_skills.py'));
     _watchTargets = targets;
     final captureKeys = <String, String>{};
     for (final key in _rows.keys.where(_isKnown)) {

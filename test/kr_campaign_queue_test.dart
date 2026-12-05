@@ -14,6 +14,8 @@ import 'package:umacapture/src/core/campaign_queue_io.dart';
 import 'package:umacapture/src/core/campaign_runtime_io.dart';
 import 'package:umacapture/src/core/mapper_init.dart';
 import 'package:umacapture/src/core/numeric_runtime_io.dart';
+import 'package:umacapture/src/core/green_skill_runtime_io.dart';
+import 'package:umacapture/src/chara_detail/green_skill_projection.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
 import 'package:umacapture/src/core/platform_controller.dart';
@@ -29,6 +31,7 @@ final _refProvider = Provider<Ref>((ref) => ref);
 /// Leaves scheduling, metadata/provenance, the native capture event, storage
 /// admission and grid-facing publication live; only recognition is substituted.
 class _Runs {
+  final greenCalls = <(String, bool)>[];
   final numericCalls = <(String, bool)>[];
   final calls = <String>[];
   final lookups = <String>[];
@@ -122,6 +125,36 @@ class _Numeric extends NumericRuntime {
   }
 }
 
+class _Green extends GreenSkillRuntime {
+  _Green(GreenSkillRuntime config, this.runs)
+    : super(
+        python: config.python,
+        reader: config.reader,
+        model: config.model,
+        master: config.master,
+        masterSha256: config.masterSha256,
+        cacheDirectory: config.cacheDirectory,
+      );
+  final _Runs runs;
+  @override
+  Future<void> checkEligible(String id, String captureDirectory, {String? expectedCapturedDate}) async {
+    if (!await File(p.join(captureDirectory, 'skill.png')).exists())
+      throw const FileSystemException('missing skill.png');
+  }
+
+  @override
+  Future<GreenSkillProjection> process(
+    String id,
+    String captureDirectory, {
+    bool force = false,
+    String? expectedCapturedDate,
+  }) async {
+    await checkEligible(id, captureDirectory);
+    runs.greenCalls.add((id, force));
+    return const GreenSkillProjection.pending();
+  }
+}
+
 class _Late extends CharaDetailRecordStorage {
   _Late(this.onScanned);
   final void Function() onScanned;
@@ -209,6 +242,7 @@ void main() {
         pathInfoLoader.overrideWith((ref) async => paths),
         moduleVersionLoader.overrideWith((ref) async => null),
         campaignRuntimeFactoryProvider.overrideWithValue((config) => _Runtime(config, runs)),
+        greenSkillRuntimeFactoryProvider.overrideWithValue((config) => _Green(config, runs)),
         numericRuntimeFactoryProvider.overrideWithValue((config) => _Numeric(config, runs)),
         if (onScanned != null) charaDetailRecordStorageLoaderProvider.overrideWith(() => _Late(onScanned)),
       ],
@@ -249,6 +283,7 @@ void main() {
     expect(store.state.entries, isEmpty);
     expect(store.container.read(campaignProjectionsProvider), isEmpty);
     expect(store.container.read(numericProjectionsProvider), isEmpty);
+    expect(store.container.read(greenSkillProjectionsProvider), isEmpty);
     expect(runs.calls, isEmpty);
   }, skip: isKoreanFactorApp);
 
@@ -306,6 +341,33 @@ void main() {
     skip: !isKoreanFactorApp,
   );
 
+  test('green skills use origin confirmation and retry independently of campaign setup', () async {
+    write('legacy', 8);
+    final skill = File(p.join(paths.charaDetailActiveDir.path, 'legacy', 'skill.png'))..writeAsStringSync('123');
+    final store = await boot();
+    await store.queue.configure(
+      config()
+        ..remove('module')
+        ..remove('config'),
+    );
+    await store.queue.inventory();
+    const key = 'active/legacy';
+    expect(store.state.entries[key]?.greenSkill.eligible, isTrue);
+    await store.queue.enqueue([key], confirmKorean: false);
+    expect(runs.greenCalls, isEmpty);
+    expect(store.container.read(greenSkillProjectionsProvider), isEmpty);
+    await store.queue.enqueue([key], confirmKorean: true);
+    await waitFor(() => store.state.entries[key]?.greenSkill.status == 'partial', 'partial green evidence');
+    expect(store.container.read(greenSkillProjectionsProvider).containsKey('legacy'), isTrue);
+    expect(store.state.entries[key]?.status, 'error');
+    await store.queue.enqueue([key], confirmKorean: false);
+    await waitFor(() => runs.greenCalls.length == 2, 'explicit green retry');
+    expect(runs.greenCalls.last, ('legacy', true));
+    await skill.writeAsString('456', flush: true);
+    await waitFor(() => runs.greenCalls.length >= 3, 'changed green evidence');
+    expect(runs.greenCalls.last, ('legacy', false));
+  }, skip: !isKoreanFactorApp);
+
   test(
     'numeric-only inventory, explicit KR origin, partial retry and changed evidence reach the active shelf',
     () async {
@@ -320,6 +382,7 @@ void main() {
       await store.queue.enqueue([key], confirmKorean: false);
       expect(runs.numericCalls, isEmpty);
       expect(store.container.read(numericProjectionsProvider), isEmpty);
+      expect(store.container.read(greenSkillProjectionsProvider), isEmpty);
 
       await store.queue.enqueue([key], confirmKorean: true);
       await waitFor(() => store.state.entries[key]?.numeric.status == 'partial', 'independent numeric result');

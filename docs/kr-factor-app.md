@@ -103,6 +103,21 @@ The trainee badge and aptitude columns keep their original values. CSV and nativ
 record exports retain their original numeric values. Bound numeric results under
 `storage/kr_campaign/numeric-results/` can be reused after reopening the app.
 
+## Hall of Fame green skills
+
+In **전당 기록 보정**, supply the same Python executable, pinned Korean OCR model,
+raw KR master and SHA-256 used for campaign correction. The green skill reader
+uses the original skill-tab image, prediction history and record. The queue
+shows its status separately and reuses matching results after reopening.
+
+The default Green Skills preset includes a corrected KR record when at least
+one position has a verified green icon. It displays a verified Korean name when
+the reader identifies the skill. **미확인** marks unresolved evidence, including
+a green icon whose name could not be verified. A record with only uncertain
+positions does not pass the preset. The all-skills column also displays verified
+green names. Custom native-ID selections and exports use the saved native
+skills. Numeric and campaign correction can finish independently.
+
 ## OCR, review and export
 
 1. Select **한국어 OCR 실행** for each capture attempt. Each click uses a new

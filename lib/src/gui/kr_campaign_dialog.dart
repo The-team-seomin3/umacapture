@@ -222,6 +222,8 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
                       '캠페인 ${_statusLabels[entry.status] ?? entry.status}',
                       '평가점·스탯 ${_statusLabels[entry.numeric.status] ?? entry.numeric.status}',
                       if (entry.numeric.detail.isNotEmpty) entry.numeric.detail,
+                      '녹색 스킬 ${_statusLabels[entry.greenSkill.status] ?? entry.greenSkill.status}',
+                      if (entry.greenSkill.detail.isNotEmpty) entry.greenSkill.detail,
                       if (!entry.knownKr) '캡처 언어 미확인',
                       if (entry.detail.isNotEmpty) entry.detail,
                     ].join(' · ');
