@@ -13,6 +13,7 @@ import 'package:trina_grid/trina_grid.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
 import '/src/chara_detail/spec/campaign_column.dart';
+import '/src/chara_detail/spec/green_skill_column.dart';
 import '/src/chara_detail/spec/item_cell.dart';
 import '/src/chara_detail/spec/item_display.dart';
 import '/src/chara_detail/spec/spec_tree.dart';
@@ -1084,6 +1085,10 @@ Grid _buildGrid(
     for (final spec in displaySpecs) spec.id: ?CampaignGridColumn.forSpec(ref, spec),
   };
 
+  final greenColumns = <String, GreenSkillGridColumn>{
+    for (final spec in displaySpecs) spec.id: ?GreenSkillGridColumn.forSpec(ref, spec),
+  };
+
   // Parse each leaf spec exactly once. Container columns have no value of their
   // own; their cells come from the combined condition computed below.
   final parsedById = <String, List>{};
@@ -1109,7 +1114,8 @@ Grid _buildGrid(
       condition = spec.combineChildren(childConditions, recordList.length);
     } else {
       final native = parsedById[spec.id]!;
-      condition = campaignColumns[spec.id]?.evaluate(ref, spec, recordList, native) ?? spec.evaluate(ref, native);
+      final evaluated = campaignColumns[spec.id]?.evaluate(ref, spec, recordList, native) ?? spec.evaluate(ref, native);
+      condition = greenColumns[spec.id]?.filter(recordList, evaluated) ?? evaluated;
     }
     conditionsById[spec.id] = condition;
     return condition;
@@ -1175,7 +1181,8 @@ Grid _buildGrid(
       return spec.conditionCell(conditionsById[spec.id]![rowIndex]);
     }
     final native = cellBuilders[spec.id]!(parsedById[spec.id]![rowIndex]);
-    return campaignColumns[spec.id]?.cell(recordList[rowIndex], native) ?? native;
+    final record = recordList[rowIndex];
+    return greenColumns[spec.id]?.cell(record, native) ?? campaignColumns[spec.id]?.cell(record, native) ?? native;
   }
 
   final rows = visibleIndices

@@ -29,7 +29,7 @@ ONNX model and pinned normalized master/module in the KR workflow. Packaging
 includes the Python adapter source; it does not install Python or download
 models. For campaign correction, the KR package also needs `tool/kr_campaign_ocr/`
 including `kr_campaign.py` and `scenario_aliases.v1.json`, and the shared factor OCR helpers.
-The score and five-stat reader is packaged in `tool/kr_numeric_ocr/kr_numeric.py` and uses the same Python runtime and Korean OCR model.
+The score and five-stat reader is packaged in `tool/kr_numeric_ocr/kr_numeric.py` and uses the same Python runtime and Korean OCR model. The [Green Skills reader](../tool/kr_green_skill_ocr/README.md) is packaged in `tool/kr_green_skill_ocr/read_green_skills.py` and also requires the configured raw Korean master and its SHA-256.
 Configure a separate raw KR game master and pin in **전당 기록 보정**.
 See the [campaign settings](kr-factor-app.md#hall-of-fame-campaign-correction)
 and the [factor producer runtime and review contract](../tool/kr_factor_ocr/README.md).
