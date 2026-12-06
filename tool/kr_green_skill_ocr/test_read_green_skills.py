@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -75,7 +76,7 @@ class GreenReaderTests(unittest.TestCase):
     def test_catalog_binds_game_skill_and_green_icon(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "master.mdb"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.executescript("""
                     CREATE TABLE skill_data (id INTEGER, icon_id INTEGER);
                     CREATE TABLE text_data (category INTEGER, "index" INTEGER, text TEXT);
