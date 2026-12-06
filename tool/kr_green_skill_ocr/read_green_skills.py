@@ -17,16 +17,16 @@ import kr_factor_ocr as ocr
 
 
 def name_key(text):
-    return "".join(unicodedata.normalize("NFC", text).split())
+    return "".join(unicodedata.normalize("NFC", text).replace("・", "·").split())
 
 
 def green_catalog(master):
-    # The 10xxx skill icon family is the green status icon in the KR master.
+    # The green heart skill uses icon 20181 outside the usual status family.
     catalog = defaultdict(set)
     with closing(sqlite3.connect(master.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         for skill_id, name in db.execute(
             'SELECT s.id,t.text FROM skill_data s JOIN text_data t ON t."index"=s.id '
-            'AND t.category=47 WHERE s.icon_id BETWEEN 10000 AND 19999'
+            'AND t.category=47 WHERE s.icon_id BETWEEN 10000 AND 19999 OR s.icon_id = 20181'
         ):
             if isinstance(name, str) and name.strip():
                 catalog[name_key(name)].add((skill_id, name))
@@ -63,11 +63,6 @@ def ring_suffix(mask):
     h, w = glyph.shape
     if not (0.47 * mask.shape[0] <= h <= 0.85 * mask.shape[0] and 0.84 * h <= w <= 1.17 * h):
         return "", mask.shape[1]
-    corner = max(2, round(h / 5))
-    outside = np.indices((corner, corner)).sum(axis=0) < corner
-    if any(view[:corner, :corner][outside].any() for view in
-           (glyph, glyph[::-1], glyph[:, ::-1], glyph[::-1, ::-1])):
-        return "", mask.shape[1]
     # Across each diameter the ink must be on opposite sides of an empty centre.
     counts = []
     for direction in (glyph, glyph.T):
@@ -80,9 +75,17 @@ def ring_suffix(mask):
             1 + np.count_nonzero(np.diff(np.flatnonzero(sample)) > 1)
             for sample in (line, direction[mid])
         ))
-    if counts in ([2, 2], [4, 4]):
-        return ("○" if counts[0] == 2 else "◎"), int(last[0])
-    return "", mask.shape[1]
+    if counts not in ([2, 2], [4, 4]):
+        return "", mask.shape[1]
+    double = counts == [4, 4]
+    # Two resolved rings on both axes tolerate one pixel of antialiasing
+    # along the curved shoulder. Keep the corner tips clear for both tiers.
+    corner = max(2, round(h / 5)) - int(double)
+    outside = np.indices((corner, corner)).sum(axis=0) < corner
+    if any(view[:corner, :corner][outside].any() for view in
+           (glyph, glyph[::-1], glyph[:, ::-1], glyph[::-1, ::-1])):
+        return "", mask.shape[1]
+    return ("◎" if double else "○"), int(last[0])
 
 
 def name_views(crop):
