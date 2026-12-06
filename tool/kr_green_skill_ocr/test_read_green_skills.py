@@ -59,6 +59,12 @@ class GreenReaderTests(unittest.TestCase):
         self.assertEqual(skills.ring_suffix(mask > 0), ("○", 20))
         cv2.circle(mask, (25, 8), 3, 1, 1)
         self.assertEqual(skills.ring_suffix(mask > 0), ("◎", 20))
+        # Ink at the shoulder of the outer ring can touch the old corner
+        # margin, while its two diameter readings still resolve both rings.
+        mask[3, 21] = 1
+        self.assertEqual(skills.ring_suffix(mask > 0), ("◎", 20))
+        mask[3, 20] = 1
+        self.assertEqual(skills.ring_suffix(mask > 0)[0], "")
         mask[3:14, 20:31] = 1
         self.assertEqual(skills.ring_suffix(mask > 0)[0], "")
 
@@ -80,7 +86,13 @@ class GreenReaderTests(unittest.TestCase):
                 db.executescript("""
                     CREATE TABLE skill_data (id INTEGER, icon_id INTEGER);
                     CREATE TABLE text_data (category INTEGER, "index" INTEGER, text TEXT);
-                    INSERT INTO skill_data VALUES (17, 10041), (18, 20011), (19, 10021);
-                    INSERT INTO text_data VALUES (47, 17, '하나○'), (47, 18, '둘'), (48, 19, '설명');
+                    INSERT INTO skill_data VALUES (17, 10041), (18, 20011), (19, 10021), (210141, 20181);
+                    INSERT INTO text_data VALUES (47, 17, '하나○'), (47, 18, '둘'), (48, 19, '설명'),
+                        (47, 210141, '레이스의 진수・심');
                 """)
-            self.assertEqual(skills.green_catalog(path), {"하나○": {(17, "하나○")}})
+            catalog = skills.green_catalog(path)
+            self.assertEqual(set(catalog), {"하나○", "레이스의진수·심"})
+            pair = [("레이스의 진수·심", 0.99), ("레이스의 진수·심", 0.94)]
+            self.assertEqual(skills.lookup(pair, "", catalog), (210141, "레이스의 진수・심"))
+            catalog["레이스의진수·심"].add((999, "레이스의 진수·심"))
+            self.assertEqual(skills.lookup(pair, "", catalog), (None, None))
