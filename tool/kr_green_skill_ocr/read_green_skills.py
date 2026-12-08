@@ -93,6 +93,11 @@ def name_views(crop):
 
     mask = crop[:, :, 1] < 150  # Brown type has darker green than silver or gold plates.
     suffix, end = ring_suffix(mask)
+    if not suffix:
+        # Confirm a faint double ring only if both lighter masks isolate the same glyph.
+        lighter = ring_suffix(crop[:, :, 1] < 160)
+        if lighter[0] == "◎" and lighter == ring_suffix(crop[:, :, 1] < 170):
+            suffix, end = lighter
     cols = np.flatnonzero(mask[:, :end].any(axis=0))
     if not len(cols):
         return None
