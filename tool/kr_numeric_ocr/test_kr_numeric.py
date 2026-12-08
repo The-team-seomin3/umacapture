@@ -36,7 +36,7 @@ class NumericHeaderTests(unittest.TestCase):
 
     def test_weak_or_disagreeing_views_withhold_only_affected_fields(self):
         initial = [("1000", 1), ("1100", 1), ("1234", .8), ("1234", .99)] + [("1234", 1)] * 8
-        batches = iter([initial, [("1234", .80)]])
+        batches = iter([initial, [("1234", .80)], [("1234", .89)]])
         result = self.read(lambda _: next(batches))
         for name in ("evaluation_value", "speed"):
             self.assertEqual((result[name]["status"], result[name]["value"]), ("unresolved", None))
@@ -50,6 +50,33 @@ class NumericHeaderTests(unittest.TestCase):
                 result = self.read(lambda _: next(batches))["evaluation_value"]
                 self.assertEqual(result["value"], expected)
                 self.assertEqual(result["readings"], ["1000", "1000", text])
+
+    def test_horizontal_retry_requires_unbroken_agreement(self):
+        initial = [("1000", .88), ("1000", .99)] + [("1234", 1)] * 10
+        for retry, candidate, expected in (
+            (("1000", .87), ("1000", .90), 1000),
+            (("1000", .87), ("1001", .99), None),
+            (("1000", .87), ("1000", .89), None),
+            (("1001", .87), None, None),
+        ):
+            with self.subTest(retry=retry, candidate=candidate):
+                batches = iter([initial, [retry]] + ([[candidate]] if candidate else []))
+                self.assertEqual(self.read(lambda _: next(batches))["evaluation_value"]["value"], expected)
+                self.assertEqual(list(batches), [])
+
+    def test_digit_crops_require_two_confident_integers(self):
+        initial = [("111l", .62), ("111l", .72)] + [("1234", 1)] * 10
+        for pair, expected in (
+            ([("1111", .99), ("1111", .90)], 1111),
+            ([("1111", .99), ("111l", .99)], None),
+            ([("1111", .99), ("1112", .99)], None),
+            ([("1111", .99), ("1111", .899)], None),
+        ):
+            with self.subTest(pair=pair):
+                batches = iter([initial, pair])
+                result = self.read(lambda _: next(batches))["evaluation_value"]
+                self.assertEqual(result["value"], expected)
+                self.assertEqual(result["readings"], ["111l", "111l"] + [text for text, _ in pair])
 
     def test_numeric_format_does_not_discard_extraneous_characters(self):
         for text in ("1,00", "12pt", "-1", "", "01", "1.2", "1234,567"):

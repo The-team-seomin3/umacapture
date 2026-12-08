@@ -3,6 +3,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -67,6 +68,14 @@ class GreenReaderTests(unittest.TestCase):
         self.assertEqual(skills.ring_suffix(mask > 0)[0], "")
         mask[3:14, 20:31] = 1
         self.assertEqual(skills.ring_suffix(mask > 0)[0], "")
+
+    def test_faint_double_ring_retry_requires_identical_glyph_boundaries(self):
+        crop = np.full((18, 40, 3), 240, dtype=np.uint8)
+        crop[5:11, 5:11] = 100
+        for second, expected in ((("◎", 20), "◎"), (("◎", 21), ""), (("○", 20), ""), (("", 40), "")):
+            with self.subTest(second=second):
+                with patch.object(skills, "ring_suffix", side_effect=[("", 40), ("◎", 20), second]):
+                    self.assertEqual(skills.name_views(crop)[0], expected)
 
     def test_lookup_preserves_circle_tiers_and_ambiguity(self):
         catalog = {"예시○": {(13, "예시○")}, "예시◎": {(17, "예시◎"), (19, "예시◎")}}

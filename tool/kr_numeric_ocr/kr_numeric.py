@@ -26,6 +26,8 @@ def read_fields(record, predictions, image, recognize):
     height, width = image.shape[:2]
     crops = []
     wider_crops = []
+    horizontal_crops = []
+    digit_crops = []
     native_values = []
     last_right = 0
     for field, pred in zip(FIELDS, numeric, strict=True):
@@ -47,26 +49,52 @@ def read_fields(record, predictions, image, recognize):
         crops.extend((image[y:bottom, x:right], image[max(y - pad, 0):min(bottom + pad, height), x:right]))
         wider_pad = pad + 1
         wider_crops.append(image[max(y - wider_pad, 0):min(bottom + wider_pad, height), x:right])
+        horizontal_crops.append(image[y:bottom, max(0, x - pad):min(width, right + pad)])
+        # Shift the trimmed view by one pixel to check sensitivity to the crop edge.
+        digit_crops.append((
+            image[y + pad:bottom - pad, x:right],
+            image[y + pad + 1:bottom - pad + 1, x:right],
+        ))
         native_values.append(native)
     readings = recognize(crops)
     if len(readings) != len(crops):
         raise ValueError("Incomplete numeric OCR batch")
     fields = {}
     retry = []
+    digit_retry = []
+    horizontal_retry = []
     for i, field in enumerate(FIELDS):
         pair = readings[2 * i:2 * i + 2]
         a, b = (reading_value(text, score) for text, score in pair)
         value = a if a == b else None
         if (a is None) != (b is None) and pair[0][0] == pair[1][0]:
-            retry.append((field, wider_crops[i], a if a is not None else b))
+            retry.append((field, wider_crops[i], a if a is not None else b, horizontal_crops[i]))
+        elif a is None and b is None and pair[0][0] == pair[1][0] and re.fullmatch(r"[0-9]+l", pair[0][0]):
+            if all(crop.size for crop in digit_crops[i]):
+                digit_retry.append((field, digit_crops[i]))
         fields[field] = {"status": "resolved" if value is not None else "unresolved", "value": value,
                          "native": native_values[i], "readings": [text for text, _ in pair]}
     if retry:
-        checks = recognize([crop for _, crop, _ in retry])
-        for (field, _, expected), (text, confidence) in zip(retry, checks, strict=True):
+        checks = recognize([crop for _, crop, _, _ in retry])
+        for (field, wider, expected, horizontal), (text, confidence) in zip(retry, checks, strict=True):
             fields[field]["readings"].append(text)
             if reading_value(text, confidence) == expected:
                 fields[field].update(status="resolved", value=expected)
+            elif text == fields[field]["readings"][0] and horizontal.shape[1] > wider.shape[1]:
+                horizontal_retry.append((field, horizontal, expected))
+    if horizontal_retry:
+        checks = recognize([crop for _, crop, _ in horizontal_retry])
+        for (field, _, expected), (text, confidence) in zip(horizontal_retry, checks, strict=True):
+            fields[field]["readings"].append(text)
+            if reading_value(text, confidence) == expected:
+                fields[field].update(status="resolved", value=expected)
+    if digit_retry:
+        checks = recognize([crop for _, pair in digit_retry for crop in pair])
+        for (field, _), first, second in zip(digit_retry, checks[::2], checks[1::2], strict=True):
+            fields[field]["readings"].extend((first[0], second[0]))
+            value = reading_value(*first)
+            if value is not None and value == reading_value(*second):
+                fields[field].update(status="resolved", value=value)
     return fields
 
 
