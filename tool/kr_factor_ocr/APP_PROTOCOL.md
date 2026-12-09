@@ -216,6 +216,18 @@ Each diagnostic row contains `group`, one-based `index`, `baseline_sid`, `star`,
 or `unresolved` and is distinct from the response status. Selected decisions are
 in `review.rows`; diagnostic `verified` never promotes an OCR suggestion.
 
+For a fresh agent CLI run, add `--retry-empty-candidates` to `kr_factor_app.py run`.
+This opt-in flag uses the pinned model once on a 2× bicubic copy of each
+original name crop whose initial candidate list is empty. The original
+observation, crops and source star remain the review evidence. A separate
+`rows[].retry` object records `method: "bicubic_2x"`, `verified: false` and
+`status` of `suggestion`, `empty`, `ambiguous` or `error`. A successful read
+also records `raw_text`, `score` and `candidate`; the candidate is null unless
+one selected-star factor maps to exactly one module SID (including zero).
+A retry error has no OCR observation. Load returns the stored result without
+rerunning inference. The retry does not populate the review or change any
+decision or export gate. A source-star match does not verify the visible star.
+
 Candidates retain `name_ko`, `factor_id`, `factor_group_id`, `star`, `app_sids`, and
 `match`. Module SID, Scout group ID and selected-star factor ID are separate
 namespaces. Correcting a star requires selecting the corresponding pinned-master

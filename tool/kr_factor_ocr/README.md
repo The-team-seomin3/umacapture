@@ -158,6 +158,24 @@ The diagnostic retains ordered recommendations and counts all distinct matching
 master IDs before checking SID selectability. SID 0 is valid. A unique
 selectable whole-name candidate still requires explicit review.
 
+For agent review, opt in on a fresh working directory:
+
+```text
+python -B tool/kr_factor_ocr/kr_factor_app.py run --request /private/run.json --retry-empty-candidates
+```
+
+The standalone producer also accepts `--retry-empty-candidates`. Both paths
+retry only an empty initial candidate list, once, with 2× bicubic enlargement,
+the same pinned model and the original source star. Use the separate
+`rows[].retry` suggestion alongside the original reading and verify name,
+stars and identity before confirming. Empty, ambiguous or failed retries
+leave the row unresolved. A resumed run reads the saved diagnostic.
+
+The producer and exporter bytes are part of the review binding. Finish existing
+drafts with their matching tools where available. After updating the tools,
+keep any stale draft intact and use a fresh working directory for a new review.
+The retry defaults to off.
+
 ## 2. Prepare and complete a private review file
 
 ```powershell
