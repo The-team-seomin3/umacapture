@@ -138,7 +138,12 @@ class CampaignRuntime {
     });
   }
 
-  Future<CampaignProjection> process(String id, String captureDirectory, {bool force = false}) async {
+  Future<CampaignProjection> process(
+    String id,
+    String captureDirectory, {
+    bool force = false,
+    void Function(bool running)? onReaderExecution,
+  }) async {
     await checkEligible(id, captureDirectory);
     final cache = Directory(cacheDirectory);
     final cachePath = await resolveFutureDirectory(cache);
@@ -156,7 +161,7 @@ class CampaignRuntime {
     await cache.create(recursive: true);
     final attempt = await cache.createTemp('attempt-');
     final output = p.join(attempt.path, 'output');
-    final result = await (transport ?? LocalKrCommandTransport()).execute(python, [
+    final result = await (transport ?? LocalKrCommandTransport()).executeReader(python, [
       '-B',
       '-X',
       'utf8',
@@ -175,7 +180,7 @@ class CampaignRuntime {
       model,
       '--output',
       output,
-    ]);
+    ], onReaderExecution: onReaderExecution);
     if (result.exitCode != 0 && result.exitCode != 2) {
       throw ProcessException(python, [reader], result.stderr.trim(), result.exitCode);
     }

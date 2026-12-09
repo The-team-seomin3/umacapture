@@ -18,7 +18,10 @@ const _statusLabels = {
   'current': '최신',
   'partial': '부분 확인',
   'queued': '대기 중',
+  'preparing': '재시도 준비 중',
+  'checking': '저장 결과 확인 중',
   'running': '보정 중',
+  'validating': '판독 결과 확인 중',
   'missing': '입력 누락',
   'incompatible': '호환되지 않음',
   'error': '처리 실패',
@@ -209,6 +212,7 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
             ],
           ),
         ),
+        if (state.busy) Text('확인된 결과 ${state.verifiedResultCount}개'),
         if (_refreshing) const LinearProgressIndicator(),
         Expanded(
           child: rows.isEmpty

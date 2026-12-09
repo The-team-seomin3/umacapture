@@ -1,7 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:umacapture/src/core/green_skill_runtime_io.dart';
+import 'package:umacapture/src/core/kr_factor_workflow.dart';
+
+import 'support/reader_restore.dart';
+
+class _GreenReader implements KrCommandTransport {
+  _GreenReader(this.run);
+  final Future<KrProcessOutput> Function(String, List<String>) run;
+
+  @override
+  Future<KrProcessOutput> execute(String executable, List<String> arguments) => run(executable, arguments);
+
+  @override
+  Future<void> cancel() async {}
+}
 
 void main() {
   const runtime = GreenSkillRuntime(
@@ -21,13 +38,13 @@ void main() {
     'skill_id': id,
     'name': name,
   };
-  Map<String, Object?> report(Map position, {bool covered = true}) => {
+  Map<String, Object?> report(Map position, {bool covered = true, Map<String, String>? hashes}) => {
     'schema_version': 1,
     'source_sha256': {
-      for (final key in ['record.json', 'prediction.json', 'skill.png']) key: binding[key],
+      for (final key in ['record.json', 'prediction.json', 'skill.png']) key: (hashes ?? binding)[key],
     },
-    'kr_master_sha256': binding['master'],
-    'model_sha256': binding['model'],
+    'kr_master_sha256': (hashes ?? binding)['master'],
+    'model_sha256': (hashes ?? binding)['model'],
     'coverage_complete': covered,
     'positions': [position],
   };
@@ -53,6 +70,81 @@ void main() {
     expect(absent.hasGreen, false);
     for (final uncertain in [report(row('non_green'), covered: false), report(row('unknown'))]) {
       expect(runtime.parseReport(utf8.encode(jsonEncode(uncertain)), native, binding, 2).hasGreen, isNull);
+    }
+  });
+  test('Green Skills readback preserves complete and partial receipts and never starts OCR', () async {
+    final root = await Directory.systemTemp.createTemp('kr-green-restore-');
+    addTearDown(() => root.delete(recursive: true));
+    File write(String path, String value) {
+      final file = File(p.join(root.path, path));
+      file.parent.createSync(recursive: true);
+      return file..writeAsStringSync(value);
+    }
+
+    final record = write(
+      'capture/record.json',
+      jsonEncode({
+        ...native,
+        'metadata': {
+          'record_id': {'self': 'test'},
+          'record_type': 'Standard',
+        },
+      }),
+    );
+    final files = {
+      'record.json': record,
+      'prediction.json': write('capture/prediction.json', '{}'),
+      'skill.png': write('capture/skill.png', 'image'),
+      'model': write('model', 'model'),
+      'master': write('master', 'master'),
+    };
+    final hashes = {
+      for (final entry in files.entries) entry.key: sha256.convert(entry.value.readAsBytesSync()).toString(),
+    };
+    final reader = write('tool/kr_green_skill_ocr/read_green_skills.py', 'reader');
+    write('tool/kr_factor_ocr/kr_factor_ocr.py', 'shared');
+    final events = <String>[];
+    var partial = true;
+    final transport = _GreenReader((executable, args) async {
+      events.add('transport');
+      final output = await Directory(args[args.indexOf('--output-dir') + 1]).create();
+      final skill = partial ? row('green') : row('green', id: 180023, name: '합성 스킬');
+      await File(
+        p.join(output.path, 'green-skill-review.json'),
+      ).writeAsString(jsonEncode(report(skill, hashes: hashes)));
+      return (exitCode: partial ? 2 : 0, stderr: '', stdout: '');
+    });
+    final cache = Directory(p.join(root.path, 'results'));
+    GreenSkillRuntime open() => GreenSkillRuntime(
+      python: 'python',
+      reader: reader.path,
+      model: files['model']!.path,
+      master: files['master']!.path,
+      masterSha256: hashes['master']!,
+      cacheDirectory: cache.path,
+      transport: transport,
+    );
+    void onReaderExecution(bool running) => events.add(running ? 'start' : 'finish');
+    for (final isPartial in [true, false]) {
+      partial = isPartial;
+      events.clear();
+      final result = await open().process(
+        'test',
+        record.parent.path,
+        force: !isPartial,
+        onReaderExecution: onReaderExecution,
+      );
+      expect(result.complete, !partial);
+      expect(events, ['start', 'transport', 'finish']);
+
+      events.clear();
+      await expectReadOnlyRestore(cache, () async {
+        final restored = await open().process('test', record.parent.path, onReaderExecution: onReaderExecution);
+        expect(restored.complete, !partial);
+        expect(restored.hasGreen, true);
+        expect(restored.positions.single.name, partial ? null : '합성 스킬');
+      });
+      expect(events, isEmpty);
     }
   });
   test('rejects misbound, invalid or missing positions and mismatched exit', () {

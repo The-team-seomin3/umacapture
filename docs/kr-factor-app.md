@@ -87,6 +87,13 @@ The reader keeps the original capture and its native record. A partial diagnosti
 verified display fields; only a complete campaign result can produce a derived record.
 Factor review and its export gate operate separately.
 
+On reopening, **저장 결과 확인 중** means the app is checking a saved result and its
+inputs. A valid complete or partial result reappears without starting its OCR reader.
+An explicit partial-result retry shows **재시도 준비 중** during setup.
+**보정 중** means the app is invoking that reader. **판독 결과 확인 중** means the
+reader has returned and the app is checking its output. The dialog counts verified
+results across the three readers and shows their individual status for each record.
+
 ## Hall of Fame score, stats and rank
 
 The same KR correction queue also reads the evaluation score and the five stats

@@ -2,9 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/core/campaign_queue.dart';
+import 'package:umacapture/src/chara_detail/numeric_projection.dart';
 import 'package:umacapture/src/gui/kr_factor_workflow.dart';
 
 class _Queue extends CampaignQueue {
+  void showPhase(String phase) {
+    state = CampaignQueueState(
+      busy: true,
+      entries: {
+        'archive/partial': const CampaignQueueEntry(
+          id: 'partial',
+          shelf: 'archive',
+          status: 'missing',
+          numeric: NumericQueueResult('partial', projection: NumericProjection(score: 120)),
+        ),
+        'active/working': CampaignQueueEntry(
+          id: 'working',
+          shelf: 'active',
+          knownKr: true,
+          status: phase,
+          numeric: NumericQueueResult(phase),
+          greenSkill: GreenSkillQueueResult(phase),
+        ),
+      },
+    );
+  }
+
   int scans = 0;
   int cancels = 0;
   final batches = <(List<String>, bool)>[];
@@ -71,6 +94,21 @@ Future<void> _open(WidgetTester tester, _Queue queue) async {
 }
 
 void main() {
+  testWidgets('all reader labels distinguish receipt checking, OCR and result validation', (tester) async {
+    final queue = _Queue();
+    await _open(tester, queue);
+    for (final (status, label) in [
+      ('checking', '저장 결과 확인 중'),
+      ('preparing', '재시도 준비 중'),
+      ('running', '보정 중'),
+      ('validating', '판독 결과 확인 중'),
+    ]) {
+      queue.showPhase(status);
+      await tester.pump();
+      expect(find.text('확인된 결과 1개'), findsOneWidget);
+      expect(find.text('캠페인 $label · 평가점·스탯 $label · 녹색 스킬 $label'), findsOneWidget);
+    }
+  });
   testWidgets('inventory limits bulk processing to known KR and confirms individually selected legacy records', (
     tester,
   ) async {

@@ -67,7 +67,13 @@ abstract class SkillImageRuntime<T> {
     }
   }
 
-  Future<T> process(String id, String captureDirectory, {bool force = false, String? expectedCapturedDate}) async {
+  Future<T> process(
+    String id,
+    String captureDirectory, {
+    bool force = false,
+    String? expectedCapturedDate,
+    void Function(bool running)? onReaderExecution,
+  }) async {
     await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
     final files = _paths(captureDirectory);
     final binding = await _hashFiles(files);
@@ -103,13 +109,13 @@ abstract class SkillImageRuntime<T> {
     await cache.create(recursive: true);
     final attempt = await cache.createTemp('attempt-');
     final output = p.join(attempt.path, 'output');
-    final run = await (transport ?? LocalKrCommandTransport()).execute(python, [
+    final run = await (transport ?? LocalKrCommandTransport()).executeReader(python, [
       '-B',
       '-X',
       'utf8',
       reader,
       ...readerArguments(captureDirectory, output),
-    ]);
+    ], onReaderExecution: onReaderExecution);
     if (run.exitCode != 0 && run.exitCode != 2) {
       throw ProcessException(python, [reader], run.stderr.trim(), run.exitCode);
     }

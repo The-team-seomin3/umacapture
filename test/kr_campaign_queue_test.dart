@@ -31,6 +31,8 @@ final _refProvider = Provider<Ref>((ref) => ref);
 /// Leaves scheduling, metadata/provenance, the native capture event, storage
 /// admission and grid-facing publication live; only recognition is substituted.
 class _Runs {
+  bool restoreSkillResults = false;
+  void Function(String reader)? observe;
   final greenCalls = <(String, bool)>[];
   final numericCalls = <(String, bool)>[];
   final calls = <String>[];
@@ -61,15 +63,25 @@ class _Runtime extends CampaignRuntime {
 
   @override
   Future<CampaignProjection?> cached(String id, String captureDirectory) async {
+    runs.observe?.call('campaign');
     runs.lookups.add(id);
     return runs.cache[id];
   }
 
   @override
-  Future<CampaignProjection> process(String id, String captureDirectory, {bool force = false}) async {
+  Future<CampaignProjection> process(
+    String id,
+    String captureDirectory, {
+    bool force = false,
+    void Function(bool running)? onReaderExecution,
+  }) async {
+    onReaderExecution?.call(true);
+    runs.observe?.call('campaign');
     runs.calls.add(id);
     await runs.waits[id]?.future;
     await checkEligible(id, captureDirectory);
+    onReaderExecution?.call(false);
+    runs.observe?.call('campaign');
     final result = CampaignProjection.fromReport(
       {
         'schema_version': 1,
@@ -117,9 +129,17 @@ class _Numeric extends NumericRuntime {
     String captureDirectory, {
     bool force = false,
     String? expectedCapturedDate,
+    void Function(bool running)? onReaderExecution,
   }) async {
     await checkEligible(id, captureDirectory);
-    runs.numericCalls.add((id, force));
+    runs.observe?.call('numeric');
+    if (!runs.restoreSkillResults || force) {
+      onReaderExecution?.call(true);
+      runs.observe?.call('numeric');
+      runs.numericCalls.add((id, force));
+      onReaderExecution?.call(false);
+      runs.observe?.call('numeric');
+    }
     final score = int.parse(await File(p.join(captureDirectory, 'skill.png')).readAsString());
     return NumericProjection(score: score, speed: force ? 1 : null, stamina: 1, power: 1, guts: 1, intelligence: 1);
   }
@@ -149,9 +169,17 @@ class _Green extends GreenSkillRuntime {
     String captureDirectory, {
     bool force = false,
     String? expectedCapturedDate,
+    void Function(bool running)? onReaderExecution,
   }) async {
     await checkEligible(id, captureDirectory);
-    runs.greenCalls.add((id, force));
+    runs.observe?.call('green');
+    if (!runs.restoreSkillResults || force) {
+      onReaderExecution?.call(true);
+      runs.observe?.call('green');
+      runs.greenCalls.add((id, force));
+      onReaderExecution?.call(false);
+      runs.observe?.call('green');
+    }
     return const GreenSkillProjection.pending();
   }
 }
@@ -237,7 +265,7 @@ void main() {
     return record;
   }
 
-  Future<_Store> boot({void Function()? onScanned}) async {
+  Future<_Store> boot({void Function()? onScanned, void Function(CampaignQueueState)? onState}) async {
     final container = ProviderContainer(
       overrides: [
         pathInfoLoader.overrideWith((ref) async => paths),
@@ -249,7 +277,7 @@ void main() {
       ],
     );
     container.listen(charaDetailRecordStorageLoaderProvider, (_, _) {});
-    container.listen(campaignQueueProvider, (_, _) {});
+    container.listen(campaignQueueProvider, (_, state) => onState?.call(state));
     await container.read(charaDetailRecordStorageLoaderProvider.future);
     await container.read(charaDetailArchiveStorageLoaderProvider.future);
     final store = _Store(container, PlatformController(container.read(_refProvider), const {}));
@@ -341,6 +369,70 @@ void main() {
     },
     skip: !isKoreanFactorApp,
   );
+
+  test('saved results reopen through checking; only reader calls enter running', () async {
+    write('sample', 7);
+    File(p.join(paths.charaDetailActiveDir.path, 'sample', 'skill.png')).writeAsStringSync('100');
+    final store = await boot();
+    await store.queue.configure(config());
+    await store.queue.inventory();
+    const key = 'active/sample';
+    final phases = <String>[];
+    void inspect(String reader) {
+      final row = store.state.entries[key]!;
+      final observed = switch (reader) {
+        'campaign' => row.status,
+        'numeric' => row.numeric.status,
+        _ => row.greenSkill.status,
+      };
+      phases.add('$reader/$observed');
+    }
+
+    runs.observe = inspect;
+    await store.queue.enqueue([key], confirmKorean: true);
+    await waitFor(() => store.state.entries[key]?.greenSkill.status == 'partial', 'fresh results');
+    expect(phases, [
+      for (final reader in ['campaign', 'numeric', 'green'])
+        for (final phase in ['checking', 'running', 'validating']) '$reader/$phase',
+    ]);
+    store.dispose();
+    stores.remove(store);
+    runs.restoreSkillResults = true;
+    runs.observe = null;
+    final observed = <String>{};
+    final next = await boot(
+      onState: (state) {
+        final row = state.entries[key];
+        if (row != null) {
+          observed.addAll([
+            'campaign/${row.status}',
+            'numeric/${row.numeric.status}',
+            'green/${row.greenSkill.status}',
+          ]);
+        }
+      },
+    );
+    await waitFor(() => next.state.entries[key]?.greenSkill.status == 'partial', 'reopened saved results');
+    for (final reader in ['campaign', 'numeric', 'green']) {
+      expect(observed, contains('$reader/checking'));
+      expect(observed, isNot(contains('$reader/running')));
+    }
+    expect(next.state.entries[key]?.status, 'current');
+    expect(next.state.entries[key]?.numeric.status, 'partial');
+    expect(runs.calls, ['sample']);
+    expect(runs.numericCalls, [('sample', false)]);
+    expect(runs.greenCalls, [('sample', false)]);
+    observed.clear();
+    await next.queue.enqueue([key], confirmKorean: false);
+    await waitFor(() => runs.greenCalls.length == 2, 'explicit partial retry');
+    for (final reader in ['numeric', 'green']) {
+      expect(observed, contains('$reader/preparing'));
+      expect(observed, isNot(contains('$reader/checking')));
+      expect(observed, contains('$reader/running'));
+    }
+    expect(runs.numericCalls.last, ('sample', true));
+    expect(runs.greenCalls.last, ('sample', true));
+  }, skip: !isKoreanFactorApp);
 
   test('green skills use origin confirmation and retry independently of campaign setup', () async {
     write('legacy', 8);
