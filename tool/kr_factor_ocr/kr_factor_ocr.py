@@ -235,6 +235,37 @@ def recognize(crops, model):
     return list(zip(output.txts, map(float, output.scores)))
 
 
+def retry_suggestion(text, score, star, resolver):
+    """Resolve a second observation without promoting it into the initial candidates."""
+    if (not isinstance(text, str) or type(score) not in (int, float)
+            or not math.isfinite(score) or not 0 <= score <= 1):
+        raise ValueError("Invalid retry OCR observation")
+    candidates = resolver.recommendation(text, star)["candidates"]
+    candidate = candidates[0] if len(candidates) == 1 and len(candidates[0]["app_sids"]) == 1 else None
+    status = "suggestion" if candidate is not None else "ambiguous" if candidates else "empty"
+    return {"method": "bicubic_2x", "status": status, "raw_text": text, "score": score,
+            "candidate": candidate, "verified": False}
+
+
+def retry_empty_candidates(rows, crops, model, resolver):
+    """Batch one bicubic retry per eligible original name crop."""
+    import cv2
+
+    eligible = [i for i, row in enumerate(rows) if not row["candidates"] and "retry" not in row]
+    if not eligible:
+        return
+    try:
+        enlarged = [cv2.resize(crops[i], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC) for i in eligible]
+        observations = recognize(enlarged, model)
+        retries = [retry_suggestion(text, score, rows[i]["star"], resolver)
+                   for i, (text, score) in zip(eligible, observations, strict=True)]
+    except Exception:
+        # Retry failure leaves the baseline usable and the affected rows unconfirmed.
+        retries = [{"method": "bicubic_2x", "status": "error", "verified": False} for _ in eligible]
+    for i, retry in zip(eligible, retries, strict=True):
+        rows[i]["retry"] = retry
+
+
 def run(args):
     import cv2
     import numpy as np
@@ -280,6 +311,8 @@ def run(args):
             else "candidate_sid_differs" if status == "candidate_only" else "unresolved")
         row["crop"] = f"crops/{row['group']}-{row['index']:03d}-name.png"
         row["star_crop"] = f"crops/{row['group']}-{row['index']:03d}-star.png"
+    if getattr(args, "retry_empty_candidates", False):
+        retry_empty_candidates(rows, crops, args.model, resolver)
     if before != {n: digest(p) for n, p in paths.items()}:
         raise ValueError("Input changed during processing")
     report = {
@@ -323,6 +356,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--master-sha256", required=True)
     parser.add_argument("--factor-info-sha256", required=True)
+    parser.add_argument("--retry-empty-candidates", action="store_true")
     args = parser.parse_args()
     try:
         return run(args)

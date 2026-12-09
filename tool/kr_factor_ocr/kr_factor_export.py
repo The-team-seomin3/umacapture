@@ -188,6 +188,19 @@ def original_recommendation(observed, factors, resolver, version):
     return {"candidates": candidates, "lookup_stage": stage, "master_id_count": len(seen), "status": status}
 
 
+def bound_retry(observed, resolver, version):
+    retry = observed["retry"]
+    if version != 2 or observed["candidates"] or type(retry) is not dict:
+        raise ValueError("Retry requires an empty original candidate list")
+    if retry.get("status") == "error":
+        expected = {"method": "bicubic_2x", "status": "error", "verified": False}
+    else:
+        expected = kr.retry_suggestion(retry.get("raw_text"), retry.get("score"), observed["star"], resolver)
+    if canonical(retry) != canonical(expected):
+        raise ValueError("Retry suggestion differs from the pinned factor identity")
+    return expected
+
+
 def load_context(args):
     import cv2
     import numpy as np
@@ -267,6 +280,8 @@ def load_context(args):
     factors_by_id = {factor["factor_id"]: factor for factor in factors}
     for row, observed in zip(rows, diagnostic["rows"]):
         row.update(original_recommendation(observed, factors_by_id, resolver, version))
+        if "retry" in observed:
+            row["retry"] = bound_retry(observed, resolver, version)
     bindings = {
         "inputs_sha256": {key: hashes[key] for key in diagnostic["inputs_sha256"] if key in hashes},
         "diagnostic_sha256": hashes["diagnostic"], "model_sha256": kr.MODEL_SHA256,

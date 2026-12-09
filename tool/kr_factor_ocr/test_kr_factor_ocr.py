@@ -258,5 +258,21 @@ class MasterRace(unittest.TestCase):
                     kr.load_master(path, kr.digest(path))
 
 
+
+class EmptyCandidateRetry(unittest.TestCase):
+    def test_multiple_candidates_or_sids_do_not_select_an_identity(self):
+        from kr_factor_ocr import Resolver, retry_suggestion
+
+        factors = [{"factor_id": 101, "factor_group_id": 1, "stars": 1, "name_ko": "이름"},
+                   {"factor_id": 102, "factor_group_id": 1, "stars": 2, "name_ko": "이름"},
+                   {"factor_id": 202, "factor_group_id": 2, "stars": 2, "name_ko": "이름"}]
+        for resolver in (Resolver(factors, [{"sid": 0, "gid": 101}]),
+                         Resolver(factors[:2], [{"sid": 0, "gid": 101}, {"sid": 9, "gid": 101}]),
+                         Resolver(factors[:2], [])):
+            retry = retry_suggestion("이름", .97, 2, resolver)
+            self.assertEqual((retry["status"], retry["candidate"], retry["verified"]),
+                             ("ambiguous", None, False))
+
+
 if __name__ == "__main__":
     unittest.main()

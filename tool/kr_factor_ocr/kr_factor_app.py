@@ -248,7 +248,7 @@ def lookup(request):
             "total": len(matches), "offset": offset, "limit": limit}
 
 
-def dispatch(command, request):
+def dispatch(command, request, *, retry_empty_candidates=False):
     if type(request) is not dict:
         raise ValueError("Request must be a JSON object")
     version = request.get("schema_version", SCHEMA_VERSION)
@@ -268,7 +268,8 @@ def dispatch(command, request):
                 raise
             raise WorkDirectoryExists("The requested working directory already exists") from error
         with redirect_stdout(sys.stderr):
-            result = kr.run(argparse.Namespace(**vars(args), output=args.diagnostics))
+            result = kr.run(argparse.Namespace(**vars(args), output=args.diagnostics,
+                                               retry_empty_candidates=retry_empty_candidates))
             if result != 2:
                 raise ValueError("Diagnostic producer did not return needs-review")
             exporter.prepare_review(args)
@@ -317,8 +318,12 @@ def main(argv=None):
         parser.add_argument("--config", type=Path)
         parser.add_argument("--for", dest="target", choices=OPERATIONS)
         parser.add_argument("--report", type=Path)
+        parser.add_argument("--retry-empty-candidates", action="store_true",
+                            help="Run one 2x bicubic retry on originally empty candidate rows")
         args = parser.parse_args(argv)
         command = args.command
+        if args.retry_empty_candidates and command != "run":
+            raise ValueError("--retry-empty-candidates is supported only for run")
         if not args.request and not args.config:
             raise ValueError("Provide --request and/or --config explicitly")
         if command != "preflight" and args.target:
@@ -337,7 +342,8 @@ def main(argv=None):
         stage = "preflight" if command == "preflight" else "dispatch"
         with redirect_stdout(sys.stderr):
             value = (cli.preflight(sys.modules[__name__], request, target, settings)
-                     if command == "preflight" else dispatch(command, request))
+                     if command == "preflight" else dispatch(command, request,
+                                                             retry_empty_candidates=args.retry_empty_candidates))
         code = 1 if value["status"] == "error" else 2 if value["status"] == "needs_review" else 0
     except Exception as error:
         value = {"status": "error", "completed": False, "error_type": type(error).__name__,

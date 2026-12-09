@@ -36,12 +36,12 @@ class AppAdapter(unittest.TestCase):
         self.addCleanup(inference.stop)
         self.before = {p: kr.digest(p) for p in f.source.iterdir()}
 
-    def call(self, command, request=None):
+    def call(self, command, request=None, *, flags=()):
         path = self.fixture.root / "request.json"
         path.write_bytes(exporter.encoded(request or self.request))
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = app.main([command, "--request", str(path)])
+            code = app.main([command, "--request", str(path), *flags])
         lines = stdout.getvalue().splitlines()
         self.assertEqual(len(lines), 1, stdout.getvalue())
         return code, json.loads(lines[0])
@@ -80,6 +80,60 @@ class AppAdapter(unittest.TestCase):
         self.assertEqual(self.call("validate-review")[0], 2)
         self.assertEqual({p: kr.digest(p) for p in self.fixture.source.iterdir()}, self.before)
         self.assertEqual(self.call("run")[0], 1)
+
+    def test_empty_retry_is_an_unconfirmed_suggestion_across_resume_and_export(self):
+        first = [("", .4), ("다른", .99), ("", .3)]
+        self.inference.side_effect = [first, [("가", .97), ("", .2)]]
+        code, result = self.call("run", flags=("--retry-empty-candidates",))
+        self.assertEqual(code, 2, result)
+        initial, nonempty, empty = result["rows"]
+        self.assertEqual((initial["raw_text"], initial["score"], initial["candidates"], initial["status"]),
+                         ("", .4, [], "unresolved"))
+        retry = initial["retry"]
+        self.assertEqual((retry["status"], retry["verified"], retry["raw_text"]), ("suggestion", False, "가"))
+        self.assertEqual((retry["candidate"]["app_sids"], retry["candidate"]["factor_id"],
+                          retry["candidate"]["factor_group_id"], retry["candidate"]["star"]), ([0], 102, 1, 2))
+        self.assertNotIn("retry", nonempty)
+        self.assertEqual((empty["retry"]["status"], empty["retry"]["candidate"]), ("empty", None))
+        original, resized = [call.args[0] for call in self.inference.call_args_list]
+        self.assertEqual(len(resized), 2)
+        self.assertEqual(resized[0].shape[:2], tuple(x * 2 for x in original[0].shape[:2]))
+        self.assertEqual(self.call("load")[1]["rows"], result["rows"])
+        self.assertEqual(self.inference.call_count, 2)
+        self.assertIsNone(result["review"]["rows"][0]["app_sid"])
+        self.assertIsNone(result["review"]["rows"][0]["observed_name"])
+        self.assertEqual(result["review"]["rows"][0]["decision"], "unreviewed")
+        output = self.fixture.root / "output/record-kr.json"
+        request = {**self.request, "output": str(output), "evidence_output": str(self.fixture.root / "evidence")}
+        self.assertEqual(self.call("export", request)[0], 2)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.save(result)[0], 0)
+        self.assertEqual(self.call("export", request)[0], 0)
+        self.assertEqual(exporter.read_json(output)["factors"]["self"], [{"id": 0, "star": 2}])
+        self.assertEqual({p: kr.digest(p) for p in self.fixture.source.iterdir()}, self.before)
+        draft = Path(result["review_path"])
+        saved = exporter.read_json(draft)
+        saved["bindings"]["tool_sha256"]["kr_factor_ocr.py"] = "0" * 64
+        stale = exporter.encoded(saved)
+        draft.write_bytes(stale)
+        for command in ("load", "export"):
+            code, blocked = self.call(command, request)
+            self.assertEqual((code, blocked["reason"]), (1, "stale_review_tools"))
+            self.assertEqual(draft.read_bytes(), stale)
+
+    def test_retry_failure_preserves_baseline_and_diagnostic_pin(self):
+        self.inference.side_effect = [[("", .4), ("가", .9), ("가", .9)], [(None, .8)]]
+        code, result = self.call("run", flags=("--retry-empty-candidates",))
+        self.assertEqual(code, 2, result)
+        retry = result["rows"][0]["retry"]
+        self.assertEqual(retry, {"method": "bicubic_2x", "status": "error", "verified": False})
+        diagnostic = Path(result["diagnostics"]) / "diagnostic.json"
+        d = exporter.read_json(diagnostic)
+        d["rows"][0]["retry"] = {**retry, "verified": True}
+        diagnostic.write_bytes(exporter.encoded(d))
+        original = Path(result["review_path"]).read_bytes()
+        self.assertEqual(self.call("load")[0], 1)
+        self.assertEqual(Path(result["review_path"]).read_bytes(), original)
 
     def test_owner_answer_round_trip_and_locked_request_history(self):
         initial = self.start()
