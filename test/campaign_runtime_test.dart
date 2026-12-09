@@ -7,10 +7,13 @@ import 'package:path/path.dart' as p;
 import 'package:umacapture/src/core/campaign_runtime_io.dart';
 import 'package:umacapture/src/core/kr_factor_workflow.dart';
 
+import 'support/reader_restore.dart';
+
 /// Exercises the filesystem and persisted receipt with a small producer double.
 class _CampaignReader implements KrCommandTransport {
   int calls = 0;
   bool partial = false;
+  void Function()? onExecute;
   bool changeInput = false;
   bool corruptBinding = false;
   bool alterDerived = false;
@@ -23,6 +26,7 @@ class _CampaignReader implements KrCommandTransport {
   @override
   Future<KrProcessOutput> execute(String executable, List<String> arguments) async {
     calls++;
+    onExecute?.call();
     String arg(String key) => arguments[arguments.indexOf('--$key') + 1];
     final root = arg('capture');
     final module = arg('module');
@@ -144,24 +148,50 @@ void main() {
 
   test('complete and partial results survive restart; source record and confirmed zero survive both', () async {
     final original = File(p.join(capture, 'record.json')).readAsStringSync();
+    final events = <String>[];
+    transport.onExecute = () => events.add('transport');
+    void onReaderExecution(bool running) => events.add(running ? 'start' : 'finish');
     for (final partial in [false, true]) {
       transport.partial = partial;
       write('active/r/campaign.png', 'input-$partial');
       expect(await runtime().cached('r', capture), isNull);
-      final projection = await runtime().process('r', capture);
+      events.clear();
+      final projection = await runtime().process('r', capture, onReaderExecution: onReaderExecution);
+      expect(events, ['start', 'transport', 'finish']);
       expect(projection.fans, 0);
       expect(projection.g1Wins, 0);
       expect(projection.scenarioLabel, '한국어');
       expect(projection.trainedDate, partial ? null : DateTime(2026, 12, 1));
-      expect((await runtime().cached('r', capture))?.fans, 0);
-      expect((await runtime().process('r', capture)).g1Wins, 0);
+      events.clear();
+      await expectReadOnlyRestore(Directory(cache), () async {
+        expect((await runtime().cached('r', capture))?.fans, 0);
+        final restored = await runtime().process('r', capture, onReaderExecution: onReaderExecution);
+        expect(restored.complete, !partial);
+        expect(restored.g1Wins, 0);
+      });
+      expect(events, isEmpty);
       expect(File(p.join(capture, 'record.json')).readAsStringSync(), original);
     }
     expect(transport.calls, 2);
     transport.partial = false;
-    final retried = await runtime().process('r', capture, force: true);
+    final retried = await runtime().process('r', capture, force: true, onReaderExecution: onReaderExecution);
+    expect(events, ['start', 'transport', 'finish']);
     expect(retried.complete, isTrue);
     expect(transport.calls, 3);
+  });
+
+  test('a transport failure ends reader execution without publishing a result', () async {
+    final events = <String>[];
+    transport.onExecute = () {
+      events.add('transport');
+      throw StateError('reader unavailable');
+    };
+    await expectLater(
+      runtime().process('r', capture, onReaderExecution: (running) => events.add(running ? 'start' : 'finish')),
+      throwsStateError,
+    );
+    expect(events, ['start', 'transport', 'finish']);
+    expect(await runtime().cached('r', capture), isNull);
   });
 
   test('changed model, reader or corrupted output invalidates the cache and can be retried', () async {

@@ -14,6 +14,23 @@ abstract interface class KrCommandTransport {
   Future<void> cancel();
 }
 
+extension KrReaderExecution on KrCommandTransport {
+  /// Notify the correction queue only while it is invoking a reader. Receipt
+  /// lookup and validation on either side of this call can also take time.
+  Future<KrProcessOutput> executeReader(
+    String executable,
+    List<String> arguments, {
+    void Function(bool running)? onReaderExecution,
+  }) async {
+    onReaderExecution?.call(true);
+    try {
+      return await execute(executable, arguments);
+    } finally {
+      onReaderExecution?.call(false);
+    }
+  }
+}
+
 class LocalKrCommandTransport implements KrCommandTransport {
   Process? _process;
   bool _cancelled = false;

@@ -31,6 +31,8 @@ class ReaderQueueResult<T> {
   final T? projection;
 }
 
+const _activeReaderStatuses = {'checking', 'preparing', 'running', 'validating'};
+
 class CampaignQueueEntry {
   const CampaignQueueEntry({
     required this.id,
@@ -50,9 +52,9 @@ class CampaignQueueEntry {
   final GreenSkillQueueResult greenSkill;
   bool get canProcess =>
       status != 'queued' &&
-      status != 'running' &&
-      numeric.status != 'running' &&
-      greenSkill.status != 'running' &&
+      !_activeReaderStatuses.contains(status) &&
+      !_activeReaderStatuses.contains(numeric.status) &&
+      !_activeReaderStatuses.contains(greenSkill.status) &&
       (eligible || numeric.eligible || greenSkill.eligible);
 }
 
@@ -62,6 +64,11 @@ class CampaignQueueState {
   final Map<String, CampaignQueueEntry> entries;
   final bool busy;
   final String? error;
+
+  int get verifiedResultCount => entries.values
+      .expand((entry) => [entry.projection, entry.numeric.projection, entry.greenSkill.projection])
+      .whereType<Object>()
+      .length;
 }
 
 final campaignRuntimeFactoryProvider = Provider<CampaignRuntime Function(CampaignRuntime)>(
@@ -605,7 +612,7 @@ class _Work {
   }
 
   Future<void> _processCampaign(String key, CharaDetailRecord row, int? epoch, bool force) async {
-    _set(key, 'running');
+    _set(key, force ? 'preparing' : 'checking');
     _emit();
     try {
       final run = _runtime();
@@ -626,7 +633,13 @@ class _Work {
         action: (_) async {
           if (_closed || _epochs[key] != epoch) return null;
           final cached = force ? null : await run.cached(row.id, _capture(key));
-          return cached ?? await run.process(row.id, _capture(key), force: force);
+          return cached ??
+              await run.process(
+                row.id,
+                _capture(key),
+                force: force,
+                onReaderExecution: _readerExecution(key, epoch, (status) => _set(key, status)),
+              );
         },
       );
       if (!_closed && projection != null && _epochs[key] == epoch) {
@@ -638,6 +651,12 @@ class _Work {
       }
     }
   }
+
+  void Function(bool) _readerExecution(String key, int? epoch, void Function(String) update) => (running) {
+    if (_closed || _epochs[key] != epoch) return;
+    update(running ? 'running' : 'validating');
+    _emit();
+  };
 
   void _setReader(String key, {NumericQueueResult? numeric, GreenSkillQueueResult? greenSkill}) {
     final entry = _entries[key]!;
@@ -661,7 +680,7 @@ class _Work {
     bool Function(T) complete,
     void Function(ReaderQueueResult<T>) update,
   ) async {
-    update(ReaderQueueResult<T>('running'));
+    update(ReaderQueueResult<T>(force ? 'preparing' : 'checking'));
     _emit();
     try {
       final run = prepare();
@@ -678,7 +697,13 @@ class _Work {
         disregarding: const {LongReadKind.liveCapture},
         action: (_) async {
           if (_closed || _epochs[key] != epoch) return null;
-          return run.process(row.id, _capture(key), force: force, expectedCapturedDate: row.metadata.capturedDate);
+          return run.process(
+            row.id,
+            _capture(key),
+            force: force,
+            expectedCapturedDate: row.metadata.capturedDate,
+            onReaderExecution: _readerExecution(key, epoch, (status) => update(ReaderQueueResult<T>(status))),
+          );
         },
       );
       if (!_closed && projection != null && _epochs[key] == epoch) {

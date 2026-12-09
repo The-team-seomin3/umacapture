@@ -7,9 +7,12 @@ import 'package:path/path.dart' as p;
 import 'package:umacapture/src/core/kr_factor_workflow.dart';
 import 'package:umacapture/src/core/numeric_runtime_io.dart';
 
+import 'support/reader_restore.dart';
+
 class _Reader implements KrCommandTransport {
   int calls = 0;
   bool partial = false;
+  void Function()? onExecute;
   bool changeImage = false;
   bool wrongNative = false;
   bool wrongDigest = false;
@@ -19,6 +22,7 @@ class _Reader implements KrCommandTransport {
   @override
   Future<KrProcessOutput> execute(String executable, List<String> arguments) async {
     calls++;
+    onExecute?.call();
     String arg(String key) => arguments[arguments.indexOf(key) + 1];
     final capture = arg('--capture');
     final output = await Directory(arg('--output')).create();
@@ -105,6 +109,30 @@ void main() {
     expect((await runtime.process('test', capture)).complete, isTrue);
     expect(reader.calls, 2);
     expect((jsonDecode(await File(p.join(capture, 'record.json')).readAsString()))['status']['guts'], 300);
+  });
+
+  test('partial and complete numeric readback skip OCR and preserve the pointed attempt', () async {
+    final events = <String>[];
+    reader.onExecute = () => events.add('transport');
+    void onReaderExecution(bool running) => events.add(running ? 'start' : 'finish');
+
+    for (final partial in [true, false]) {
+      reader.partial = partial;
+      events.clear();
+      final result = await runtime.process('test', capture, force: !partial, onReaderExecution: onReaderExecution);
+      expect(result.complete, !partial);
+      expect(events, ['start', 'transport', 'finish']);
+
+      events.clear();
+      await expectReadOnlyRestore(Directory(runtime.cacheDirectory), () async {
+        final restored = await runtime.process('test', capture, onReaderExecution: onReaderExecution);
+        expect(restored.complete, !partial);
+        expect(restored.speed, partial ? null : 100);
+        expect(restored.guts, 100);
+      });
+      expect(events, isEmpty);
+    }
+    expect(reader.calls, 2);
   });
 
   test('refuses inconsistent native values, model digest and input changes during OCR', () async {
