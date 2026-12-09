@@ -145,6 +145,15 @@ authorized handoff.
   unavailable handoff, not a reason to scan private trees. Public issue comments use
   the logical issue/run ID plus a sanitized result, never expanded private paths or
   raw account data; add the published permalink to the local index afterward.
+- **At verified OCR receipt:** Recognition Team retains the authorized source ZIP
+  and required original inputs byte for byte in the private issue run. Reuse a
+  matching verified run or create a new one under the existing layout. Index the
+  run and record archive and member SHA-256 hashes, capture scope, source revision,
+  and required model, module, configuration or master dependencies in its summary.
+- **For later OCR work on the same host:** check the local index first and verify
+  the requested revision and saved hashes before reuse. Record any required
+  material that is missing or fails verification and use the existing authorized
+  Drive transfer for those items. Report an unreadable index as unavailable.
 - **Before authorized worktree cleanup:** identify this task's reusable results and
   dependencies still inside it (including ignored scratch, captures and build output).
   Copy needed files into a new durable run, not a symlink/reference back to the tree;
