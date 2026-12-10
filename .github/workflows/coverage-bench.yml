@@ -21,8 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, no-debug-heap, modules, sharded]
-        rep: [1, 2]
+        variant: [modules, sharded]
+        rep: [1, 2, 3]
+        include:
+          - { variant: baseline, rep: 1 }
+          - { variant: no-debug-heap, rep: 1 }
     steps:
       - uses: actions/checkout@v4
 
@@ -104,13 +107,35 @@ jobs:
         shell: pwsh
         working-directory: native/cmake-build-tests
         run: |
-          $out = & .\umacapture_tests.exe --duration=true 2>&1
+          $out = & .\umacapture_tests.exe --duration=true --no-colors 2>&1
           $out | Select-String 'test cases:|Status:'
           $rows = $out | Select-String '^(\d+\.\d+) s: (.*)$' | ForEach-Object {
             [pscustomobject] @{ Seconds = [double] $_.Matches[0].Groups[1].Value; Name = $_.Matches[0].Groups[2].Value }
           }
           "total of per-case durations: {0:N1} s over {1} cases" -f ($rows | Measure-Object Seconds -Sum).Sum, $rows.Count
           $rows | Sort-Object Seconds -Descending | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 300
+
+      # Coverage identity across variants: the covered (file, line) set, its hash, and the set itself per file.
+      - name: Coverage summary
+        if: always()
+        shell: pwsh
+        run: |
+          [xml] $x = Get-Content -Raw native\coverage\coverage.xml
+          $byFile = @{}
+          $valid = 0
+          foreach ($c in $x.SelectNodes('//class')) {
+            foreach ($l in $c.SelectNodes('lines/line')) {
+              $valid++
+              if ([int64] $l.hits -gt 0) { $byFile[$c.filename] += @([int] $l.number) }
+            }
+          }
+          $lines = foreach ($f in ($byFile.Keys | Sort-Object)) { "$f`: " + (($byFile[$f] | Sort-Object -Unique) -join ',') }
+          $covered = ($byFile.Values | ForEach-Object { $_ | Sort-Object -Unique } | Measure-Object).Count
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($lines -join "`n")))
+          "COVERAGE-SUMMARY variant=${{ matrix.variant }} rep=${{ matrix.rep }} line-rate=$($x.coverage.'line-rate') covered=$covered valid=$valid sha256=$hash"
+          '::group::covered lines'
+          $lines | ForEach-Object { "COVERED $_" }
+          '::endgroup::'
 
       - name: Upload coverage report
         if: always()
