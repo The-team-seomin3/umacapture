@@ -92,15 +92,6 @@ TEST_CASE("string-payload messages") {
     checkMessage(error("boom"), R"({"type":"onError","message":"boom"})");
 }
 
-TEST_CASE("a rejected live start identifies the operation without changing the error message") {
-    checkMessage(
-        captureStartError("pipeline refused"),
-        R"({"type":"onError","message":"pipeline refused","operation":"startCapture"})");
-    const Json parsed = Json::parse(captureStartError("boom: \x8e\xc0\x8d\x73"));
-    CHECK(parsed.at("operation") == "startCapture");
-    CHECK_FALSE(Json::parse(error("updateFrame failed")).contains("operation"));
-}
-
 TEST_CASE("an error that ends one attempt names it, and any other error names none") {
     // Absence is the meaning of the unscoped form: "not about any one attempt". A front end fails the card for a
     // scoped error only when the id is the attempt it is showing.

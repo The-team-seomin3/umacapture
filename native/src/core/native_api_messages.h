@@ -46,11 +46,6 @@ inline std::string error(const std::string &message, const std::string &record_i
 
 inline std::string captureStarted() { return json_util::Json{{"type", "onCaptureStarted"}}.dump(); }
 
-inline std::string captureStartError(const std::string &message) {
-    return json_util::Json{{"type", "onError"}, {"message", message}, {"operation", "startCapture"}}.dump(
-        -1, ' ', false, json_util::Json::error_handler_t::replace);
-}
-
 inline std::string captureStopped() { return json_util::Json{{"type", "onCaptureStopped"}}.dump(); }
 
 inline std::string scrollReady(int index) {
