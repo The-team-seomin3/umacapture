@@ -822,13 +822,19 @@ class LiveCaptureStartReservation {
   final LongReadRegistry _registry;
   LongReadToken? _token;
 
-  bool get held => _token != null;
   bool owns(LongReadToken token) => identical(_token, token);
 
   LongReadToken reserve(PathInfo layout) => _token = _registry.claimUntilReleasedWhenFree(
-    kind: LongReadKind.liveCapture,
+    kind: LongReadKind.captureStarting,
     paths: liveCaptureLongReadPaths(layout),
   );
+
+  bool acknowledgeIfHeld() {
+    final token = _token;
+    if (token == null) return false;
+    _registry.acknowledgeCaptureStart(token);
+    return true;
+  }
 
   void release() {
     final token = _token;
@@ -904,7 +910,9 @@ void listenLiveCaptureLongRead(Ref ref) {
     // A session already announced must not be announced twice: the flag can be republished without
     // an edge (the provider re-reads its stream on rebuild), and a second token is a claim whose
     // release nobody holds.
-    if (token != null || reservation.held) {
+    // Promote the reservation only when the ordinary capture flag can also tell
+    // a relocation to stop this session before moving its paths.
+    if (reservation.acknowledgeIfHeld() || token != null) {
       return;
     }
     // The layout and not `pathInfoProvider`: this needs to know where the store is, not that it

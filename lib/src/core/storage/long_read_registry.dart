@@ -357,6 +357,10 @@ enum LongReadKind {
   ///    written down long before this member existed.
   liveCapture,
 
+  /// KR capture paths reserved before the native session acknowledgment.
+  /// Relocation can stop an acknowledged [liveCapture], so only that kind is disregarded.
+  captureStarting,
+
   /// Merging two records the user says are the same uma: publishing the survivor,
   /// rewriting every reference to the retired id, and removing it.
   ///
@@ -951,6 +955,16 @@ class LongReadRegistry extends Notifier<Map<LongReadToken, LongReadClaim>> {
       throw LongReadNotStartedException.busy(holder);
     }
     return claimUntilReleased(kind: kind, paths: paths);
+  }
+
+  /// Acknowledges the same capture reservation without releasing any of its paths.
+  void acknowledgeCaptureStart(LongReadToken token) {
+    if (!ref.mounted) return;
+    final claim = state[token];
+    if (claim == null || claim.kind != LongReadKind.captureStarting) return;
+    state = {...state, token: (kind: LongReadKind.liveCapture, holds: claim.holds)};
+    // A waiter that disregards live capture may now be able to start.
+    _wakeWaiters();
   }
 
   /// Moves every hold of [token] to [fraction], clamped into `[0, 1]`.

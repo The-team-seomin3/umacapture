@@ -86,8 +86,9 @@ enum MigrationOutcome {
 /// relocation attempted while the user is capturing. That is not this seam's
 /// rule: a relocation *stops* a capture rather than refusing for one —
 /// [DataRootMigrationController.migrate] takes `isCapturing` and `stopCapture`
-/// for exactly that. The exception is data this claim carries, not a branch
-/// inside `migrate`.
+/// for exactly that. A KR [LongReadKind.captureStarting] reservation still
+/// refuses the move until the capture flag acknowledges the session. Both
+/// kinds are checked when the declaration runs, even if it was built earlier.
 LongReadDeclaration dataRootRelocationLongReadDeclaration(RefBase ref, DataRootMigrationController controller) {
   return LongReadDeclaration.claimWhenFree(
     registry: ref.read(longReadRegistryProvider.notifier),

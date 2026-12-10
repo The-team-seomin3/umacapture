@@ -541,10 +541,7 @@ void main() {
       'failed start released startup',
     );
     expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.idle);
-    expect(
-      store.container.read(longReadRegistryProvider).values.where((claim) => claim.kind == LongReadKind.liveCapture),
-      isEmpty,
-    );
+    expect(store.container.read(longReadRegistryProvider), isEmpty);
     expect(nativeMethods.where((m) => m == 'startCapture'), hasLength(1));
   }, skip: !isKoreanFactorApp);
 
@@ -579,10 +576,11 @@ void main() {
     final start = store.controller.startCapture();
     await waitFor(() => nativeMethods.contains('startCapture'), 'native dispatch entered');
     final token = atDispatch.single;
-    expect(claims()[token]?.kind, LongReadKind.liveCapture);
-    expect(blockedWriter, LongReadKind.liveCapture);
-    expect(registry.heldBy([paths.charaDetailActiveDir]), LongReadKind.liveCapture);
-    expect(registry.heldBy([paths.tempDir]), LongReadKind.liveCapture);
+    final pendingHolds = claims()[token]?.holds;
+    expect(claims()[token]?.kind, LongReadKind.captureStarting);
+    expect(blockedWriter, LongReadKind.captureStarting);
+    expect(registry.heldBy([paths.charaDetailActiveDir]), LongReadKind.captureStarting);
+    expect(registry.heldBy([paths.tempDir]), LongReadKind.captureStarting);
 
     store.controller.handleNativeMessage('{"type":"onError","message":"updateFrame failed: camera unavailable"}');
     expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.dispatching);
@@ -594,6 +592,8 @@ void main() {
     await waitFor(() => store.container.read(capturingStateProvider), 'successful capture flag');
     expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
     expect(claims().keys, [token], reason: 'the flag must reuse the dispatch reservation');
+    expect(claims()[token]?.kind, LongReadKind.liveCapture);
+    expect(claims()[token]?.holds, same(pendingHolds), reason: 'acknowledgment preserves every claimed path');
     ack.complete();
     await start;
     await stopSession(store);

@@ -90,6 +90,7 @@ List<String> _namesOf(LongReadKind kind) => [
     LongReadKind.import => const ['取り込み', 'インポート'],
     LongReadKind.videoImport => const ['動画', 'クリップ'],
     LongReadKind.liveCapture => const ['キャプチャ', '録画', '画面'],
+    LongReadKind.captureStarting => const ['캡처 시작'],
     LongReadKind.merge => const ['統合', 'マージ'],
     LongReadKind.delete => const ['削除'],
   },
