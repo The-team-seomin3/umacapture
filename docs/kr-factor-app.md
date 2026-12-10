@@ -125,6 +125,33 @@ positions does not pass the preset. The all-skills column also displays verified
 green names. Custom native-ID selections and exports use the saved native
 skills. Numeric and campaign correction can finish independently.
 
+## Prepare newly captured KR records
+
+1. Complete the usual three-tab capture in the KR app. Wait for the saved
+   record to appear as an eligible entry in **전당 기록 보정**. The app admits
+   live KR captures automatically and can process them while it stays open.
+   Capture Data Team can verify the source and identify the corresponding
+   saved records for the operator.
+2. For an authorized CLI run, close the app normally after admission. Close
+   both desktop variants and any other prepare process in the same Windows
+   session. The packaged CLI uses the same exclusive startup lock as the apps.
+3. Windows Build Team follows the [Windows preparation runbook](windows-kr-prepare.md)
+   to verify the package and KR root, then runs read-only `preflight`. Check
+   that the target records are listed and that the plan's actionable work is
+   authorized. The plan covers the KR store and lists work by record and
+   reader. Apply the plan to prepare missing, stale or invalid results.
+   Compatible complete and partial results are reused, including work that
+   finished while the app was open. Preserve eligibility and cancellation blocks.
+4. After the CLI exits, reopen the matching KR app on the same root. Check
+   the prepared records in **전당 기록 보정** and verify the available values
+   in the Hall of Fame. The app checks and reuses compatible saved results.
+
+For copied or historical records, verify KR origin separately and admit the
+eligible records through the app's [existing-record workflow](#hall-of-fame-campaign-correction)
+before closing it. Copying the files alone does not admit a record. The guide
+covers Hall of Fame correction. Factor review and Evaluator workflows are
+separate, and a run against the owner's working store needs its own approval.
+
 ## OCR, review and export
 
 1. Select **한국어 OCR 실행** for each capture attempt. Each click uses a new

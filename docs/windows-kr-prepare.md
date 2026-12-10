@@ -5,6 +5,9 @@ Use a dedicated Windows test account, a local disposable directory, and copies
 of authorized KR fixtures. Applying to the owner's working store requires
 separate authorization. Run the commands in one PowerShell 7.2 or later session.
 
+For capture verification and queue admission before preparation, see
+[Prepare newly captured KR records](kr-factor-app.md#prepare-newly-captured-kr-records).
+
 ## Build and isolate the targets
 
 Build from the exact candidate SHA with the pinned SDK per the
