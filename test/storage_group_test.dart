@@ -105,9 +105,14 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
 
 // These reads inspect JP roots, packaged executables, or bound inputs and outputs.
 const readOnlyPathExemptions = {
-  (file: 'bootstrap.dart', base: 'documentsDirectory', segment: 'umacapture'),
-  (file: 'bootstrap.dart', base: 'supportDirectory', segment: 'umacapture'),
+  (file: 'kr_root_selection_io.dart', base: 'documentsDirectory', segment: 'umacapture'),
+  (file: 'kr_root_selection_io.dart', base: 'supportDirectory', segment: 'umacapture'),
   (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),
+  (file: 'kr_correction_paths.dart', base: 'executableDirectory', segment: 'tool'),
+  (file: 'kr_prepare_io.dart', base: 'entry', segment: 'record.json'),
+  (file: 'kr_prepare_target_io.dart', base: 'roaming', segment: 'umasagashi'),
+  (file: 'kr_prepare_target_io.dart', base: 'package', segment: 'umacapture_kr_prepare.exe'),
+  (file: 'kr_prepare_target_io.dart', base: 'package', segment: 'build-manifest.json'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_campaign_ocr'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_numeric_ocr'),
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_green_skill_ocr'),

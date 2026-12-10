@@ -4,7 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:umacapture/src/core/kr_factor_workflow.dart';
+import 'package:umacapture/src/core/kr_command_transport.dart';
+import 'package:umacapture/src/core/kr_receipt_inspection.dart';
 import 'package:umacapture/src/core/numeric_runtime_io.dart';
 
 import 'support/reader_restore.dart';
@@ -74,6 +75,7 @@ void main() {
         'metadata': {
           'record_id': {'self': 'test'},
           'record_type': 'Normal',
+          'captured_date': '2026/12/01',
         },
         'evaluation_value': 300,
         'status': {
@@ -133,6 +135,37 @@ void main() {
       expect(events, isEmpty);
     }
     expect(reader.calls, 2);
+  });
+
+  test('numeric inspection reuses a partial receipt and planned work rejects changed inputs', () async {
+    const date = '2026/12/01';
+    final cache = Directory(runtime.cacheDirectory);
+    final missing = await runtime.inspect('test', capture, expectedCapturedDate: date);
+    expect(missing.status, KrReceiptStatus.missing);
+    expect(cache.existsSync(), isFalse);
+    expect(reader.calls, 0);
+    reader.partial = true;
+    await runtime.processPlanned('test', capture, expectedBinding: missing.binding, expectedCapturedDate: date);
+
+    await expectReadOnlyRestore(cache, () async {
+      final reusable = await runtime.inspect('test', capture, expectedCapturedDate: date);
+      expect(reusable.status, KrReceiptStatus.reusable);
+      expect(reusable.complete, isFalse);
+      expect(reusable.projection?.guts, 100);
+      expect(reusable.projection?.speed, isNull);
+      await runtime.processPlanned('test', capture, expectedBinding: reusable.binding, expectedCapturedDate: date);
+      await File(runtime.reader).writeAsString('updated');
+      final stale = await runtime.inspect('test', capture, expectedCapturedDate: date);
+      expect(stale.status, KrReceiptStatus.stale);
+      expect(stale.changedKeys, ['reader']);
+      await expectLater(
+        runtime.processPlanned('test', capture, expectedBinding: reusable.binding, expectedCapturedDate: date),
+        throwsFormatException,
+      );
+      final wrongDate = await runtime.inspect('test', capture, expectedCapturedDate: '2026/12/02');
+      expect(wrongDate.status, KrReceiptStatus.blocked);
+    });
+    expect(reader.calls, 1);
   });
 
   test('refuses inconsistent native values, model digest and input changes during OCR', () async {

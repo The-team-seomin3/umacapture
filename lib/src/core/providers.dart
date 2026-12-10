@@ -8,12 +8,17 @@ import '/const.dart';
 // the rest of this file already uses.
 import '/src/core/app_logger.dart' show registerAppRoots;
 import '/src/core/bootstrap.dart';
+import '/src/core/fs/record_store_names.dart';
 import '/src/core/fs/platform_dirs.dart';
 import '/src/core/fs/record_store_unavailable.dart';
 import '/src/core/fs/root_storage_maintenance.dart';
 import '/src/core/path_entity.dart';
+import '/src/core/kr_correction_paths.dart';
 import '/src/core/storage/long_read_registry.dart';
 import '/src/core/utils.dart';
+
+export '/src/core/fs/record_store_names.dart'
+    show charaDetailArchiveTransactionDirName, charaDetailWriteTransactionDirName;
 
 final packageInfoLoader = FutureProvider<PackageInfo>((ref) {
   return PackageInfo.fromPlatform();
@@ -85,12 +90,6 @@ NotifierProvider<SettableNotifier<T>, T> settableNotifierProvider<T>(T initial) 
   return NotifierProvider<SettableNotifier<T>, T>(() => SettableNotifier<T>(initial));
 }
 
-/// Directory name of the archive move's transaction journal.
-const charaDetailArchiveTransactionDirName = '.umacapture-transactions';
-
-/// Directory name of the active-record write transaction's journal.
-const charaDetailWriteTransactionDirName = '.umacapture-write-transactions';
-
 /// The archive transaction's journal root, given the record store's own root
 /// (`…/storage/chara_detail`).
 ///
@@ -151,9 +150,9 @@ class PathInfo {
   /// is before anyone has been through it.
   DirectoryPath get tempDir => (dataRoot ?? documentDir) / "temp";
 
-  DirectoryPath get storageDir => (dataRoot ?? documentDir) / "storage";
+  DirectoryPath get storageDir => (dataRoot ?? documentDir) / storageSegment;
 
-  DirectoryPath get modulesDir => (dataRoot ?? supportDir) / "modules";
+  DirectoryPath get modulesDir => (dataRoot ?? supportDir) / modulesSegment;
 
   /// Directory holding the Hive settings boxes.
   ///
@@ -167,9 +166,9 @@ class PathInfo {
   /// App-managed custom notification sounds (OPFS-backed on web).
   DirectoryPath get customSoundDir => storageDir / "sound";
 
-  DirectoryPath get charaDetailDir => storageDir / "chara_detail";
+  DirectoryPath get charaDetailDir => storageDir / recordsSegment;
 
-  DirectoryPath get charaDetailActiveDir => charaDetailDir / "active";
+  DirectoryPath get charaDetailActiveDir => charaDetailDir / activeShelf;
 
   /// Sibling of [charaDetailActiveDir] holding archived records.
   ///
@@ -177,7 +176,7 @@ class PathInfo {
   /// are excluded from re-recognition while remaining browsable. They are still
   /// considered for capture dedup and inheritance resolution, which read both the
   /// active and archive sets.
-  DirectoryPath get charaDetailArchiveDir => charaDetailDir / "archive";
+  DirectoryPath get charaDetailArchiveDir => charaDetailDir / archiveShelf;
 
   /// Sibling of [charaDetailActiveDir] holding the user's own data the app could
   /// not read, kept for recovery. Its contents are counted straight into a

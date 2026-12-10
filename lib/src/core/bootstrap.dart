@@ -19,27 +19,15 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-import '/const.dart';
 import '/src/core/app_logger.dart';
 import '/src/core/app_variant.dart';
 
+import 'kr_root_selection_io.dart';
+
+export 'kr_root_selection_io.dart' show bootstrapFileName, dataRootOverrideEnvVar, koreanDataRootEnvVar;
+
 /// Current on-disk schema version of [bootstrapFileName].
 const int _bootstrapVersion = 1;
-
-/// Name of the fixed bootstrap file that records the data root override.
-///
-/// Public so the settings UI can show its location, letting a user hand-edit the
-/// data root if the in-app change ever fails to write it.
-const String bootstrapFileName = "data_root.json";
-
-/// Environment variable that overrides the data root, taking precedence over
-/// [bootstrapFileName].
-///
-/// Unlike the file, this is process-scoped (set only in the launching
-/// process's environment) and leaves no state behind if the process is killed,
-/// which is what makes it safe for an automated test harness to use instead of
-/// the file — see the doc comment at the top of this library.
-const String dataRootOverrideEnvVar = "UMACAPTURE_DATA_ROOT";
 
 const String _versionKey = "version";
 
@@ -86,8 +74,6 @@ Future<File> _bootstrapFile() async {
   return File(p.join(supportDir.path, isKoreanFactorApp ? koreanBootstrapFileName : bootstrapFileName));
 }
 
-const String koreanDataRootEnvVar = 'UMACAPTURE_KR_DATA_ROOT';
-
 class KoreanDataRootException implements Exception {
   const KoreanDataRootException(this.message);
   final String message;
@@ -106,24 +92,7 @@ Future<String> readKoreanDataRoot({
   configuredDataRoot = null;
   dataRootDegraded = false;
   try {
-    final file = File(p.join(supportDirectory.path, koreanBootstrapFileName));
-    var createDefault = false;
-    var root = environment[koreanDataRootEnvVar];
-    if (root == null || root.trim().isEmpty) {
-      if (file.existsSync()) {
-        final value = jsonDecode(file.readAsStringSync());
-        if (value is! Map ||
-            value['version'] != 1 ||
-            value['data_root'] is! String ||
-            (value['data_root'] as String).trim().isEmpty) {
-          throw const FormatException('KR 데이터 경로 설정 형식이 올바르지 않습니다.');
-        }
-        root = value['data_root'] as String;
-      } else {
-        root = p.join(supportDirectory.path, koreanDefaultDataDirName);
-        createDefault = true;
-      }
-    }
+    final (configured: root, :createDefault) = selectKoreanDataRoot(supportDirectory, environment);
     configuredDataRoot = root;
     if (!p.isAbsolute(root) || (!createDefault && !_ensureUsable(root))) {
       throw const FormatException('KR 데이터 경로가 없거나 절대 경로가 아닙니다. 드라이브와 권한을 확인하세요.');
@@ -131,32 +100,7 @@ Future<String> readKoreanDataRoot({
     final actual = Directory(root).existsSync()
         ? Directory(root).resolveSymbolicLinksSync()
         : p.join(supportDirectory.resolveSymbolicLinksSync(), koreanDefaultDataDirName);
-    // On Windows path_provider uses RoamingAppData/CompanyName/ProductName
-    // from Runner.rc. Both variants share the company, but JP's ProductName
-    // is umacapture. The provider gives this process the KR product directory.
-    final jpSupport = Directory(p.join(supportDirectory.parent.path, 'umacapture'));
-    final protected = <String>[
-      p.join(documentsDirectory.path, 'umacapture'),
-      jpSupport.path,
-      p.join(jpSupport.path, 'modules'),
-      p.join(supportDirectory.path, 'modules'),
-    ];
-    final jpEnv = environment[dataRootOverrideEnvVar];
-    if (jpEnv != null && jpEnv.trim().isNotEmpty) protected.add(jpEnv);
-    final jpFile = File(p.join(jpSupport.path, bootstrapFileName));
-    if (jpFile.existsSync()) {
-      final jp = jsonDecode(jpFile.readAsStringSync());
-      if (jp is Map && jp['data_root'] is String) protected.add(jp['data_root'] as String);
-    }
-    for (final source in protected) {
-      if (!p.isAbsolute(source)) continue;
-      final target = Directory(source).existsSync()
-          ? Directory(source).resolveSymbolicLinksSync()
-          : p.normalize(source);
-      if (p.equals(actual, target) || p.isWithin(target, actual) || p.isWithin(actual, target)) {
-        throw const FormatException('KR 데이터 경로가 JP 저장소와 겹칩니다. 별도 폴더를 선택하세요.');
-      }
-    }
+    checkKoreanRootOverlap(actual, supportDirectory, documentsDirectory, environment);
     if (createDefault) Directory(actual).createSync(recursive: true);
     final probe = Directory(actual).createTempSync('.kr-startup-probe-');
     probe.deleteSync();

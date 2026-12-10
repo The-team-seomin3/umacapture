@@ -8,7 +8,8 @@ import 'package:path/path.dart' as p;
 
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/fs/resolve_future_directory_io.dart';
-import '/src/core/kr_factor_workflow.dart';
+import '/src/core/kr_command_transport.dart';
+import '/src/core/kr_receipt_inspection.dart';
 
 const _sources = ['record.json', 'prediction.json', 'skill.png'];
 const _equal = DeepCollectionEquality();
@@ -67,45 +68,103 @@ abstract class SkillImageRuntime<T> {
     }
   }
 
+  Future<KrReceiptInspection<T>> inspect(String id, String captureDirectory, {String? expectedCapturedDate}) async {
+    try {
+      await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
+      final files = _paths(captureDirectory);
+      final binding = await _hashFiles(files);
+      checkBinding(binding);
+      await _checkCacheLocation(captureDirectory);
+      final native = await _object(files['record.json']!, expectedSha256: binding['record.json']);
+      _checkIdentity(native, id, expectedCapturedDate);
+      return _inspectReceipt(id, binding, native);
+    } on FileSystemException catch (error) {
+      return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
+    } on FormatException catch (error) {
+      return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.message);
+    }
+  }
+
+  Future<void> _checkCacheLocation(String captureDirectory) async {
+    final protected = await Directory(captureDirectory).resolveSymbolicLinks();
+    final destination = await resolveFutureDirectory(Directory(cacheDirectory));
+    if (p.equals(protected, destination) || p.isWithin(protected, destination)) {
+      throw const FormatException('판독 결과 경로는 원본 캡처 폴더 밖에 있어야 합니다.');
+    }
+  }
+
+  File _pointer(String id) => File(p.join(cacheDirectory, '${sha256.convert(utf8.encode(id))}.json'));
+
+  Future<KrReceiptInspection<T>> _inspectReceipt(String id, Map<String, String> binding, Map native) =>
+      inspectKrReceipt(
+        pointer: _pointer(id),
+        id: id,
+        binding: binding,
+        readReport: (output, exit) => _readOutput(output, native, binding, exit),
+      );
+
+  Future<({T projection, String reportDigest})> _readOutput(
+    String output,
+    Map native,
+    Map<String, String> binding,
+    int exit,
+  ) async {
+    final bytes = await reportFile(output).readAsBytes();
+    return (projection: parseReport(bytes, native, binding, exit), reportDigest: sha256.convert(bytes).toString());
+  }
+
   Future<T> process(
     String id,
     String captureDirectory, {
     bool force = false,
     String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
+  }) => _process(
+    id,
+    captureDirectory,
+    force: force,
+    expectedCapturedDate: expectedCapturedDate,
+    onReaderExecution: onReaderExecution,
+  );
+
+  Future<T> processPlanned(
+    String id,
+    String captureDirectory, {
+    required Map<String, String> expectedBinding,
+    String? expectedCapturedDate,
+    void Function(bool running)? onReaderExecution,
+  }) => _process(
+    id,
+    captureDirectory,
+    force: false,
+    expectedBinding: expectedBinding,
+    expectedCapturedDate: expectedCapturedDate,
+    onReaderExecution: onReaderExecution,
+  );
+
+  Future<T> _process(
+    String id,
+    String captureDirectory, {
+    required bool force,
+    String? expectedCapturedDate,
+    Map<String, String>? expectedBinding,
+    void Function(bool running)? onReaderExecution,
   }) async {
     await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
     final files = _paths(captureDirectory);
     final binding = await _hashFiles(files);
     checkBinding(binding);
+    if (expectedBinding != null && !_equal.equals(expectedBinding, binding)) {
+      throw const FormatException('The reader inputs no longer match the checked plan.');
+    }
+    await _checkCacheLocation(captureDirectory);
     final cache = Directory(cacheDirectory);
-    final protected = await Directory(captureDirectory).resolveSymbolicLinks();
-    final destination = await resolveFutureDirectory(cache);
-    if (p.equals(protected, destination) || p.isWithin(protected, destination)) {
-      throw const FormatException('판독 결과 경로는 원본 캡처 폴더 밖에 있어야 합니다.');
-    }
-    final pointer = File(p.join(cache.path, '${sha256.convert(utf8.encode(id))}.json'));
-    final native = await _object(files['record.json']!);
+    final pointer = _pointer(id);
+    final native = await _object(files['record.json']!, expectedSha256: expectedBinding?['record.json']);
     _checkIdentity(native, id, expectedCapturedDate);
-    if (!force && await pointer.exists()) {
-      try {
-        final saved = await _object(pointer.path);
-        final attempt = saved['attempt'];
-        if (_equal.equals(binding, saved['binding']) &&
-            saved['id'] == id &&
-            attempt is String &&
-            RegExp(r'^attempt-[a-zA-Z0-9]+$').hasMatch(attempt)) {
-          final bytes = await reportFile(p.join(cache.path, attempt, 'output')).readAsBytes();
-          if (sha256.convert(bytes).toString() == saved['report_sha256']) {
-            return parseReport(bytes, native, binding, saved['exit']);
-          }
-        }
-      } on FormatException {
-        // A damaged receipt is replaced only after a new successful read.
-      } on FileSystemException {
-        // An incomplete attempt can be reproduced from the original capture.
-      }
-    }
+    final existing = force ? null : (await _inspectReceipt(id, binding, native)).projection;
+    if (existing != null) return existing;
+
     await cache.create(recursive: true);
     final attempt = await cache.createTemp('attempt-');
     final output = p.join(attempt.path, 'output');
@@ -119,8 +178,7 @@ abstract class SkillImageRuntime<T> {
     if (run.exitCode != 0 && run.exitCode != 2) {
       throw ProcessException(python, [reader], run.stderr.trim(), run.exitCode);
     }
-    final bytes = await reportFile(output).readAsBytes();
-    final projection = parseReport(bytes, native, binding, run.exitCode);
+    final parsed = await _readOutput(output, native, binding, run.exitCode);
     if (!_equal.equals(binding, await _hashFiles(files))) throw const FormatException('판독 중 입력이 변경되었습니다.');
     final staged = File(p.join(attempt.path, 'receipt.json'));
     await staged.writeAsString(
@@ -129,12 +187,12 @@ abstract class SkillImageRuntime<T> {
         'binding': binding,
         'attempt': p.basename(attempt.path),
         'exit': run.exitCode,
-        'report_sha256': sha256.convert(bytes).toString(),
+        'report_sha256': parsed.reportDigest,
       }),
       flush: true,
     );
     await staged.rename(pointer.path);
-    return projection;
+    return parsed.projection;
   }
 }
 
@@ -142,8 +200,19 @@ Future<Map<String, String>> _hashFiles(Map<String, String> paths) => Isolate.run
   () async => {for (final e in paths.entries) e.key: (await sha256.bind(File(e.value).openRead()).first).toString()},
 );
 
-Future<Map> _object(String path) async {
-  final value = jsonDecode(await File(path).readAsString());
+Future<Map> _object(String path, {String? expectedSha256}) async {
+  final file = File(path);
+  final String json;
+  if (expectedSha256 == null) {
+    json = await file.readAsString();
+  } else {
+    final bytes = await file.readAsBytes();
+    if (sha256.convert(bytes).toString() != expectedSha256) {
+      throw const FormatException('The capture record changed during inspection.');
+    }
+    json = utf8.decode(bytes);
+  }
+  final value = jsonDecode(json);
   if (value is! Map) throw const FormatException('JSON 객체가 필요합니다.');
   return value;
 }

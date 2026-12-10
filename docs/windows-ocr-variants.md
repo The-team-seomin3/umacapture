@@ -50,6 +50,9 @@ define as the UI, not a separate environment switch.
 
 ## Deliver the Windows KR app to the owner
 
+For preflight, advance preparation and isolated package verification, see the
+[Windows KR Hall of Fame preparation runbook](windows-kr-prepare.md).
+
 Keep each verified Windows KR package in its own local build directory. The
 owner launches `.release/umacapture_kr.exe` in the primary checkout. On this
 Windows host, `.release` is a **directory symbolic link** to the selected

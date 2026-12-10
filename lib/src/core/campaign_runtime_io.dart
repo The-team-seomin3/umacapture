@@ -9,7 +9,8 @@ import 'package:path/path.dart' as p;
 import '/src/chara_detail/campaign_projection.dart';
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/fs/resolve_future_directory_io.dart';
-import '/src/core/kr_factor_workflow.dart';
+import '/src/core/kr_command_transport.dart';
+import '/src/core/kr_receipt_inspection.dart';
 
 const _captureFiles = ['record.json', 'prediction.json', 'campaign.json', 'campaign.png'];
 const _moduleFiles = ['version_info.json', 'race_title_info.json', 'labels.json'];
@@ -99,30 +100,39 @@ class CampaignRuntime {
     final pointer = _pointer(id);
     if (!await pointer.exists()) return null;
     await checkEligible(id, captureDirectory);
-    return _cached(pointer, id, captureDirectory, await _binding(captureDirectory));
+    return (await _inspectReceipt(id, captureDirectory, await _binding(captureDirectory))).projection;
   }
 
-  Future<CampaignProjection?> _cached(File pointer, String id, String directory, Map<String, String> binding) async {
-    if (!await pointer.exists()) return null;
+  Future<KrReceiptInspection<CampaignProjection>> inspect(
+    String id,
+    String captureDirectory, {
+    String? expectedCapturedDate,
+  }) async {
     try {
-      final receipt = await _object(pointer.path);
-      if (receipt['version'] != 1 || receipt['id'] != id || !_equal.equals(receipt['binding'], binding)) return null;
-      final attempt = receipt['attempt'];
-      if (attempt is! String || !RegExp(r'^attempt-[a-zA-Z0-9]+$').hasMatch(attempt)) return null;
-      final target = p.join(cacheDirectory, attempt, 'output');
-      final code = receipt['exit'];
-      if (code != 0 && code != 2) return null;
-      final parsed = await _readOutput(directory, target, code as int, binding);
-      if (parsed.reportDigest != receipt['report_sha256']) return null;
-      return parsed.projection;
-    } on FileSystemException {
-      return null;
-    } on FormatException {
-      return null;
+      await _checkInputs(id, captureDirectory);
+      final binding = await _binding(captureDirectory);
+      await _checkPlannedDate(id, captureDirectory, binding, expectedCapturedDate);
+      return _inspectReceipt(id, captureDirectory, binding);
+    } on FileSystemException catch (error) {
+      return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
+    } on FormatException catch (error) {
+      return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.message);
     } on TypeError {
-      return null;
+      return const KrReceiptInspection(KrReceiptStatus.blocked, reason: 'An input has an invalid JSON structure.');
     }
   }
+
+  Future<KrReceiptInspection<CampaignProjection>> _inspectReceipt(
+    String id,
+    String directory,
+    Map<String, String> binding,
+  ) => inspectKrReceipt(
+    pointer: _pointer(id),
+    id: id,
+    binding: binding,
+    receiptVersion: 1,
+    readReport: (output, exit) => _readOutput(directory, output, exit, binding),
+  );
 
   Future<Map<String, String>> _binding(String directory) {
     final files = {..._inputs(directory), ..._readerFiles};
@@ -143,19 +153,73 @@ class CampaignRuntime {
     String captureDirectory, {
     bool force = false,
     void Function(bool running)? onReaderExecution,
-  }) async {
+  }) => _process(id, captureDirectory, force: force, onReaderExecution: onReaderExecution);
+
+  Future<CampaignProjection> processPlanned(
+    String id,
+    String captureDirectory, {
+    required Map<String, String> expectedBinding,
+    String? expectedCapturedDate,
+    void Function(bool running)? onReaderExecution,
+  }) => _process(
+    id,
+    captureDirectory,
+    force: false,
+    expectedBinding: expectedBinding,
+    expectedCapturedDate: expectedCapturedDate,
+    onReaderExecution: onReaderExecution,
+  );
+
+  Future<void> _checkPlannedDate(
+    String id,
+    String captureDirectory,
+    Map<String, String> binding,
+    String? expectedCapturedDate,
+  ) async {
+    if (expectedCapturedDate == null) return;
+    final bytes = await File(_inputs(captureDirectory)['record.json']!).readAsBytes();
+    if (sha256.convert(bytes).toString() != binding['record.json']) {
+      throw const FormatException('The capture record changed during inspection.');
+    }
+    final record = jsonDecode(utf8.decode(bytes)) as Map;
+    final metadata = record['metadata'];
+    if (metadata is! Map ||
+        metadata['record_id'] is! Map ||
+        metadata['record_id']['self'] != id ||
+        metadata['captured_date'] != expectedCapturedDate ||
+        const {'InheritanceOnly', 'FriendInheritance'}.contains(metadata['record_type'])) {
+      throw const FormatException('The capture identity does not match the queue journal.');
+    }
+  }
+
+  Future<void> _checkInputs(String id, String captureDirectory) async {
     await checkEligible(id, captureDirectory);
-    final cache = Directory(cacheDirectory);
-    final cachePath = await resolveFutureDirectory(cache);
+    final cachePath = await resolveFutureDirectory(Directory(cacheDirectory));
     for (final path in [captureDirectory, module]) {
       final protected = await Directory(path).resolveSymbolicLinks();
       if (p.equals(cachePath, protected) || p.isWithin(protected, cachePath)) {
         throw const FormatException('캠페인 결과 경로는 캡처·모듈 폴더 밖에 있어야 합니다.');
       }
     }
+  }
+
+  Future<CampaignProjection> _process(
+    String id,
+    String captureDirectory, {
+    required bool force,
+    String? expectedCapturedDate,
+    Map<String, String>? expectedBinding,
+    void Function(bool running)? onReaderExecution,
+  }) async {
+    await _checkInputs(id, captureDirectory);
     final before = await _binding(captureDirectory);
+    if (expectedBinding != null && !_equal.equals(expectedBinding, before)) {
+      throw const FormatException('The reader inputs no longer match the checked plan.');
+    }
+    await _checkPlannedDate(id, captureDirectory, before, expectedCapturedDate);
+    final cache = Directory(cacheDirectory);
     final pointer = _pointer(id);
-    final existing = force ? null : await _cached(pointer, id, captureDirectory, before);
+    final existing = force ? null : (await _inspectReceipt(id, captureDirectory, before)).projection;
     if (existing != null) return existing;
 
     await cache.create(recursive: true);
