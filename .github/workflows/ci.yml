@@ -266,6 +266,9 @@ jobs:
           exit 1
 
       # Runs the Debug test binary under instrumentation and exports HTML + Cobertura.
+      # --modules umacapture_tests.exe keeps OpenCppCoverage from loading symbols for every DLL the
+      # binary pulls in (opencv_world, the system DLLs): native\src is compiled into the test exe only,
+      # so no other module can hold a line the report keeps.
       # --sources native\src keeps the report to backend code (substring match excludes
       # vendored headers and the test TUs). Uses the full exe path because choco's PATH
       # update is not visible to this step.
@@ -279,6 +282,7 @@ jobs:
           _NO_DEBUG_HEAP: '1'
         run: >
           & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          --modules umacapture_tests.exe
           --sources native\src
           --excluded_sources native\vendor
           --export_type cobertura:native\coverage\coverage.xml
