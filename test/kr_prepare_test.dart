@@ -146,7 +146,10 @@ void main() {
   }
 
   setUp(() {
-    temporary = Directory.systemTemp.createTempSync('kr-prepare-cli-');
+    // This fixture bypasses verifyKrPrepareTarget. Supply the resolved paths
+    // it would return, even when Windows TEMP uses an 8.3 alias.
+    final fixture = Directory.systemTemp.createTempSync('kr-prepare-cli-');
+    temporary = Directory(fixture.resolveSymbolicLinksSync());
     target = KrPrepareTarget(
       packageDirectory: p.join(temporary.path, 'package'),
       dataRoot: p.join(temporary.path, 'store'),

@@ -84,7 +84,10 @@ void main() {
     List<String> inventory() => (temp.listSync(recursive: true).map((entry) => entry.path).toList()..sort());
     final before = inventory();
     final target = await verify();
-    expect(target.queuePath, p.joinAll([root, 'storage', 'kr_campaign', 'queue.json']));
+    // The command accepts the caller's spelling and returns the physical root.
+    final resolvedRoot = Directory(root).resolveSymbolicLinksSync();
+    expect(target.dataRoot, resolvedRoot);
+    expect(target.queuePath, p.joinAll([resolvedRoot, 'storage', 'kr_campaign', 'queue.json']));
     expect(target.executableSha256, files.first['sha256']);
     expect(inventory(), before);
     final other = Directory(p.join(temp.path, 'other'))..createSync();
