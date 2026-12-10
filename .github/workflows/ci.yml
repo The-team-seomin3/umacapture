@@ -269,7 +269,14 @@ jobs:
       # --sources native\src keeps the report to backend code (substring match excludes
       # vendored headers and the test TUs). Uses the full exe path because choco's PATH
       # update is not visible to this step.
+      #
+      # _NO_DEBUG_HEAP: OpenCppCoverage starts the test binary as a debugger, and a process created under a
+      # debugger gets the Windows NT debug heap (heap tail/free checking and parameter validation) unless this
+      # variable is set. native-tests runs the same binary without a debugger, so without it every allocation
+      # here pays a cost the measured run does not. The Debug CRT heap is unaffected either way.
       - name: Measure coverage
+        env:
+          _NO_DEBUG_HEAP: '1'
         run: >
           & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
           --sources native\src
