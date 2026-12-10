@@ -80,6 +80,38 @@ void main() {
   });
   tearDown(() => temp.deleteSync(recursive: true));
 
+  test(
+    'Windows prepare executable reaches read-only preflight with signal handlers installed',
+    () async {
+      // Use the Dart SDK bundled with the Flutter tester running this suite.
+      final cache = p.join(p.dirname(Platform.resolvedExecutable), '..', '..', '..');
+      final dart = p.normalize(p.join(cache, 'dart-sdk', 'bin', 'dart.exe'));
+      final compile = await Process.run(dart, ['compile', 'exe', 'tool/kr_prepare.dart', '-o', executable]);
+      expect(compile.exitCode, 0, reason: '${compile.stdout}\n${compile.stderr}');
+
+      final compiled = File(executable);
+      files.singleWhere((entry) => entry['path'] == 'umacapture_kr_prepare.exe')
+        ..['sha256'] = (await sha256.bind(compiled.openRead()).first).toString()
+        ..['bytes'] = await compiled.length();
+      manifest();
+      File(p.join(root, 'storage', 'kr_campaign', 'queue.json')).deleteSync();
+
+      final result = await Process.run(
+        executable,
+        ['preflight', '--package', package, '--data-root', root, '--json'],
+        environment: {koreanDataRootEnvVar: root},
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stderr, isNot(contains('SIGTERM')));
+      final plan = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(plan['target']['data_root'], Directory(root).resolveSymbolicLinksSync());
+      expect(plan['plan_digest'], matches(r'^[a-f0-9]{64}$'));
+      expect(plan['pairs'], isEmpty);
+    },
+    skip: !Platform.isWindows,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   test('reads the exact package and selected root without creating a file', () async {
     List<String> inventory() => (temp.listSync(recursive: true).map((entry) => entry.path).toList()..sort());
     final before = inventory();

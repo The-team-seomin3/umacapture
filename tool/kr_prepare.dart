@@ -6,17 +6,19 @@ import 'package:umacapture/src/core/kr_prepare_io.dart';
 Future<void> main(List<String> args) async {
   final cancellation = KrPrepareCancellation();
   final interrupts = <StreamSubscription<ProcessSignal>>[];
-  for (final signal in [ProcessSignal.sigint, ProcessSignal.sigterm]) {
+  // Dart supports watching Ctrl+C on Windows. The Job Object covers forced exit.
+  for (final signal in [ProcessSignal.sigint, if (!Platform.isWindows) ProcessSignal.sigterm]) {
     try {
       interrupts.add(
-        signal.watch().listen((_) {
-          unawaited(cancellation.cancel().catchError((Object error) => stderr.writeln(error)));
-        }),
+        signal.watch().listen(
+          (_) => unawaited(cancellation.cancel().catchError((Object error) => stderr.writeln(error))),
+          onError: (Object error) => stderr.writeln(error),
+        ),
       );
-    } on UnsupportedError {
-      // Windows only supports watching Ctrl+C here. The Job Object also covers forced exit.
-    } on SignalException {
-      // Some runtime hosts do not support installing a watcher for this signal.
+    } on UnsupportedError catch (error) {
+      stderr.writeln(error);
+    } on SignalException catch (error) {
+      stderr.writeln(error);
     }
   }
   try {
