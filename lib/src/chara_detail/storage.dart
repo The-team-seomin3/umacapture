@@ -1206,6 +1206,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
           (e) => addFromFile(
             e.id,
             liveCapture: !e.fromVideoImport,
+            captureSession: e.captureSession,
             notifyDuplicate: !e.fromVideoImport,
             effects: _captureArrivalEffects(),
           ),
@@ -1254,11 +1255,12 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
         // Drained with their origins: this merge runs a rebuild later than the announcement, so an
         // import that produced these records may well have ended already, and it is exactly that
         // gap the marker exists to survive.
-        for (final (:id, :fromVideoImport) in capturedRecordRetention.pendingEvents) {
+        for (final (:id, :fromVideoImport, :captureSession) in capturedRecordRetention.pendingEvents) {
           try {
             addFromFile(
               id,
               liveCapture: !fromVideoImport,
+              captureSession: captureSession,
               notifyDuplicate: !fromVideoImport,
               effects: _captureArrivalEffects(),
             );
@@ -1945,6 +1947,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
   void addFromFile(
     String id, {
     bool liveCapture = false,
+    KrCaptureSession? captureSession,
     bool notifyDuplicate = true,
     required RecordWriteEffects effects,
   }) {
@@ -1953,7 +1956,7 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
       case RecordLoaded(:final record):
         final admitted = add(record, notifyDuplicate: notifyDuplicate);
         if (admitted && liveCapture && isKoreanFactorApp && !record.isInheritanceOnly) {
-          admitCampaignCapture(ref, record.id, record.metadata.capturedDate);
+          admitCampaignCapture(ref, record.id, record.metadata.capturedDate, captureSession);
         }
       case RecordQuarantined():
         _surfaceQuarantines(ref, [result]);

@@ -300,7 +300,7 @@ private:
         if (!start.acknowledged()) {
             // Refused. The core did not notify this itself, precisely so exactly one error reaches Dart no
             // matter which front end asked; relay it here.
-            app::NativeApi::instance().notifyError(start.message);
+            app::NativeApi::instance().notifyCaptureStartError(start.message);
             return;
         }
         if (!start.opened()) {
@@ -314,12 +314,12 @@ private:
             window_recorder->startRecord();
         } catch (const std::exception &e) {
             rollbackFailedStart();
-            app::NativeApi::instance().notifyError(std::string("startCapture failed: ") + e.what());
+            app::NativeApi::instance().notifyCaptureStartError(std::string("startCapture failed: ") + e.what());
             return;
         } catch (...) {
             // WinRT exceptions (winrt::hresult_error) do not derive from std::exception.
             rollbackFailedStart();
-            app::NativeApi::instance().notifyError("startCapture failed: unknown non-standard exception");
+            app::NativeApi::instance().notifyCaptureStartError("startCapture failed: unknown non-standard exception");
             return;
         }
         app::NativeApi::instance().notifyCaptureStarted();  // In Windows, start operation will never be canceled.

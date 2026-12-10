@@ -30,16 +30,28 @@ import '/src/preference/storage_box.dart';
 
 enum KrCapturePriority { idle, waiting, dispatching, capturing }
 
+/// Identifies the live session that announced a record, even if storage ingests it later.
+final class KrCaptureSession {
+  KrCaptureSession._();
+}
+
 final krCapturePriorityProvider = NotifierProvider<KrCapturePriorityState, KrCapturePriority>(
   KrCapturePriorityState.new,
 );
 
 class KrCapturePriorityState extends Notifier<KrCapturePriority> {
+  KrCaptureSession? _session;
+
+  KrCaptureSession? get session => _session;
+  bool get dispatching => ref.mounted && state == KrCapturePriority.dispatching;
+
   @override
   KrCapturePriority build() => KrCapturePriority.idle;
 
   void set(KrCapturePriority phase) {
-    if (ref.mounted) state = phase;
+    if (!ref.mounted || state == phase) return;
+    _session = phase == KrCapturePriority.capturing ? KrCaptureSession._() : null;
+    state = phase;
   }
 }
 
@@ -188,8 +200,9 @@ final tabRefusedEventProvider = _tabRefusedEvent.provider;
 /// `fromVideoImport` is derived from `onCharaDetailFinished`'s optional `origin` field, whose
 /// absence means live capture (`native_api_messages.h -- charaDetailFinished`). It is the same
 /// marker, with the same value and the same fail-open direction, that web puts on
-/// `onLiveRecordsHarvested`; see [harvestOriginVideoImport].
-typedef CharaDetailRecordCapturedEvent = ({String id, bool fromVideoImport});
+/// `onLiveRecordsHarvested`; see [harvestOriginVideoImport]. A desktop KR live completion
+/// also carries the session that was active when it was announced.
+typedef CharaDetailRecordCapturedEvent = ({String id, bool fromVideoImport, KrCaptureSession? captureSession});
 
 final _charaDetailRecordCapturedEvent = EventStreamProvider<CharaDetailRecordCapturedEvent>();
 final charaDetailRecordCapturedEventProvider = _charaDetailRecordCapturedEvent.provider;
@@ -223,21 +236,20 @@ final class CapturedRecordRetention {
   /// merged after the import that produced it may already have ended, which is exactly the case the
   /// origin exists for. Storing only the id would make the retention path the one hole in
   /// [CharaDetailRecordCapturedEvent]'s guarantee.
-  final _pending = <String, bool>{};
+  final _pending = <String, CharaDetailRecordCapturedEvent>{};
 
   /// Ids announced but not yet acknowledged, oldest first.
   List<String> get pending => List.unmodifiable(_pending.keys);
 
-  /// The same ids with their origin, for a consumer that merges them (see [pending]).
-  List<CharaDetailRecordCapturedEvent> get pendingEvents => [
-    for (final entry in _pending.entries) (id: entry.key, fromVideoImport: entry.value),
-  ];
+  /// The same ids with their origin and session, for a consumer that merges them (see [pending]).
+  List<CharaDetailRecordCapturedEvent> get pendingEvents => List.unmodifiable(_pending.values);
 
   /// Announces [id] as captured and not yet ingested.
   ///
   /// [fromVideoImport] defaults to false for the same reason the wire field's absence means live:
   /// a lost origin costs an import one extra chime, never a live capture a missing one.
-  void retain(String id, {bool fromVideoImport = false}) => _pending[id] = fromVideoImport;
+  void retain(String id, {bool fromVideoImport = false, KrCaptureSession? captureSession}) =>
+      _pending[id] = (id: id, fromVideoImport: fromVideoImport, captureSession: captureSession);
 
   /// Marks [id] as ingested by the record store.
   void acknowledge(String id) => _pending.remove(id);
@@ -1834,10 +1846,11 @@ class PlatformController {
   /// back rather than showing a raw key). A caller passes something else only when the message
   /// has to carry data the dispatch reads back out of it — `updateRecord`, whose failure must
   /// also advance the regeneration batch.
-  Future<void> _command(String name, Future<void> command, {String? code}) {
+  Future<void> _command(String name, Future<void> command, {String? code, void Function()? onRejected}) {
     return command.catchError((Object error, StackTrace stackTrace) {
       logger.e('The native "$name" command was rejected', error, stackTrace);
       captureException(error, stackTrace);
+      onRejected?.call();
       handleNativeMessage(jsonEncode({'type': 'onError', 'message': code ?? name}));
     });
   }
@@ -1903,11 +1916,12 @@ class PlatformController {
             // touches the card nor sounds. An error with no `record_id` is not about any one attempt
             // and is applied as it always was.
             final recordId = data['record_id'];
+            // Frame production can report errors before the Windows worker acknowledges start.
             if (isKoreanFactorApp &&
                 !kIsWeb &&
-                recordId == null &&
-                failedRecordId == null &&
+                data['operation'] == 'startCapture' &&
                 _ref.read(krCapturePriorityProvider) == KrCapturePriority.dispatching) {
+              _ref.read(liveCaptureStartReservationProvider).release();
               _finishCaptureStart();
             }
             if (_webToastedErrorCodes.contains(message)) {
@@ -1974,7 +1988,10 @@ class PlatformController {
           _syncCapturePreviewSession();
           break;
         case 'onCaptureStopped':
-          if (isKoreanFactorApp && !kIsWeb) _finishCaptureStart();
+          if (isKoreanFactorApp && !kIsWeb) {
+            _ref.read(liveCaptureStartReservationProvider).release();
+            _finishCaptureStart();
+          }
           _captureTriggeredEvent.add(false);
           _resetSessionScopedState();
           break;
@@ -2262,13 +2279,20 @@ class PlatformController {
             // older core send — means live capture, so a message that loses the field keeps its
             // chime rather than losing it. See [CharaDetailRecordCapturedEvent].
             final fromVideoImport = data['origin'] == harvestOriginVideoImport;
+            final captureSession = !kIsWeb && isKoreanFactorApp && !fromVideoImport
+                ? _ref.read(krCapturePriorityProvider.notifier).session
+                : null;
             // Retained before the event is emitted, so a store that is mid-build
             // (and therefore not listening) still finds the id when it drains.
             // See [CapturedRecordRetention] for why web is exempt.
             if (!kIsWeb) {
-              capturedRecordRetention.retain(id, fromVideoImport: fromVideoImport);
+              capturedRecordRetention.retain(id, fromVideoImport: fromVideoImport, captureSession: captureSession);
             }
-            _charaDetailRecordCapturedEvent.add((id: id, fromVideoImport: fromVideoImport));
+            _charaDetailRecordCapturedEvent.add((
+              id: id,
+              fromVideoImport: fromVideoImport,
+              captureSession: captureSession,
+            ));
             // Only the card is scoped to the attempt. The record itself is real whichever attempt is
             // on screen now, so the retention and the captured event above (the store merge, the
             // add-on trigger) are unconditional; a completion that arrives after the next attempt was
@@ -2458,7 +2482,8 @@ class PlatformController {
   void _tryStartCapture(Completer<void> request) {
     if (!_ref.mounted || _captureStart != request || _captureStartDispatched) return;
     final blocker = liveCaptureStartBlocker(_ref.read, captureUnsupported: false, controllerReady: true);
-    if (blocker != null) {
+    final layout = _ref.read(pathLayoutProvider);
+    if (blocker != null || layout == null) {
       _finishCaptureStart();
       handleNativeMessage(jsonEncode({'type': 'onError', 'message': 'startCapture'}));
       return;
@@ -2466,14 +2491,32 @@ class PlatformController {
     final claims = _ref.read(longReadRegistryProvider).values;
     if (claims.any((claim) => claim.kind == LongReadKind.startupRestore)) return;
 
+    final reservation = _ref.read(liveCaptureStartReservationProvider);
+    final LongReadToken token;
+    try {
+      token = reservation.reserve(layout);
+    } on LongReadNotStartedException {
+      _finishCaptureStart();
+      handleNativeMessage(jsonEncode({'type': 'onError', 'message': 'startCapture'}));
+      return;
+    }
     _captureStartDispatched = true;
     _captureStartClaims?.close();
     _captureStartClaims = null;
-    _ref.read(krCapturePriorityProvider.notifier).set(KrCapturePriority.dispatching);
+    final priority = _ref.read(krCapturePriorityProvider.notifier);
+    priority.set(KrCapturePriority.dispatching);
     // The method response only acknowledges delivery to the Windows worker.
     // Keep priority until the worker reports start success or failure.
     unawaited(
-      _command('startCapture', _platformChannel.startCapture()).then((_) {
+      _command(
+        'startCapture',
+        _platformChannel.startCapture(),
+        onRejected: () {
+          if (!priority.dispatching || !reservation.owns(token)) return;
+          reservation.release();
+          _finishCaptureStart();
+        },
+      ).then((_) {
         if (!request.isCompleted) request.complete();
       }),
     );

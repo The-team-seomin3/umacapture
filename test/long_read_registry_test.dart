@@ -394,7 +394,10 @@ void main() {
         // both the core's. A session begins and ends with a `captureTriggered`
         // event and nothing in Dart is on the stack in between, so there is no
         // block to put a `hold` around -- the same situation the two above are in.
-        'lib/src/gui/capture.dart': {'listenLiveCaptureLongRead: claimUntilReleased'},
+        'lib/src/gui/capture.dart': {
+          'listenLiveCaptureLongRead: claimUntilReleased',
+          'LiveCaptureStartReservation.reserve: claimUntilReleasedWhenFree',
+        },
       };
 
       // The instrument's control, on a synthetic source: a doc reference and a

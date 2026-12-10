@@ -939,6 +939,7 @@ public:
     }
 
     void notifyCaptureStarted() { notify(messages::captureStarted()); }
+    void notifyCaptureStartError(const std::string &message) { notify(messages::captureStartError(message)); }
     void notifyCaptureStopped() { notify(messages::captureStopped()); }
 
     // The video-import lifecycle, relayed on the SAME notify queue as onCharaDetailFinished so that

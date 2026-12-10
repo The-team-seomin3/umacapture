@@ -19,10 +19,18 @@ import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
 import 'package:umacapture/src/core/platform_controller.dart';
+import 'package:umacapture/src/core/providers.dart';
 
 import 'support/hive.dart';
 
 final _controllerHarness = Provider<PlatformController>((ref) => PlatformController(ref, const {}));
+
+final _layout = PathInfo(
+  documentDir: DirectoryPath('documents'),
+  supportDir: DirectoryPath('support'),
+  executableDir: DirectoryPath('exe'),
+  downloadDir: DirectoryPath('downloads'),
+);
 
 /// Method names the mock handler rejects. `setConfig` is answered normally: the controller pushes
 /// it from its constructor and its own failure path is not what is under test here.
@@ -63,7 +71,7 @@ void main() {
   group('a command native refuses', () {
     test('is reported as a capture failure instead of vanishing', () async {
       _rejected.add('startCapture');
-      final container = ProviderContainer.test();
+      final container = ProviderContainer.test(overrides: [pathLayoutProvider.overrideWithValue(_layout)]);
       final errors = <int>[];
       container.listen(errorEventProvider, (_, next) => next.whenData(errors.add));
       final controller = container.read(_controllerHarness);
@@ -95,7 +103,7 @@ void main() {
     test('succeeds quietly when native accepts it', () async {
       // Negative control: without this, a `_command` that reported unconditionally would pass the
       // test above.
-      final container = ProviderContainer.test();
+      final container = ProviderContainer.test(overrides: [pathLayoutProvider.overrideWithValue(_layout)]);
       final errors = <int>[];
       container.listen(errorEventProvider, (_, next) => next.whenData(errors.add));
       final controller = container.read(_controllerHarness);

@@ -122,8 +122,8 @@ final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>((r
 // The queue observes both shelves. Dispatch capture effects through the container
 // lifetime ref, as for recordArrivalEffects, so the store never depends on its observer.
 void startCampaignQueue(Ref ref) => ref.read(containerRefProvider).read(campaignQueueProvider);
-void admitCampaignCapture(Ref ref, String id, String capturedDate) =>
-    unawaited(ref.read(containerRefProvider).read(campaignQueueProvider.notifier).admit(id, capturedDate));
+void admitCampaignCapture(Ref ref, String id, String capturedDate, KrCaptureSession? session) =>
+    unawaited(ref.read(containerRefProvider).read(campaignQueueProvider.notifier).admit(id, capturedDate, session));
 
 class CampaignQueue extends Notifier<CampaignQueueState> {
   _Work? _work;
@@ -141,6 +141,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       ref.watch(greenSkillRuntimeFactoryProvider),
       (next) => state = next,
       () => ref.read(krCapturePriorityProvider),
+      () => ref.read(krCapturePriorityProvider.notifier).session,
     );
     _work = work;
     ref.onDispose(() {
@@ -158,7 +159,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
     return const CampaignQueueState();
   }
 
-  Future<void> admit(String id, String date) async => _work?.admit(id, date);
+  Future<void> admit(String id, String date, KrCaptureSession? session) async => _work?.admit(id, date, session);
   Future<void> configure(Map<String, String> config) async => _work?.configure(config);
   Future<void> inventory() async => _work?.inventory();
   Future<void> enqueue(Iterable<String> keys, {required bool confirmKorean}) async =>
@@ -177,6 +178,7 @@ class _Work {
     this.greenSkillFactory,
     this.publish,
     this.capturePriority,
+    this.captureSession,
   );
   final CampaignRuntime Function(CampaignRuntime) runtimeFactory;
   final NumericRuntime Function(NumericRuntime) numericFactory;
@@ -185,6 +187,7 @@ class _Work {
   final LongReadRegistry registry;
   final void Function(CampaignQueueState) publish;
   final KrCapturePriority Function() capturePriority;
+  final KrCaptureSession? Function() captureSession;
   final _rows = <String, CharaDetailRecord>{};
   final _entries = <String, CampaignQueueEntry>{};
   // A consent/arrival follows its capture between shelves, never an unrelated reused ID.
@@ -203,7 +206,6 @@ class _Work {
   Future<void> _tail = Future.value();
   final _loaded = Completer<void>();
   bool _closed = false, _working = false, _started = false, _journalReady = false;
-  int _captureSession = 0;
   String? _error;
   String? _running;
   KrCorrectionPaths get _layout => KrCorrectionPaths(
@@ -389,15 +391,14 @@ class _Work {
     _jobs.add(key);
   }
 
-  Future<void> admit(String id, String date) async {
-    final session = capturePriority() == KrCapturePriority.capturing ? _captureSession : null;
+  Future<void> admit(String id, String date, KrCaptureSession? session) async {
     await _loaded.future;
     await _serial(() async {
       final key = '$activeShelf/$id';
       final row = _rows[key];
       if (row == null || row.metadata.capturedDate != date || row.isInheritanceOnly) return;
       await _save(known: {..._known, id: date}, cancelled: {..._cancelled}..remove(id));
-      if (session == _captureSession) _sessionAdmissions[id] = date;
+      if (session != null && identical(session, captureSession())) _sessionAdmissions[id] = date;
       if (_entries[key]?.projection == null && _running != key && !_jobs.contains(key)) _scheduleKnown(key);
       _syncWatches();
     });
@@ -570,8 +571,6 @@ class _Work {
 
   void capturePriorityChanged(KrCapturePriority? before, KrCapturePriority after) {
     if (before == KrCapturePriority.capturing && after != KrCapturePriority.capturing) {
-      // Exclude earlier captures and admissions still saving their journal entry.
-      _captureSession++;
       _sessionAdmissions.clear();
     }
     scheduleMicrotask(() {

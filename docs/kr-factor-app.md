@@ -97,10 +97,12 @@ results across the three readers and shows their individual status for each reco
 If capture is requested while existing records are being restored, the active
 reader finishes its current check or write before capture starts. The start
 control shows the waiting request and allows cancellation before it is sent.
-Remaining restoration stays queued until capture stops. New records captured
-during the session still enter the correction queue as usual. If a record
-from an earlier session changes, its automatic correction waits until capture
-stops. Storage or module operations that block capture still take precedence.
+The app reserves the capture paths before starting and holds them until
+capture stops. A cancelled request or failed start lets restoration resume.
+New records captured during the session enter the correction queue as usual.
+Automatic work on earlier records waits until capture stops, including a
+completion from an earlier session that the store ingests late. Storage or
+module operations that block capture still take precedence.
 
 ## Hall of Fame score, stats and rank
 

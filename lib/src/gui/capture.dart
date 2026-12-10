@@ -810,14 +810,34 @@ List<PathEntity> liveCaptureLongReadPaths(PathInfo pathInfo) => [
 LongReadKind? liveCaptureBlockedBy(PathInfo pathInfo, Iterable<LongReadClaim> claims) =>
     storageDeleteBlockedBy(StorageDeletePathsRequest(liveCaptureLongReadPaths(pathInfo)), claims);
 
-final _ownsCapturePathsProvider = Provider<bool>((ref) {
-  final priority = ref.watch(krCapturePriorityProvider);
-  return ref.watch(capturingStateProvider) ||
-      priority == KrCapturePriority.dispatching ||
-      priority == KrCapturePriority.capturing;
-});
+final liveCaptureStartReservationProvider = Provider<LiveCaptureStartReservation>(
+  (ref) => LiveCaptureStartReservation(ref.read(longReadRegistryProvider.notifier)),
+);
 
-/// Announces a live capture from KR dispatch through the end of the session.
+/// Reserves the capture paths for KR dispatch and the native session it starts.
+/// It is container-scoped because replacing the desktop controller does not stop native capture.
+class LiveCaptureStartReservation {
+  LiveCaptureStartReservation(this._registry);
+
+  final LongReadRegistry _registry;
+  LongReadToken? _token;
+
+  bool get held => _token != null;
+  bool owns(LongReadToken token) => identical(_token, token);
+
+  LongReadToken reserve(PathInfo layout) => _token = _registry.claimUntilReleasedWhenFree(
+    kind: LongReadKind.liveCapture,
+    paths: liveCaptureLongReadPaths(layout),
+  );
+
+  void release() {
+    final token = _token;
+    _token = null;
+    if (token != null) _registry.release(token);
+  }
+}
+
+/// Announces a live capture on the core's session edges when dispatch has not already reserved it.
 ///
 /// **A listener and not a `hold`, because no Dart block spans the session.** The core owns both
 /// session edges: a session begins and ends with a `captureTriggered` event, which reaches Dart as
@@ -850,6 +870,7 @@ void listenLiveCaptureLongRead(Ref ref) {
   // a Riverpod life-cycle callback, where `ref.read` throws. [LongReadRegistry.release] carries its
   // own `ref.mounted` guard for the case where the container went away first.
   final registry = ref.read(longReadRegistryProvider.notifier);
+  final reservation = ref.read(liveCaptureStartReservationProvider);
   LongReadToken? token;
   // **[defer] is the framework's requirement at the disposal end, not a preference**, and the
   // reasoning is `CharaDetailRecordRegenerationController._releaseClaim`'s, which is in the same
@@ -875,7 +896,7 @@ void listenLiveCaptureLongRead(Ref ref) {
   }
 
   ref.onDispose(() => release(defer: true));
-  ref.listen<bool>(_ownsCapturePathsProvider, (_, capturing) {
+  ref.listen<bool>(capturingStateProvider, (_, capturing) {
     if (!capturing) {
       release();
       return;
@@ -883,7 +904,7 @@ void listenLiveCaptureLongRead(Ref ref) {
     // A session already announced must not be announced twice: the flag can be republished without
     // an edge (the provider re-reads its stream on rebuild), and a second token is a claim whose
     // release nobody holds.
-    if (token != null) {
+    if (token != null || reservation.held) {
       return;
     }
     // The layout and not `pathInfoProvider`: this needs to know where the store is, not that it
