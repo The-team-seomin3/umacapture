@@ -76,6 +76,7 @@ List<String> _namesOf(LongReadKind kind) => [
   kind.name,
   ...switch (kind) {
     LongReadKind.campaign => const ['전당 기록 보정'],
+    LongReadKind.startupRestore => const ['저장 결과 확인'],
     LongReadKind.zip => const ['ZIP'],
     LongReadKind.archive => const ['殿堂入り', 'アーカイブ'],
     LongReadKind.export => const ['エクスポート', '書き出し', '取り出し'],
@@ -89,6 +90,7 @@ List<String> _namesOf(LongReadKind kind) => [
     LongReadKind.import => const ['取り込み', 'インポート'],
     LongReadKind.videoImport => const ['動画', 'クリップ'],
     LongReadKind.liveCapture => const ['キャプチャ', '録画', '画面'],
+    LongReadKind.captureStarting => const ['캡처 시작'],
     LongReadKind.merge => const ['統合', 'マージ'],
     LongReadKind.delete => const ['削除'],
   },
@@ -393,7 +395,10 @@ void main() {
         // both the core's. A session begins and ends with a `captureTriggered`
         // event and nothing in Dart is on the stack in between, so there is no
         // block to put a `hold` around -- the same situation the two above are in.
-        'lib/src/gui/capture.dart': {'listenLiveCaptureLongRead: claimUntilReleased'},
+        'lib/src/gui/capture.dart': {
+          'listenLiveCaptureLongRead: claimUntilReleased',
+          'LiveCaptureStartReservation.reserve: claimUntilReleasedWhenFree',
+        },
       };
 
       // The instrument's control, on a synthetic source: a doc reference and a

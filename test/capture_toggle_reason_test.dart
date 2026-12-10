@@ -36,6 +36,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
+import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/core/capture_preview.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
@@ -88,12 +89,13 @@ Future<void> _pumpCard(
   bool captureSupported = true,
   bool controllerAvailable = true,
   bool heldByLongRead = false,
+  PathInfo? layout,
 }) async {
   final container = ProviderContainer(
     overrides: [
       capturingStateProvider.overrideWith((ref) => false),
       // Null unless a case asks for a holder, which is the state the loader leaves it in here.
-      pathLayoutProvider.overrideWith((ref) => heldByLongRead ? _layout : null),
+      pathLayoutProvider.overrideWith((ref) => heldByLongRead ? _layout : layout),
       platformControllerProvider.overrideWith((ref) {
         if (!controllerAvailable) {
           return null;
@@ -180,6 +182,65 @@ void main() {
       null,
     );
   });
+
+  testWidgets('KR capture waits for restore, cancels, and dispatches once on release', (tester) async {
+    var starts = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformChannel.channel,
+      (call) async {
+        if (call.method == 'startCapture') {
+          starts++;
+        }
+        return null;
+      },
+    );
+    await _pumpCard(tester, layout: _layout);
+    final container = ProviderScope.containerOf(tester.element(find.byType(CaptureControlGroup)), listen: false);
+    final registry = container.read(longReadRegistryProvider.notifier);
+    final paths = liveCaptureLongReadPaths(_layout);
+    final first = registry.claimUntilReleased(kind: LongReadKind.startupRestore, paths: paths);
+    final zip = registry.claimUntilReleased(kind: LongReadKind.zip, paths: paths);
+    await tester.pump();
+    expect(_gate(tester).disabled, isTrue);
+    registry.release(zip);
+    await tester.pump();
+    expect(_gate(tester).disabled, isFalse);
+    await tester.tap(find.byKey(_toggleKey));
+    await tester.pump();
+    final cancel = find.byKey(const ValueKey('capture_waiting_cancel'));
+    expect(cancel, findsOneWidget);
+    expect(container.read(krCapturePriorityProvider), KrCapturePriority.waiting);
+    expect(starts, 0);
+    await tester.tap(cancel);
+    await tester.pump();
+    registry.release(first);
+    await tester.pump();
+    expect(container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+    expect(starts, 0);
+
+    final next = registry.claimUntilReleased(kind: LongReadKind.startupRestore, paths: paths);
+    await tester.pump();
+    await tester.tap(find.byKey(_toggleKey));
+    await tester.pump();
+    expect(cancel, findsOneWidget);
+    registry.release(next);
+    await tester.pump();
+    expect(container.read(krCapturePriorityProvider), KrCapturePriority.dispatching);
+    final starting = find.byKey(const ValueKey('capture_starting_label'));
+    expect(
+      tester.widget<OutlinedButton>(find.ancestor(of: starting, matching: find.byType(OutlinedButton))).onPressed,
+      isNull,
+    );
+    await tester.tap(starting);
+    await tester.pump();
+    expect(starts, 1);
+    final controller = container.read(platformControllerProvider)!;
+    controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    expect(container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
+    controller.handleNativeMessage('{"type":"onCaptureStopped"}');
+    await tester.pump();
+    expect(container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+  }, skip: !isKoreanFactorApp);
 
   test('every capture-toggle blocker resolves to a sentence ja.json defines, and no two share one', () {
     expect(CaptureToggleBlocker.values, isNotEmpty);

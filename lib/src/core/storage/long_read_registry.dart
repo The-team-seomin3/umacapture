@@ -144,6 +144,9 @@ enum LongReadKind {
   /// KR campaign OCR holds its source record and reference files while reading them.
   campaign,
 
+  /// One reader stage of the existing KR library’s automatic restoration.
+  startupRestore,
+
   /// Bundling a storage folder into a zip. Reads only.
   zip,
 
@@ -353,6 +356,10 @@ enum LongReadKind {
   ///    refusing for one — its `isCapturing`/`stopCapture` pair is that decision,
   ///    written down long before this member existed.
   liveCapture,
+
+  /// KR capture paths reserved before the native session acknowledgment.
+  /// Relocation can stop an acknowledged [liveCapture], so only that kind is disregarded.
+  captureStarting,
 
   /// Merging two records the user says are the same uma: publishing the survivor,
   /// rewriting every reference to the retired id, and removing it.
@@ -892,8 +899,8 @@ class LongReadRegistry extends Notifier<Map<LongReadToken, LongReadClaim>> {
   /// `StorageZipProgress`, whose claim is begun and finished from the zip's
   /// screen furniture; `CharaDetailRecordRegenerationController`, whose batch
   /// ends on a state transition reached from a native callback or a timer; and
-  /// `listenLiveCaptureLongRead`, whose session begins and ends with events from
-  /// the core. An operation whose work is one `Future` — which is every other
+  /// `listenLiveCaptureLongRead`, which tracks events from the core when KR
+  /// dispatch has not already reserved the paths. An operation whose work is one `Future` — which is every other
   /// long reader — uses [hold], and `long_read_registry_test.dart` fails if a
   /// new one in `lib/` does not.
   ///
@@ -948,6 +955,16 @@ class LongReadRegistry extends Notifier<Map<LongReadToken, LongReadClaim>> {
       throw LongReadNotStartedException.busy(holder);
     }
     return claimUntilReleased(kind: kind, paths: paths);
+  }
+
+  /// Acknowledges the same capture reservation without releasing any of its paths.
+  void acknowledgeCaptureStart(LongReadToken token) {
+    if (!ref.mounted) return;
+    final claim = state[token];
+    if (claim == null || claim.kind != LongReadKind.captureStarting) return;
+    state = {...state, token: (kind: LongReadKind.liveCapture, holds: claim.holds)};
+    // A waiter that disregards live capture may now be able to start.
+    _wakeWaiters();
   }
 
   /// Moves every hold of [token] to [fraction], clamped into `[0, 1]`.

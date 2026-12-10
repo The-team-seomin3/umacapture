@@ -94,6 +94,18 @@ An explicit partial-result retry shows **재시도 준비 중** during setup.
 reader has returned and the app is checking its output. The dialog counts verified
 results across the three readers and shows their individual status for each record.
 
+If capture is requested while existing records are being restored, the active
+reader finishes its current check or write before capture starts. The start
+control shows the waiting request and allows cancellation before it is sent.
+The app reserves the capture paths before starting and holds them until
+capture stops. A cancelled request or failed start lets restoration resume.
+Moving the data root is refused while Windows capture is starting. Once
+capture is active, relocation uses its usual stop-before-move procedure.
+New records captured during the session enter the correction queue as usual.
+Automatic work on earlier records waits until capture stops, including a
+completion from an earlier session that the store ingests late. Storage or
+module operations that block capture still take precedence.
+
 ## Hall of Fame score, stats and rank
 
 The same KR correction queue also reads the evaluation score and the five stats

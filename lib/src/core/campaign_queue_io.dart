@@ -18,6 +18,7 @@ import '/src/core/kr_correction_runtimes_io.dart';
 import '/src/core/numeric_runtime_io.dart';
 import '/src/core/green_skill_runtime_io.dart';
 import '/src/core/path_entity.dart';
+import '/src/core/platform_controller.dart';
 import '/src/core/providers.dart';
 import '/src/core/storage/long_read_registry.dart';
 import '/src/core/skill_image_runtime_io.dart';
@@ -60,10 +61,17 @@ class CampaignQueueEntry {
 }
 
 class CampaignQueueState {
-  const CampaignQueueState({this.config = const {}, this.entries = const {}, this.busy = false, this.error});
+  const CampaignQueueState({
+    this.config = const {},
+    this.entries = const {},
+    this.busy = false,
+    this.restorePaused = false,
+    this.error,
+  });
   final Map<String, String> config;
   final Map<String, CampaignQueueEntry> entries;
   final bool busy;
+  final bool restorePaused;
   final String? error;
 
   int get verifiedResultCount => entries.values
@@ -114,8 +122,8 @@ final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>((r
 // The queue observes both shelves. Dispatch capture effects through the container
 // lifetime ref, as for recordArrivalEffects, so the store never depends on its observer.
 void startCampaignQueue(Ref ref) => ref.read(containerRefProvider).read(campaignQueueProvider);
-void admitCampaignCapture(Ref ref, String id, String capturedDate) =>
-    unawaited(ref.read(containerRefProvider).read(campaignQueueProvider.notifier).admit(id, capturedDate));
+void admitCampaignCapture(Ref ref, String id, String capturedDate, KrCaptureSession? session) =>
+    unawaited(ref.read(containerRefProvider).read(campaignQueueProvider.notifier).admit(id, capturedDate, session));
 
 class CampaignQueue extends Notifier<CampaignQueueState> {
   _Work? _work;
@@ -132,6 +140,8 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       ref.watch(numericRuntimeFactoryProvider),
       ref.watch(greenSkillRuntimeFactoryProvider),
       (next) => state = next,
+      () => ref.read(krCapturePriorityProvider),
+      () => ref.read(krCapturePriorityProvider.notifier).session,
     );
     _work = work;
     ref.onDispose(() {
@@ -144,11 +154,12 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
 
     ref.listen(charaDetailRecordStorageLoaderProvider, (a, b) => track(activeShelf, a, b), fireImmediately: true);
     ref.listen(charaDetailArchiveStorageLoaderProvider, (a, b) => track(archiveShelf, a, b), fireImmediately: true);
+    ref.listen(krCapturePriorityProvider, work.capturePriorityChanged);
     scheduleMicrotask(work.start);
     return const CampaignQueueState();
   }
 
-  Future<void> admit(String id, String date) async => _work?.admit(id, date);
+  Future<void> admit(String id, String date, KrCaptureSession? session) async => _work?.admit(id, date, session);
   Future<void> configure(Map<String, String> config) async => _work?.configure(config);
   Future<void> inventory() async => _work?.inventory();
   Future<void> enqueue(Iterable<String> keys, {required bool confirmKorean}) async =>
@@ -156,20 +167,36 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
   Future<void> cancelPending() async => _work?.cancelPending();
 }
 
+enum _ReaderStage { campaign, numeric, greenSkill }
+
 class _Work {
-  _Work(this.paths, this.registry, this.runtimeFactory, this.numericFactory, this.greenSkillFactory, this.publish);
+  _Work(
+    this.paths,
+    this.registry,
+    this.runtimeFactory,
+    this.numericFactory,
+    this.greenSkillFactory,
+    this.publish,
+    this.capturePriority,
+    this.captureSession,
+  );
   final CampaignRuntime Function(CampaignRuntime) runtimeFactory;
   final NumericRuntime Function(NumericRuntime) numericFactory;
   final GreenSkillRuntime Function(GreenSkillRuntime) greenSkillFactory;
   final PathInfo paths;
   final LongReadRegistry registry;
   final void Function(CampaignQueueState) publish;
+  final KrCapturePriority Function() capturePriority;
+  final KrCaptureSession? Function() captureSession;
   final _rows = <String, CharaDetailRecord>{};
   final _entries = <String, CampaignQueueEntry>{};
   // A consent/arrival follows its capture between shelves, never an unrelated reused ID.
   Map<String, String> _known = {};
   Set<String> _cancelled = {};
   final _jobs = <String>{};
+  final _nextReader = <String, _ReaderStage>{};
+  final _sessionAdmissions = <String, String>{};
+  final _explicit = <String>{};
   final _force = <String>{};
   final _forceNumeric = <String>{};
   final _forceGreenSkill = <String>{};
@@ -216,6 +243,7 @@ class _Work {
           config: Map.unmodifiable(_config),
           entries: Map.unmodifiable(_entries),
           busy: _working || _jobs.isNotEmpty,
+          restorePaused: _jobs.any((key) => _isRestore(key) && !_mayRun(key)),
           error: _error,
         ),
       );
@@ -307,6 +335,8 @@ class _Work {
     _epochs[key] = (_epochs[key] ?? 0) + 1;
     _entries.remove(key);
     _jobs.remove(key);
+    _nextReader.remove(key);
+    _explicit.remove(key);
     _force.remove(key);
     _forceNumeric.remove(key);
     _forceGreenSkill.remove(key);
@@ -341,12 +371,19 @@ class _Work {
     final row = _rows[key];
     if (!_isKnown(key) || row!.isInheritanceOnly) return;
     if (_cancelled.contains(row.id)) {
+      final previous = _entries[key];
+      final campaignReady = previous?.projection != null;
       _set(
         key,
-        'cancelled',
+        campaignReady ? previous!.status : 'cancelled',
         eligible: true,
-        numeric: const NumericQueueResult('cancelled', eligible: true),
-        greenSkill: const GreenSkillQueueResult('cancelled', eligible: true),
+        projection: previous?.projection,
+        numeric: previous?.numeric.projection != null
+            ? previous!.numeric
+            : const NumericQueueResult('cancelled', eligible: true),
+        greenSkill: previous?.greenSkill.projection != null
+            ? previous!.greenSkill
+            : const GreenSkillQueueResult('cancelled', eligible: true),
       );
       return;
     }
@@ -354,14 +391,15 @@ class _Work {
     _jobs.add(key);
   }
 
-  Future<void> admit(String id, String date) async {
+  Future<void> admit(String id, String date, KrCaptureSession? session) async {
     await _loaded.future;
     await _serial(() async {
-      final key = 'active/$id';
+      final key = '$activeShelf/$id';
       final row = _rows[key];
       if (row == null || row.metadata.capturedDate != date || row.isInheritanceOnly) return;
       await _save(known: {..._known, id: date}, cancelled: {..._cancelled}..remove(id));
-      if (_entries[key]?.projection == null && _running != key) _scheduleKnown(key);
+      if (session != null && identical(session, captureSession())) _sessionAdmissions[id] = date;
+      if (_entries[key]?.projection == null && _running != key && !_jobs.contains(key)) _scheduleKnown(key);
       _syncWatches();
     });
     _kick();
@@ -479,6 +517,8 @@ class _Work {
         cancelled: {..._cancelled}..removeAll(accepted.values.map((r) => r.id)),
       );
       for (final key in accepted.keys) {
+        _explicit.add(key);
+        _nextReader.remove(key);
         if (_entries[key]?.status == 'partial') _force.add(key);
         if (_entries[key]?.numeric.status == 'partial') _forceNumeric.add(key);
         if (_entries[key]?.greenSkill.status == 'partial') _forceGreenSkill.add(key);
@@ -492,8 +532,8 @@ class _Work {
   Future<void> cancelPending() async {
     await _loaded.future;
     await _serial(() async {
-      final waiting = _jobs.toList();
-      _jobs.clear();
+      final waiting = _jobs.where((key) => key != _running).toList();
+      _jobs.removeAll(waiting);
       try {
         await _save(
           cancelled: {
@@ -503,12 +543,12 @@ class _Work {
           },
         );
       } catch (_) {
-        for (final key in waiting) {
-          _scheduleKnown(key);
-        }
+        _jobs.addAll(waiting.where(_rows.containsKey));
         rethrow;
       }
       for (final key in waiting) {
+        _nextReader.remove(key);
+        _explicit.remove(key);
         _force.remove(key);
         _forceNumeric.remove(key);
         _forceGreenSkill.remove(key);
@@ -518,46 +558,78 @@ class _Work {
     _kick();
   }
 
+  bool _isRestore(String key) {
+    final row = _rows[key]!;
+    return !_explicit.contains(key) && _sessionAdmissions[row.id] != row.metadata.capturedDate;
+  }
+
+  bool _mayRun(String key) => switch (capturePriority()) {
+    KrCapturePriority.idle => true,
+    KrCapturePriority.waiting || KrCapturePriority.dispatching => false,
+    KrCapturePriority.capturing => !_isRestore(key),
+  };
+
+  void capturePriorityChanged(KrCapturePriority? before, KrCapturePriority after) {
+    if (before == KrCapturePriority.capturing && after != KrCapturePriority.capturing) {
+      _sessionAdmissions.clear();
+    }
+    scheduleMicrotask(() {
+      if (_closed) return;
+      _emit();
+      _kick();
+    });
+  }
+
   void _kick() {
-    if (_closed || _working || _jobs.isEmpty) return;
+    if (_closed || _working || !_jobs.any(_mayRun)) return;
     _working = true;
     unawaited(_drain());
   }
 
   Future<void> _drain() async {
     try {
-      while (!_closed && _jobs.isNotEmpty) {
-        final key = _jobs.first;
-        _jobs.remove(key);
+      while (!_closed) {
+        final key = _jobs.where(_mayRun).firstOrNull;
+        if (key == null) break;
         _running = key;
-        final force = _force.remove(key);
-        final forceNumeric = _forceNumeric.remove(key);
-        final forceGreenSkill = _forceGreenSkill.remove(key);
         final epoch = _epochs[key];
-        final row = _rows[key];
-        if (row == null) continue;
-        await _processCampaign(key, row, epoch, force);
-        if (!_closed && _epochs[key] == epoch) {
-          await _processReader<NumericProjection>(
+        final row = _rows[key]!;
+        final stage = _nextReader[key] ?? _ReaderStage.campaign;
+        final kind = _isRestore(key) ? LongReadKind.startupRestore : LongReadKind.campaign;
+        final advanced = switch (stage) {
+          _ReaderStage.campaign => await _processCampaign(key, row, epoch, _force.contains(key), kind),
+          _ReaderStage.numeric => await _processReader<NumericProjection>(
             key,
             row,
             epoch,
-            forceNumeric,
+            _forceNumeric.contains(key),
+            kind,
             _numericRuntime,
             (p) => p.complete,
             (result) => _setReader(key, numeric: result),
-          );
-        }
-        if (!_closed && _epochs[key] == epoch) {
-          await _processReader<GreenSkillProjection>(
+          ),
+          _ReaderStage.greenSkill => await _processReader<GreenSkillProjection>(
             key,
             row,
             epoch,
-            forceGreenSkill,
+            _forceGreenSkill.contains(key),
+            kind,
             _greenSkillRuntime,
             (p) => p.complete,
             (result) => _setReader(key, greenSkill: result),
-          );
+          ),
+        };
+        _running = null;
+        if (_closed || _epochs[key] != epoch || !advanced) continue;
+        if (stage == _ReaderStage.greenSkill) {
+          _jobs.remove(key);
+          _nextReader.remove(key);
+          _explicit.remove(key);
+          _force.remove(key);
+          _forceNumeric.remove(key);
+          _forceGreenSkill.remove(key);
+        } else {
+          _nextReader[key] = _ReaderStage.values[stage.index + 1];
         }
       }
     } finally {
@@ -567,13 +639,14 @@ class _Work {
     }
   }
 
-  Future<void> _processCampaign(String key, CharaDetailRecord row, int? epoch, bool force) async {
+  Future<bool> _processCampaign(String key, CharaDetailRecord row, int? epoch, bool force, LongReadKind kind) async {
+    var deferred = false;
     _set(key, force ? 'preparing' : 'checking');
     _emit();
     try {
       final run = _runtime();
       final projection = await registry.holdWhenFree(
-        kind: LongReadKind.campaign,
+        kind: kind,
         paths: [
           DirectoryPath(_capture(key)),
           DirectoryPath(run.module),
@@ -588,6 +661,10 @@ class _Work {
         disregarding: const {LongReadKind.liveCapture},
         action: (_) async {
           if (_closed || _epochs[key] != epoch) return null;
+          if (!_mayRun(key)) {
+            deferred = true;
+            return null;
+          }
           final cached = force ? null : await run.cached(row.id, _capture(key));
           return cached ??
               await run.process(
@@ -606,6 +683,8 @@ class _Work {
         _set(key, e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true);
       }
     }
+    if (deferred && !_closed && _epochs[key] == epoch) _set(key, 'queued');
+    return !deferred;
   }
 
   void Function(bool) _readerExecution(String key, int? epoch, void Function(String) update) => (running) {
@@ -627,21 +706,23 @@ class _Work {
     );
   }
 
-  Future<void> _processReader<T>(
+  Future<bool> _processReader<T>(
     String key,
     CharaDetailRecord row,
     int? epoch,
     bool force,
+    LongReadKind kind,
     SkillImageRuntime<T> Function() prepare,
     bool Function(T) complete,
     void Function(ReaderQueueResult<T>) update,
   ) async {
+    var deferred = false;
     update(ReaderQueueResult<T>(force ? 'preparing' : 'checking'));
     _emit();
     try {
       final run = prepare();
       final projection = await registry.holdWhenFree<T?>(
-        kind: LongReadKind.campaign,
+        kind: kind,
         paths: [
           DirectoryPath(_capture(key)),
           DirectoryPath(_home.path),
@@ -653,6 +734,10 @@ class _Work {
         disregarding: const {LongReadKind.liveCapture},
         action: (_) async {
           if (_closed || _epochs[key] != epoch) return null;
+          if (!_mayRun(key)) {
+            deferred = true;
+            return null;
+          }
           return run.process(
             row.id,
             _capture(key),
@@ -673,6 +758,8 @@ class _Work {
         );
       }
     }
+    if (deferred && !_closed && _epochs[key] == epoch) update(ReaderQueueResult<T>('queued'));
+    return !deferred;
   }
 
   void _syncWatches() {

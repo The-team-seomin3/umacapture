@@ -41,23 +41,46 @@
 //  * Web, where `migrate` refuses before any of this on `kIsWeb`.
 //  * A real relocation racing a real zip on disk. The refusal exists so that
 //    timing is unreachable; asserting the damage would be asserting the defect.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_ce/hive.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/bootstrap.dart';
 import 'package:umacapture/src/core/data_root_migration.dart';
 import 'package:umacapture/src/core/fs/record_mutation_lock.dart';
 import 'package:umacapture/src/core/fs/record_recovery_gate.dart';
+import 'package:umacapture/src/core/kr_root_selection_io.dart';
 import 'package:umacapture/src/core/path_entity.dart';
+import 'package:umacapture/src/core/platform_channel.dart';
+import 'package:umacapture/src/core/platform_controller.dart';
 import 'package:umacapture/src/core/providers.dart';
 import 'package:umacapture/src/core/storage/long_read_registry.dart';
 import 'package:umacapture/src/core/storage/zip_export.dart';
+import 'package:umacapture/src/gui/capture.dart';
 
+import 'support/hive.dart';
 import 'support/localization.dart';
+import 'support/settling.dart';
 
 late Directory _tempRoot;
 late PathInfo _source;
 late DirectoryPath _target;
+
+final _captureWiring = Provider<Ref>((ref) => ref);
+
+class _TestSupportPath extends PathProviderPlatform with MockPlatformInterfaceMixin {
+  _TestSupportPath(this.path);
+
+  final String path;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => path;
+}
 
 ProviderContainer _container() {
   final container = ProviderContainer.test();
@@ -285,5 +308,97 @@ void main() {
     for (final word in ['ZIP', 'アーカイブ', 'エクスポート', '再認識', 'モジュール']) {
       expect(refused, isNot(contains(word)), reason: word);
     }
+  });
+
+  group('KR relocation during native capture startup', () {
+    useHiveForTest(['settings']);
+
+    test(
+      'a prebuilt declaration refuses pending start, then stops acknowledged capture before moving',
+      () async {
+        final container = ProviderContainer.test(overrides: [pathLayoutProvider.overrideWithValue(_source)]);
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final dispatched = Completer<void>();
+        final stopped = Completer<void>();
+        final stopReply = Completer<void>();
+        messenger.setMockMethodCallHandler(PlatformChannel.channel, (call) async {
+          if (call.method == 'startCapture') dispatched.complete();
+          if (call.method == 'stopCapture') {
+            stopped.complete();
+            await stopReply.future;
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(PlatformChannel.channel, null));
+        final previousPaths = PathProviderPlatform.instance;
+        _source.supportDir.toDirectory().createSync(recursive: true);
+        PathProviderPlatform.instance = _TestSupportPath(_source.supportDir.path);
+        addTearDown(() => PathProviderPlatform.instance = previousPaths);
+
+        final ref = container.read(_captureWiring);
+        final capture = PlatformController(ref, const {});
+        addTearDown(capture.dispose);
+        listenLiveCaptureLongRead(ref);
+        final migration = DataRootMigrationController(source: _source);
+        final declaration = dataRootRelocationLongReadDeclaration(container.read(containerRefProvider), migration);
+        final sourceRecord = _source.charaDetailActiveDir.filePath('rec-1/record.json');
+        final bootstrap = _source.supportDir.filePath(koreanBootstrapFileName);
+
+        await capture.startCapture();
+        await dispatched.future;
+        expect(container.read(krCapturePriorityProvider), KrCapturePriority.dispatching);
+        expect(container.read(capturingStateProvider), isFalse);
+        var enteredPendingLock = false;
+        final refusal = await migration.migrate(
+          _target,
+          isCapturing: false,
+          declaration: declaration,
+          stopCapture: capture.stopCapture,
+          recoveryGate: RecordRecoveryGate(
+            mutationLock: RecordMutationLock((name, mode, action) async {
+              enteredPendingLock = true;
+              throw const RecordMutationLockBusy('record-root', Duration(seconds: 1));
+            }),
+          ),
+        );
+        expect(refusal, MigrationOutcome.refusedSessionIntact);
+        expect(enteredPendingLock, isFalse, reason: 'decline at declaration admission before reaching the root lock');
+        expect(stopped.isCompleted, isFalse);
+        expect(Hive.isBoxOpen('settings'), isTrue);
+        expect(sourceRecord.readAsStringSync(), '{}');
+        expect(_relocated(), isFalse);
+        expect(bootstrap.existsSync(), isFalse);
+
+        final token = container.read(longReadRegistryProvider).keys.single;
+        capture.handleNativeMessage('{"type":"onCaptureStarted"}');
+        await waitUntil(() => container.read(capturingStateProvider), describe: 'the acknowledged flag');
+        expect(container.read(longReadRegistryProvider).keys, [token]);
+        expect(container.read(longReadRegistryProvider)[token]?.kind, LongReadKind.liveCapture);
+
+        final move = migration.migrate(
+          _target,
+          isCapturing: container.read(capturingStateProvider),
+          declaration: declaration,
+          stopCapture: capture.stopCapture,
+          recoveryGate: RecordRecoveryGate(mutationLock: RecordMutationLock((_, _, action) => action())),
+        );
+        await stopped.future.timeout(const Duration(seconds: 8));
+        expect(Hive.isBoxOpen('settings'), isTrue);
+        expect(sourceRecord.readAsStringSync(), '{}');
+        expect(_relocated(), isFalse, reason: 'the stop call has not returned');
+        expect(bootstrap.existsSync(), isFalse);
+
+        capture.handleNativeMessage('{"type":"onCaptureStopped"}');
+        stopReply.complete();
+        expect(await move, MigrationOutcome.succeeded);
+        expect(Hive.isBoxOpen('settings'), isFalse);
+        expect(_relocated(), isTrue);
+        final targetRecord = _target.filePath('storage/chara_detail/active/rec-1/record.json');
+        expect(targetRecord.readAsStringSync(), '{}');
+        expect(bootstrap.readAsStringSync(), sampleBootstrapContent(_target.path));
+        expect(container.read(longReadRegistryProvider), isEmpty);
+      },
+      skip: !isKoreanFactorApp,
+    );
   });
 }

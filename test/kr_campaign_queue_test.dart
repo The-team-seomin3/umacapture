@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -21,12 +22,14 @@ import 'package:umacapture/src/core/platform_channel.dart';
 import 'package:umacapture/src/core/platform_controller.dart';
 import 'package:umacapture/src/core/providers.dart';
 import 'package:umacapture/src/core/version_check.dart';
+import 'package:umacapture/src/core/storage/long_read_registry.dart';
 import 'package:umacapture/src/core/video_import_ops.dart';
+import 'package:umacapture/src/gui/capture.dart';
 
 import 'support/hive.dart';
 import 'support/records.dart';
 
-final _refProvider = Provider<Ref>((ref) => ref);
+final _captureWiring = Provider<Ref>((ref) => ref);
 
 /// Leaves scheduling, metadata/provenance, the native capture event, storage
 /// admission and grid-facing publication live; only recognition is substituted.
@@ -37,8 +40,9 @@ class _Runs {
   final numericCalls = <(String, bool)>[];
   final calls = <String>[];
   final lookups = <String>[];
-  final cache = <String, CampaignProjection>{};
+  final cache = <String, (String, CampaignProjection)>{};
   final missing = <String>{};
+  final cacheWaits = <String, Completer<void>>{};
   final waits = <String, Completer<void>>{};
 }
 
@@ -65,7 +69,11 @@ class _Runtime extends CampaignRuntime {
   Future<CampaignProjection?> cached(String id, String captureDirectory) async {
     runs.observe?.call('campaign');
     runs.lookups.add(id);
-    return runs.cache[id];
+    await runs.cacheWaits[id]?.future;
+    final saved = runs.cache[id];
+    if (saved == null) return null;
+    final record = File(p.join(captureDirectory, 'record.json')).readAsStringSync();
+    return saved.$1 == record ? saved.$2 : null;
   }
 
   @override
@@ -109,7 +117,7 @@ class _Runtime extends CampaignRuntime {
         'island': ['무인도'],
       },
     );
-    runs.cache[id] = result;
+    runs.cache[id] = (File(p.join(captureDirectory, 'record.json')).readAsStringSync(), result);
     return result;
   }
 }
@@ -186,11 +194,11 @@ class _Green extends GreenSkillRuntime {
 
 class _Late extends CharaDetailRecordStorage {
   _Late(this.onScanned);
-  final void Function() onScanned;
+  final FutureOr<void> Function() onScanned;
   @override
   Future<RecordScanResult> scanRecords(DirectoryPath dir) async {
     final result = await super.scanRecords(dir);
-    onScanned();
+    await onScanned();
     return result;
   }
 }
@@ -226,6 +234,7 @@ void main() {
   late PathInfo paths;
   late _Runs runs;
   late List<_Store> stores;
+  late List<String> nativeMethods;
   setUp(() {
     temp = Directory.systemTemp.createTempSync('campaign-queue-');
     final root = DirectoryPath(temp.path);
@@ -240,9 +249,13 @@ void main() {
     capturedRecordRetention.clear();
     runs = _Runs();
     stores = [];
+    nativeMethods = [];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       PlatformChannel.channel,
-      (call) async => null,
+      (call) async {
+        nativeMethods.add(call.method);
+        return null;
+      },
     );
   });
   tearDown(() async {
@@ -265,9 +278,11 @@ void main() {
     return record;
   }
 
-  Future<_Store> boot({void Function()? onScanned, void Function(CampaignQueueState)? onState}) async {
+  Future<_Store> boot({FutureOr<void> Function()? onScanned, void Function(CampaignQueueState)? onState}) async {
     final container = ProviderContainer(
       overrides: [
+        platformControllerProvider.overrideWith((ref) => PlatformController(ref, const {})),
+        pathLayoutProvider.overrideWithValue(paths),
         pathInfoLoader.overrideWith((ref) async => paths),
         moduleVersionLoader.overrideWith((ref) async => null),
         campaignRuntimeFactoryProvider.overrideWithValue((config) => _Runtime(config, runs)),
@@ -280,7 +295,8 @@ void main() {
     container.listen(campaignQueueProvider, (_, state) => onState?.call(state));
     await container.read(charaDetailRecordStorageLoaderProvider.future);
     await container.read(charaDetailArchiveStorageLoaderProvider.future);
-    final store = _Store(container, PlatformController(container.read(_refProvider), const {}));
+    listenLiveCaptureLongRead(container.read(_captureWiring));
+    final store = _Store(container, container.read(platformControllerProvider)!);
     stores.add(store);
     return store;
   }
@@ -300,6 +316,378 @@ void main() {
     }
     expect(condition(), isTrue, reason: reason);
   }
+
+  Future<void> startSession(_Store store) async {
+    await store.controller.startCapture();
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.dispatching);
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
+  }
+
+  Future<void> stopSession(_Store store) async {
+    await store.controller.stopCapture();
+    store.controller.handleNativeMessage('{"type":"onCaptureStopped"}');
+    await waitFor(() => !store.container.read(capturingStateProvider), 'capture stopped');
+  }
+
+  Future<(_Store, Completer<void>)> bootWithStartupStage({bool twoRecords = false}) async {
+    final old = write('old', 1);
+    final other = twoRecords ? write('other', 3) : null;
+    if (other != null) File(p.join(paths.charaDetailActiveDir.path, 'other', 'skill.png')).writeAsStringSync('12');
+    File(p.join(paths.charaDetailActiveDir.path, 'old', 'skill.png')).writeAsStringSync('10');
+    final journal = File(p.join(paths.storageDir.path, 'kr_campaign', 'queue.json'))..createSync(recursive: true);
+    journal.writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'captures': {'old': old.metadata.capturedDate, if (other != null) 'other': other.metadata.capturedDate},
+        'cancelled': [],
+        'config': config(),
+      }),
+    );
+    final gate = runs.cacheWaits['old'] = Completer<void>();
+    if (twoRecords) runs.cacheWaits['other'] = gate;
+    final store = await boot();
+    await waitFor(() => runs.lookups.isNotEmpty, 'startup lookup entered');
+    return (store, gate);
+  }
+
+  test(
+    'capture waits for its active startup stage once; live work runs before remaining startup readers',
+    () async {
+      final (store, gate) = await bootWithStartupStage(twoRecords: true);
+      final first = runs.lookups.single;
+      final second = first == 'old' ? 'other' : 'old';
+      KrCapturePriority priority() => store.container.read(krCapturePriorityProvider);
+      final registry = store.container.read(longReadRegistryProvider.notifier);
+      expect(registry.heldBy([paths.modulesDir]), LongReadKind.startupRestore);
+      final start = store.controller.startCapture();
+      final repeated = store.controller.startCapture();
+      await waitFor(() => priority() == KrCapturePriority.waiting, 'capture is waiting');
+      expect(nativeMethods.where((m) => m == 'startCapture'), isEmpty);
+      gate.complete();
+      await waitFor(() => nativeMethods.contains('startCapture'), 'single start dispatch after stage');
+      expect(priority(), KrCapturePriority.dispatching);
+      expect(runs.numericCalls, isEmpty);
+      store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+      expect(priority(), KrCapturePriority.capturing);
+      write('live', 2);
+      File(p.join(paths.charaDetailActiveDir.path, 'live', 'skill.png')).writeAsStringSync('11');
+      store.finish('live');
+      await waitFor(
+        () => store.state.entries['active/live']?.greenSkill.status == 'partial',
+        'live admitted during capture',
+      );
+      expect(runs.numericCalls.map((call) => call.$1), ['live']);
+      expect(runs.greenCalls.map((call) => call.$1), ['live']);
+      expect(runs.lookups, isNot(contains(second)));
+      store.controller.handleNativeMessage('{"type":"onCaptureStopped"}');
+      await waitFor(
+        () => store.state.entries['active/$second']?.greenSkill.status == 'partial',
+        'both restore rows resumed',
+      );
+      await Future.wait([start, repeated]);
+      expect(priority(), KrCapturePriority.idle);
+      expect(nativeMethods.where((m) => m == 'startCapture'), hasLength(1));
+      expect(runs.lookups.where((id) => id == first), hasLength(1));
+      expect(runs.numericCalls.map((call) => call.$1), ['live', first, second]);
+      expect(runs.greenCalls.map((call) => call.$1), ['live', first, second]);
+    },
+    skip: !isKoreanFactorApp,
+  );
+
+  test(
+    'a child from the first session waits for the second capture to stop after its parent is linked',
+    () async {
+      final timeline = <String>[];
+      final readerPhases = <String, String>{};
+      final store = await boot(
+        onState: (state) {
+          for (final entry in state.entries.values) {
+            final phases = {
+              'campaign': entry.status,
+              'numeric': entry.numeric.status,
+              'green': entry.greenSkill.status,
+            };
+            for (final phase in phases.entries) {
+              final reader = '${entry.id}/${phase.key}';
+              if (readerPhases[reader] != phase.value && ['running', 'validating'].contains(phase.value)) {
+                timeline.add('$reader/${phase.value}');
+              }
+              readerPhases[reader] = phase.value;
+            }
+          }
+        },
+      );
+      await store.queue.configure(config());
+
+      void finish(CharaDetailRecord record) {
+        store.controller.handleNativeMessage(jsonEncode({'type': 'onCharaDetailStarted', 'record_id': record.id}));
+        final dir = Directory(p.join(paths.charaDetailActiveDir.path, record.id))..createSync();
+        File(p.join(dir.path, 'record.json')).writeAsStringSync(jsonEncode(record.toMap()));
+        File(p.join(dir.path, 'skill.png')).writeAsStringSync('10');
+        store.finish(record.id);
+      }
+
+      const child = 'active/child';
+      const parent = 'active/parent';
+      bool corrected(String key) => store.state.entries[key]?.greenSkill.status == 'partial';
+      await startSession(store);
+      finish(makeRecord(id: 'child', card: 20, parent1Card: 10, parent1: const [Factor(1, 1)]));
+      await waitFor(() => corrected(child) && !store.state.busy, 'first-session child finished');
+      final childFile = File(p.join(paths.charaDetailActiveDir.path, 'child', 'record.json'));
+      final firstBytes = childFile.readAsStringSync();
+      expect(runs.cache['child']?.$1, firstBytes);
+      await stopSession(store);
+
+      await startSession(store);
+      timeline.add('second capture started');
+      final rewrite = childFile.parent
+          .watch()
+          .firstWhere((event) {
+            final target = event is FileSystemMoveEvent ? event.destination : event.path;
+            return target != null &&
+                p.equals(target, childFile.path) &&
+                (event is! FileSystemModifyEvent || event.contentChanged);
+          })
+          .timeout(const Duration(seconds: 8));
+      finish(makeRecord(id: 'parent', card: 10, self: const [Factor(1, 1)]));
+      await rewrite;
+      final linkedBytes = childFile.readAsStringSync();
+      final linked = CharaDetailRecordMapper.fromJson(linkedBytes);
+      expect(linked.metadata.recordId.parent1, 'parent');
+      expect(linkedBytes, isNot(firstBytes));
+      await waitFor(() => corrected(parent), 'new parent finished while the second capture remained active');
+      expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
+      expect(store.state.restorePaused, isTrue);
+      expect(store.state.entries[child]?.projection, isNull);
+      expect(runs.lookups, ['child', 'parent']);
+      expect(runs.calls, ['child', 'parent']);
+
+      timeline.add('second capture stopped');
+      await stopSession(store);
+      await waitFor(() => corrected(child) && !store.state.busy, 'rewritten child corrected after capture');
+      expect(runs.lookups, ['child', 'parent', 'child']);
+      expect(runs.calls, ['child', 'parent', 'child']);
+      expect(runs.cache['child']?.$1, linkedBytes);
+      expect(childFile.readAsStringSync(), linkedBytes);
+      expect(runs.numericCalls, [('child', false), ('parent', false), ('child', false)]);
+      expect(runs.greenCalls, [('child', false), ('parent', false), ('child', false)]);
+      Iterable<String> stages(String id) => [
+        for (final reader in ['campaign', 'numeric', 'green'])
+          for (final phase in ['running', 'validating']) '$id/$reader/$phase',
+      ];
+      expect(timeline, [
+        ...stages('child'),
+        'second capture started',
+        ...stages('parent'),
+        'second capture stopped',
+        ...stages('child'),
+      ]);
+      expect(nativeMethods.where((m) => m == 'startCapture'), hasLength(2));
+      expect(nativeMethods.where((m) => m == 'stopCapture'), hasLength(2));
+    },
+    skip: !isKoreanFactorApp,
+  );
+
+  test('cancelling a waiting start releases startup work without dispatch', () async {
+    final (store, gate) = await bootWithStartupStage();
+    final start = store.controller.startCapture();
+    await waitFor(() => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting, 'waiting');
+    store.controller.cancelPendingCaptureStart();
+    gate.complete();
+    await start;
+    await waitFor(() => store.state.entries['active/old']?.greenSkill.status == 'partial', 'restore resumed');
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+    expect(nativeMethods, isNot(contains('startCapture')));
+    expect(store.container.read(longReadRegistryProvider), isEmpty);
+  }, skip: !isKoreanFactorApp);
+
+  test('a module writer still blocks KR start', () async {
+    final store = await boot();
+    final registry = store.container.read(longReadRegistryProvider.notifier);
+    final token = registry.claimUntilReleased(kind: LongReadKind.moduleInstall, paths: [paths.modulesDir]);
+    await store.controller.startCapture();
+    expect(nativeMethods, isNot(contains('startCapture')));
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+    registry.release(token);
+  }, skip: !isKoreanFactorApp);
+
+  test('a zip reader arriving on the scratch tree while capture waits causes refusal', () async {
+    final (store, gate) = await bootWithStartupStage();
+    final start = store.controller.startCapture();
+    await waitFor(() => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting, 'waiting');
+    final registry = store.container.read(longReadRegistryProvider.notifier);
+    final writer = registry.claimUntilReleased(kind: LongReadKind.zip, paths: [paths.tempDir]);
+    await start;
+    expect(nativeMethods, isNot(contains('startCapture')));
+    registry.release(writer);
+    gate.complete();
+    await waitFor(() => store.state.entries['active/old']?.greenSkill.status == 'partial', 'old work released');
+    expect(nativeMethods, isNot(contains('startCapture')));
+  }, skip: !isKoreanFactorApp);
+  test('a native start failure releases remaining startup readers', () async {
+    final (store, gate) = await bootWithStartupStage();
+    final start = store.controller.startCapture();
+    await waitFor(
+      () => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting,
+      'waiting for restore',
+    );
+    gate.complete();
+    await waitFor(() => nativeMethods.contains('startCapture'), 'native start sent');
+    store.controller.handleNativeMessage('{"type":"onError","operation":"startCapture","message":"pipeline refused"}');
+    await start;
+    await waitFor(
+      () => store.state.entries['active/old']?.greenSkill.status == 'partial',
+      'failed start released startup',
+    );
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+    expect(store.container.read(longReadRegistryProvider), isEmpty);
+    expect(nativeMethods.where((m) => m == 'startCapture'), hasLength(1));
+  }, skip: !isKoreanFactorApp);
+
+  test('KR native dispatch already holds the capture paths and a frame error cannot release them', () async {
+    final store = await boot();
+    final registry = store.container.read(longReadRegistryProvider.notifier);
+    final ack = Completer<void>();
+    LongReadKind? blockedWriter;
+    Map<LongReadToken, LongReadClaim> claims() => store.container.read(longReadRegistryProvider);
+    final atDispatch = <LongReadToken>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformChannel.channel,
+      (call) async {
+        nativeMethods.add(call.method);
+        if (call.method == 'startCapture') {
+          atDispatch.addAll(claims().keys);
+          try {
+            final writer = registry.claimUntilReleasedWhenFree(
+              kind: LongReadKind.moduleInstall,
+              paths: [paths.modulesDir],
+            );
+            registry.release(writer);
+          } on LongReadNotStartedException catch (error) {
+            blockedWriter = error.heldBy;
+          }
+          await ack.future;
+        }
+        return null;
+      },
+    );
+
+    final start = store.controller.startCapture();
+    await waitFor(() => nativeMethods.contains('startCapture'), 'native dispatch entered');
+    final token = atDispatch.single;
+    final pendingHolds = claims()[token]?.holds;
+    expect(claims()[token]?.kind, LongReadKind.captureStarting);
+    expect(blockedWriter, LongReadKind.captureStarting);
+    expect(registry.heldBy([paths.charaDetailActiveDir]), LongReadKind.captureStarting);
+    expect(registry.heldBy([paths.tempDir]), LongReadKind.captureStarting);
+
+    store.controller.handleNativeMessage('{"type":"onError","message":"updateFrame failed: camera unavailable"}');
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.dispatching);
+    expect(claims().keys, [token]);
+    await store.controller.startCapture();
+    expect(nativeMethods.where((method) => method == 'startCapture'), hasLength(1));
+
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    await waitFor(() => store.container.read(capturingStateProvider), 'successful capture flag');
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
+    expect(claims().keys, [token], reason: 'the flag must reuse the dispatch reservation');
+    expect(claims()[token]?.kind, LongReadKind.liveCapture);
+    expect(claims()[token]?.holds, same(pendingHolds), reason: 'acknowledgment preserves every claimed path');
+    ack.complete();
+    await start;
+    await stopSession(store);
+    expect(claims(), isEmpty);
+  }, skip: !isKoreanFactorApp);
+
+  test('a rejected native method releases the dispatch reservation and resumes earlier work', () async {
+    final (store, gate) = await bootWithStartupStage();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      PlatformChannel.channel,
+      (call) async {
+        nativeMethods.add(call.method);
+        if (call.method == 'startCapture') {
+          throw PlatformException(code: 'PlatformMethodError', message: 'native start method refused');
+        }
+        return null;
+      },
+    );
+    final start = store.controller.startCapture();
+    await waitFor(() => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting, 'waiting');
+    gate.complete();
+    await start;
+    await waitFor(() => !store.state.busy, 'earlier restoration drained after rejection');
+    expect(store.state.entries['active/old']?.greenSkill.status, 'partial');
+    expect(store.container.read(krCapturePriorityProvider), KrCapturePriority.idle);
+    expect(store.container.read(longReadRegistryProvider), isEmpty);
+    expect(nativeMethods.where((method) => method == 'startCapture'), hasLength(1));
+    expect(store.container.read(charaDetailCaptureStateProvider).status, CharaDetailCaptureStatus.failed);
+  }, skip: !isKoreanFactorApp);
+
+  test('retained session-one completion stays deferred after ingestion during session two', () async {
+    final scanned = Completer<void>();
+    final resume = Completer<void>();
+    var delayScan = false;
+    final store = await boot(
+      onScanned: () async {
+        if (!delayScan) return;
+        delayScan = false;
+        scanned.complete();
+        await resume.future;
+      },
+    );
+    await store.queue.configure(config());
+
+    await startSession(store);
+    final first = store.container.read(krCapturePriorityProvider.notifier).session;
+    expect(first, isNotNull);
+    delayScan = true;
+    store.container.invalidate(charaDetailRecordStorageLoaderProvider);
+    final rebuilding = store.container.read(charaDetailRecordStorageLoaderProvider.future);
+    await scanned.future;
+    final child = makeRecord(id: 'retained-child', card: 20, parent1Card: 10, parent1: const [Factor(1, 1)]);
+    final childDir = Directory(p.join(paths.charaDetailActiveDir.path, child.id))..createSync();
+    final childFile = File(p.join(childDir.path, 'record.json'))..writeAsStringSync(jsonEncode(child.toMap()));
+    File(p.join(childDir.path, 'skill.png')).writeAsStringSync('10');
+    store.finish(child.id);
+    expect(capturedRecordRetention.pendingEvents.single.captureSession, same(first));
+    expect(runs.lookups, isEmpty);
+    await stopSession(store);
+
+    await startSession(store);
+    expect(store.container.read(krCapturePriorityProvider.notifier).session, isNot(same(first)));
+    resume.complete();
+    await rebuilding;
+    final childKey = 'active/${child.id}';
+    await waitFor(
+      () => capturedRecordRetention.pending.isEmpty && store.state.entries[childKey]?.knownKr == true,
+      'the old completion was ingested and consent journaled in session two',
+    );
+    final parent = makeRecord(id: 'parent', card: 10, self: const [Factor(1, 1)]);
+    final parentDir = Directory(p.join(paths.charaDetailActiveDir.path, parent.id))..createSync();
+    File(p.join(parentDir.path, 'record.json')).writeAsStringSync(jsonEncode(parent.toMap()));
+    File(p.join(parentDir.path, 'skill.png')).writeAsStringSync('11');
+    store.finish(parent.id);
+    await waitFor(() => store.state.entries['active/parent']?.greenSkill.status == 'partial', 'current parent ran');
+    final linkedBytes = childFile.readAsStringSync();
+    expect(CharaDetailRecordMapper.fromJson(linkedBytes).metadata.recordId.parent1, parent.id);
+    expect(store.state.restorePaused, isTrue);
+    expect(runs.lookups, [parent.id]);
+    expect(runs.calls, [parent.id]);
+    expect(runs.numericCalls, [(parent.id, false)]);
+    expect(runs.greenCalls, [(parent.id, false)]);
+
+    await stopSession(store);
+    await waitFor(
+      () => !store.state.busy && store.state.entries[childKey]?.greenSkill.status == 'partial',
+      'old work drained',
+    );
+    expect(runs.lookups, [parent.id, child.id]);
+    expect(runs.calls, [parent.id, child.id]);
+    expect(runs.numericCalls, [(parent.id, false), (child.id, false)]);
+    expect(runs.greenCalls, [(parent.id, false), (child.id, false)]);
+    expect(runs.cache[child.id]?.$1, linkedBytes);
+  }, skip: !isKoreanFactorApp);
 
   test('capture completion does not activate the KR queue on JP', () async {
     final store = await boot();

@@ -212,6 +212,7 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
             ],
           ),
         ),
+        if (state.restorePaused) const Text('캡처가 끝나면 기존 기록 확인을 계속합니다.'),
         if (state.busy) Text('확인된 결과 ${state.verifiedResultCount}개'),
         if (_refreshing) const LinearProgressIndicator(),
         Expanded(

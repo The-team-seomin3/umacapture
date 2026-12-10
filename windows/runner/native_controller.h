@@ -22,6 +22,7 @@
 #include "runner/video_import_session.h"
 #include "runner/window_recorder.h"
 #include "runner/windows_config.h"
+#include "util/json_util.h"
 #include "util/logger_util.h"
 
 namespace uma::windows {
@@ -300,7 +301,7 @@ private:
         if (!start.acknowledged()) {
             // Refused. The core did not notify this itself, precisely so exactly one error reaches Dart no
             // matter which front end asked; relay it here.
-            app::NativeApi::instance().notifyError(start.message);
+            notifyCaptureStartError(start.message);
             return;
         }
         if (!start.opened()) {
@@ -314,15 +315,29 @@ private:
             window_recorder->startRecord();
         } catch (const std::exception &e) {
             rollbackFailedStart();
-            app::NativeApi::instance().notifyError(std::string("startCapture failed: ") + e.what());
+            notifyCaptureStartError(std::string("startCapture failed: ") + e.what());
             return;
         } catch (...) {
             // WinRT exceptions (winrt::hresult_error) do not derive from std::exception.
             rollbackFailedStart();
-            app::NativeApi::instance().notifyError("startCapture failed: unknown non-standard exception");
+            notifyCaptureStartError("startCapture failed: unknown non-standard exception");
             return;
         }
         app::NativeApi::instance().notifyCaptureStarted();  // In Windows, start operation will never be canceled.
+    }
+
+    void notifyCaptureStartError(const std::string &message) {
+        // Use the same notify queue as the core's captureStarted and frame errors.
+        // Exception text may use the system code page, so replace invalid UTF-8.
+        const auto payload =
+            json_util::Json{{"type", "onError"}, {"message", message}, {"operation", "startCapture"}}.dump(
+                -1, ' ', false, json_util::Json::error_handler_t::replace);
+        log_trace(payload);
+        try {
+            channel->notify(payload);
+        } catch (...) {
+            log_error("Failed to notify Dart of a capture start error");
+        }
     }
 
     // Undo a partial capture start so the next request begins from a clean state. Each step is a no-op for
