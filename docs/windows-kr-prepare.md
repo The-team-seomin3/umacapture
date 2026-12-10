@@ -1,67 +1,112 @@
 # Windows KR Hall of Fame preparation
 
 This runbook covers the isolated Windows acceptance in [#102](https://github.com/The-team-seomin3/umacapture/issues/102).
-Use a dedicated Windows test account, a local disposable directory, and copies
-of authorized KR fixtures. Applying to the owner's working store requires
-separate authorization. Run the commands in one PowerShell 7.2 or later session.
+Use a local disposable directory and copies of authorized KR fixtures. The
+existing Windows account may be used when the work issue approves it. Keep its
+operational bootstrap, settings, data, and delivery links in place. Run the
+commands in one newly opened PowerShell 7.2 or later process. Set the fixture
+override only in that process and close the shell at the end of the test.
 
 For capture verification and queue admission before preparation, see
 [Prepare newly captured KR records](kr-factor-app.md#prepare-newly-captured-kr-records).
 
 ## Build and isolate the targets
 
-Build from the exact candidate SHA with the pinned SDK per the
-[Windows packaging instructions](windows-ocr-variants.md). Start with a fresh
-`D:\kr-prepare-test` directory. Place a configured KR store copy at
-`original-store`. It needs confirmed full captures with a valid complete and
-partial result, and any available cancelled or unconfirmed records. Preserve
-the capture files, consent and cancellations when staging the copy.
+Use the exact candidate package named in the work issue. Reuse an already
+verified build of that revision, or build it with the pinned SDK per the
+[Windows packaging instructions](windows-ocr-variants.md). Record the actual
+package SHA and the runbook revision separately if they differ.
+
+Choose a fresh local test directory outside all operational KR and JP roots.
+Verify that its existing ancestors are ordinary directories. Use authorized
+copies of the inputs, including the KR module, model, master and recognizer
+configuration. Check the copied correction settings for absolute paths back
+into the operational store before opening the GUI. If one is present, correct
+only the isolated copy before running it. Retain confirmed full captures with
+a valid complete and partial result, and preserve origin and cancellation
+decisions when staging the copy.
 
 ```powershell
-pwsh -File tool/build_ocr_apps.ps1 -OutputDirectory 'D:\kr-prepare-test\build'
 $testRoot = 'D:\kr-prepare-test'
-$candidate = '<full PR HEAD SHA>'
+$candidate = '<full candidate package source SHA>'
 $originalPackage = Join-Path $testRoot 'build\kr'
 $originalFixture = Join-Path $testRoot 'original-store'
 $diagnosticPackage = Join-Path $testRoot 'diagnostic-kr'
 $diagnosticFixture = Join-Path $testRoot 'diagnostic-store'
-$defaultFixture = Join-Path $testRoot 'bootstrap-store'
+$otherFixture = Join-Path $testRoot 'wrong-root-control'
 $evidence = Join-Path $testRoot 'evidence'
-New-Item -ItemType Directory -Path $defaultFixture,$evidence -ErrorAction Stop | Out-Null
-$bootstrap = Join-Path $env:APPDATA 'umasagashi\umacapture Korean Factor OCR\data_root_kr.json'
-if (Test-Path -LiteralPath $bootstrap) { throw 'Use a fresh test profile with no KR bootstrap' }
-New-Item -ItemType Directory -Path (Split-Path $bootstrap) -Force | Out-Null
-@{ version = 1; data_root = $defaultFixture } | ConvertTo-Json |
-    Set-Content -LiteralPath $bootstrap -Encoding utf8
 ```
 
-Keep `build-kr.log` and `build-kr-prepare.log`. Use the bootstrap to make the
-fallback root a *different* disposable store. Confirm the bootstrap points to that store and keep both unchanged throughout
-the test. Confirm the test root and its ancestors are local test directories,
-with no junctions or symlinks. Copy the store and package as ordinary files
-and directories. Never stage via links to a working store.
+Before staging or running anything, close the operational KR and JP apps and
+identify their effective data roots and any separately stored app settings
+from existing operational records or configuration. Use the actual absolute
+paths, including an operational environment override if one is in use, and
+resolve aliases before checking that neither root contains the other. Include
+only existing operational directories. If any effective root cannot be
+identified, stop without launching either executable. List every applicable
+directory in `$operationalDirs` and remove the second placeholder if it does
+not apply.
+
+```powershell
+$operationalDirs = @('<resolved operational KR root>', '<other operational data or settings root, if present>')
+$testPath = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($testRoot))
+$pathComparison = [StringComparison]::OrdinalIgnoreCase
+foreach ($operationalDir in $operationalDirs) {
+    if (!(Test-Path -LiteralPath $operationalDir -PathType Container)) { throw 'Resolve the operational roots first' }
+    $protectedRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($operationalDir))
+    if ($testPath.Equals($protectedRoot, $pathComparison) -or
+        $testPath.StartsWith($protectedRoot.TrimEnd('\') + '\', $pathComparison) -or
+        $protectedRoot.StartsWith($testPath.TrimEnd('\') + '\', $pathComparison)) {
+        throw 'The test directory overlaps an operational directory'
+    }
+}
+New-Item -ItemType Directory -Path $testRoot -ErrorAction Stop | Out-Null
+New-Item -ItemType Directory -Path $otherFixture,$evidence -ErrorAction Stop | Out-Null
+```
+
+If a verified candidate is available, set `$originalPackage` to its actual
+local build directory. For a new build, use
+`pwsh -File tool/build_ocr_apps.ps1 -OutputDirectory 'D:\kr-prepare-test\build'`
+and retain the build logs. Place the configured store copy at `$originalFixture`.
+Use ordinary files and directories for both package and fixture copies.
+
+The existing bootstrap is a read-only baseline. Skip the data-root migration
+and recovery controls in the GUI. If the fixture root is refused, close the app
+and fix the disposable directory or the process override before trying again.
 
 ```powershell
 function Get-Hash([string]$Path) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath $Path -ErrorAction Stop).Hash
 }
 function Get-TreeHashes([string]$Directory) {
-    Get-ChildItem -LiteralPath $Directory -File -Recurse -Force | Sort-Object FullName |
+    Get-ChildItem -LiteralPath $Directory -File -Recurse -Force -ErrorAction Stop | Sort-Object FullName |
         ForEach-Object { "$([IO.Path]::GetRelativePath($Directory, $_.FullName)) $(Get-Hash $_.FullName)" }
 }
 function Assert-Same($Before, $After, [string]$What) {
     if (($Before -join "`n") -cne ($After -join "`n")) { throw "$What changed" }
 }
-$configuredDefault = Get-Content -LiteralPath $bootstrap -Raw | ConvertFrom-Json
-if ($configuredDefault.version -ne 1 -or $configuredDefault.data_root -cne $defaultFixture) {
-    throw 'Test bootstrap did not select the separate disposable root'
+function Get-OptionalHash([string]$Path) {
+    if (Test-Path -LiteralPath $Path) { Get-Hash $Path } else { '<absent>' }
 }
-$bootstrapHash = Get-Hash $bootstrap
-$defaultBefore = @(Get-TreeHashes $defaultFixture)
-function Assert-DefaultUntouched {
-    Assert-Same $bootstrapHash (Get-Hash $bootstrap) 'KR bootstrap'
-    Assert-Same $defaultBefore @(Get-TreeHashes $defaultFixture) 'Separate bootstrap store files'
-    if (@(Get-ChildItem -LiteralPath $defaultFixture -Force).Count) { throw 'Bootstrap store is no longer empty' }
+$roaming = [Environment]::GetFolderPath('ApplicationData')
+$krBootstrap = Join-Path $roaming 'umasagashi\umacapture Korean Factor OCR\data_root_kr.json'
+$jpBootstrap = Join-Path $roaming 'umasagashi\umacapture\data_root.json'
+$krBootstrapHash = Get-OptionalHash $krBootstrap
+$jpBootstrapHash = Get-OptionalHash $jpBootstrap
+$operationalBefore = @{}
+foreach ($operationalDir in $operationalDirs) {
+    $operationalBefore[$operationalDir] = @(Get-TreeHashes $operationalDir)
+}
+function Assert-BootstrapsUntouched {
+    Assert-Same $krBootstrapHash (Get-OptionalHash $krBootstrap) 'Operational KR bootstrap'
+    Assert-Same $jpBootstrapHash (Get-OptionalHash $jpBootstrap) 'Operational JP bootstrap'
+}
+function Assert-OperationalUntouched {
+    Assert-BootstrapsUntouched
+    foreach ($operationalDir in $operationalDirs) {
+        Assert-Same $operationalBefore[$operationalDir] @(Get-TreeHashes $operationalDir) 'Operational settings and data'
+    }
+    if (@(Get-ChildItem -LiteralPath $otherFixture -Force).Count) { throw 'Wrong-root control is no longer empty' }
 }
 function Get-PackageIdentity([string]$Path) {
     $Path = (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName
@@ -96,7 +141,7 @@ function Select-KrFixture([string]$Fixture) {
     if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Fixture root must be an ordinary directory'
     }
-    Assert-DefaultUntouched
+    Assert-BootstrapsUntouched
     $env:UMACAPTURE_KR_DATA_ROOT = $item.FullName
     if ($env:UMACAPTURE_KR_DATA_ROOT -cne $item.FullName) { throw 'KR override did not take effect' }
 }
@@ -231,9 +276,9 @@ function Get-LaunchTrace {
    $originalPlan = Read-Plan $original $originalFixture
    Assert-Same $beforePreflight @(Get-TreeHashes $originalFixture) 'Read-only preflight file inventory and hashes'
    # Deliberately name the other disposable root while the fixture override is set.
-   & $original.Prepare preflight --package $original.Package --data-root $defaultFixture --json
+   & $original.Prepare preflight --package $original.Package --data-root $otherFixture --json
    if ($LASTEXITCODE -ne 2) { throw 'The CLI accepted a different effective root' }
-   Assert-DefaultUntouched
+   Assert-BootstrapsUntouched
    $originalPlan.counts
    Get-WorkPairs $originalPlan
    ```
@@ -300,7 +345,8 @@ function Get-LaunchTrace {
    Expect exit 2 and verify the refusal reports a running instance. Close
    the GUI normally, check `Assert-KrProcessesClosed`, and compare sources,
    published pointers and attempts to the prepared baseline. Run
-   `Assert-DefaultUntouched` to verify the separate bootstrap store.
+   `Assert-OperationalUntouched` to verify the operational snapshots and the
+   empty wrong-root control.
 
 ## Diagnostic reader and interruption
 
@@ -455,13 +501,13 @@ diagnostic source hashes, pointer hashes and attempt list before mutation.
    first Campaign pair as `reusable` and select the interrupted Numeric and
    any remaining work only. Apply that plan with the same diagnostic identity
    and verify a subsequent no-op. Compare diagnostic and original capture
-   hashes to their respective baselines and run `Assert-DefaultUntouched`.
+   hashes to their respective baselines and run `Assert-OperationalUntouched`.
 
 Finish by saving the process-start evidence (`Get-LaunchTrace`) and removing
 the trace subscription with `Unregister-Event -SourceIdentifier KrPrepareTrace`
 and `Get-Event -SourceIdentifier KrPrepareTrace | Remove-Event`.
-Post the exact candidate SHA, original and diagnostic manifest identities,
-fixture aggregates, verdicts and launch counts, pointer/source comparisons,
-bootstrap isolation, force-kill and lock evidence, CLI/app timings and any
-unverified criteria on #102. Keep private paths, capture IDs, file lists and
-model or master bytes in Windows test evidence.
+Post the exact candidate SHA, runbook revision, original and diagnostic
+manifest identities, fixture aggregates, verdicts and launch counts,
+pointer/source comparisons, operating-store comparisons, force-kill and lock
+evidence, CLI/app timings and any unverified criteria on #102. Keep private
+paths, capture IDs, file lists and model or master bytes in Windows test evidence.
