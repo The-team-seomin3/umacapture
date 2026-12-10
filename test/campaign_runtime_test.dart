@@ -5,7 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:umacapture/src/core/campaign_runtime_io.dart';
-import 'package:umacapture/src/core/kr_factor_workflow.dart';
+import 'package:umacapture/src/core/kr_command_transport.dart';
+import 'package:umacapture/src/core/kr_receipt_inspection.dart';
 
 import 'support/reader_restore.dart';
 
@@ -134,6 +135,7 @@ void main() {
         ...version,
         'record_id': {'self': 'r'},
         'record_type': 'Standard',
+        'captured_date': '2026/12/01',
       },
       'races': [],
       'fans': 22,
@@ -178,6 +180,44 @@ void main() {
     expect(events, ['start', 'transport', 'finish']);
     expect(retried.complete, isTrue);
     expect(transport.calls, 3);
+  });
+
+  test('campaign inspection distinguishes missing, reusable, stale, invalid and blocked without writes', () async {
+    final reader = runtime();
+    final cacheDir = Directory(cache);
+    const date = '2026/12/01';
+    final missing = await reader.inspect('r', capture, expectedCapturedDate: date);
+    expect(missing.status, KrReceiptStatus.missing);
+    expect(cacheDir.existsSync(), isFalse);
+    expect(transport.calls, 0);
+
+    await reader.processPlanned('r', capture, expectedBinding: missing.binding, expectedCapturedDate: date);
+    final saved = await reader.inspect('r', capture, expectedCapturedDate: date);
+    expect(saved.status, KrReceiptStatus.reusable);
+    expect(saved.complete, isTrue);
+    expect(saved.projection?.fans, 0);
+    final wrongDate = await reader.inspect('r', capture, expectedCapturedDate: '2026/12/02');
+    expect(wrongDate.status, KrReceiptStatus.blocked);
+
+    await expectReadOnlyRestore(cacheDir, () async {
+      write('package/kr_campaign_ocr/kr_campaign.py', 'updated');
+      final stale = await reader.inspect('r', capture, expectedCapturedDate: date);
+      expect(stale.status, KrReceiptStatus.stale);
+      expect(stale.changedKeys, ['reader']);
+      await expectLater(
+        reader.processPlanned('r', capture, expectedBinding: missing.binding, expectedCapturedDate: date),
+        throwsFormatException,
+      );
+    });
+
+    final pointer = cacheDir.listSync().whereType<File>().single;
+    pointer.writeAsStringSync('{');
+    await expectReadOnlyRestore(cacheDir, () async {
+      final invalid = await reader.inspect('r', capture, expectedCapturedDate: date);
+      expect(invalid.status, KrReceiptStatus.invalid);
+      expect(invalid.reason, isNotEmpty);
+    });
+    expect(transport.calls, 1);
   });
 
   test('a transport failure ends reader execution without publishing a result', () async {

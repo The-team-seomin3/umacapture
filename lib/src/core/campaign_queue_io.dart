@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
-import '/const.dart';
 import '/src/chara_detail/campaign_projection.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/numeric_projection.dart';
@@ -14,6 +13,8 @@ import '/src/chara_detail/storage.dart';
 import '/src/core/app_variant.dart';
 import '/src/core/campaign_runtime_io.dart';
 import '/src/core/fs/record_id_safety.dart';
+import '/src/core/kr_correction_paths.dart';
+import '/src/core/kr_correction_runtimes_io.dart';
 import '/src/core/numeric_runtime_io.dart';
 import '/src/core/green_skill_runtime_io.dart';
 import '/src/core/path_entity.dart';
@@ -141,8 +142,8 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       work.updateShelf(shelf, after.unwrapPrevious().asData?.value ?? const []);
     }
 
-    ref.listen(charaDetailRecordStorageLoaderProvider, (a, b) => track('active', a, b), fireImmediately: true);
-    ref.listen(charaDetailArchiveStorageLoaderProvider, (a, b) => track('archive', a, b), fireImmediately: true);
+    ref.listen(charaDetailRecordStorageLoaderProvider, (a, b) => track(activeShelf, a, b), fireImmediately: true);
+    ref.listen(charaDetailArchiveStorageLoaderProvider, (a, b) => track(archiveShelf, a, b), fireImmediately: true);
     scheduleMicrotask(work.start);
     return const CampaignQueueState();
   }
@@ -180,10 +181,20 @@ class _Work {
   bool _closed = false, _working = false, _started = false, _journalReady = false;
   String? _error;
   String? _running;
-  static const _settingsKeys = ['python', 'model', 'master', 'master_sha256', 'module', 'config'];
-  Directory get _home => Directory(p.join(paths.storageDir.path, krCampaignDirectoryName));
-  String _capture(String key) => p.joinAll([paths.charaDetailDir.path, ...key.split('/')]);
-  File get _journal => File(p.join(_home.path, 'queue.json'));
+  KrCorrectionPaths get _layout => KrCorrectionPaths(
+    storageDirectory: paths.storageDir.path,
+    recordsDirectory: paths.charaDetailDir.path,
+    modulesDirectory: paths.modulesDir.path,
+    executableDirectory: paths.executableDir.path,
+  );
+  Directory get _home => Directory(_layout.correctionDirectory);
+  String _capture(String key) {
+    final [shelf, id] = key.split('/');
+    return _layout.capturePath(shelf, id);
+  }
+
+  File get _journal => File(_layout.queuePath);
+  KrCorrectionRuntimes get _runtimes => KrCorrectionRuntimes(_layout, _config);
 
   Future<void> _serial(Future<void> Function() action) {
     _tail = _tail.then((_) async {
@@ -225,14 +236,10 @@ class _Work {
     _started = true;
     await _serial(() async {
       if (await _journal.exists()) {
-        final saved = jsonDecode(await _journal.readAsString()) as Map;
-        if (saved['version'] != 1) throw const FormatException('캠페인 대기열 버전을 확인하세요.');
-        final config = Map<String, String>.from(saved['config'] as Map);
-        final known = Map<String, String>.from(saved['captures'] as Map);
-        final cancelled = Set<String>.from(saved['cancelled'] as List);
-        _config = config;
-        _known = known;
-        _cancelled = cancelled;
+        final saved = KrCorrectionJournal.parse(await _journal.readAsString());
+        _config = saved.config;
+        _known = saved.known;
+        _cancelled = saved.cancelled;
       }
       _journalReady = true;
     });
@@ -251,12 +258,9 @@ class _Work {
     await _home.create(recursive: true);
     final tmp = File('${_journal.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     await tmp.writeAsString(
-      jsonEncode({
-        'version': 1,
-        'config': config ?? _config,
-        'captures': known ?? _known,
-        'cancelled': (cancelled ?? _cancelled).toList(),
-      }),
+      jsonEncode(
+        KrCorrectionJournal(config: config ?? _config, known: known ?? _known, cancelled: cancelled ?? _cancelled),
+      ),
       flush: true,
     );
     if (_closed) {
@@ -272,7 +276,7 @@ class _Work {
 
   bool _isKnown(String key) {
     final row = _rows[key];
-    return row != null && _known[row.id] == row.metadata.capturedDate;
+    return row != null && krRecordIsConfirmed(_known, row.id, row.metadata.capturedDate);
   }
 
   void _set(
@@ -363,62 +367,14 @@ class _Work {
     _kick();
   }
 
-  CampaignRuntime _runtime() {
-    for (final key in _settingsKeys) {
-      if ((_config[key] ?? '').isEmpty) throw FormatException('캠페인 보정 설정 필요 ($key)');
-    }
-    // The SIDs used for filtering must refer to the module loaded by the grid.
-    if (!p.equals(p.normalize(p.absolute(_config['module']!)), p.normalize(p.absolute(paths.modulesDir.path)))) {
-      throw const FormatException('현재 KR 앱의 modules 폴더를 선택하세요.');
-    }
-    return runtimeFactory(
-      CampaignRuntime(
-        python: _config['python']!,
-        reader: p.join(paths.executableDir.path, 'tool', 'kr_campaign_ocr', 'kr_campaign.py'),
-        master: _config['master']!,
-        masterSha256: _config['master_sha256']!,
-        model: _config['model']!,
-        module: _config['module']!,
-        config: _config['config']!,
-        cacheDirectory: p.join(_home.path, 'results'),
-      ),
-    );
-  }
-
-  NumericRuntime _numericRuntime() {
-    for (final key in ['python', 'model']) {
-      if ((_config[key] ?? '').isEmpty) throw FormatException('평가점·스탯 보정 설정 필요 ($key)');
-    }
-    return numericFactory(
-      NumericRuntime(
-        python: _config['python']!,
-        reader: p.join(paths.executableDir.path, 'tool', 'kr_numeric_ocr', 'kr_numeric.py'),
-        model: _config['model']!,
-        cacheDirectory: p.join(_home.path, 'numeric-results'),
-      ),
-    );
-  }
-
-  GreenSkillRuntime _greenSkillRuntime() {
-    for (final key in ['python', 'model', 'master', 'master_sha256']) {
-      if ((_config[key] ?? '').isEmpty) throw FormatException('녹색 스킬 보정 설정 필요 ($key)');
-    }
-    return greenSkillFactory(
-      GreenSkillRuntime(
-        python: _config['python']!,
-        reader: p.join(paths.executableDir.path, 'tool', 'kr_green_skill_ocr', 'read_green_skills.py'),
-        model: _config['model']!,
-        master: _config['master']!,
-        masterSha256: _config['master_sha256']!,
-        cacheDirectory: p.join(_home.path, 'green-skill-results'),
-      ),
-    );
-  }
+  CampaignRuntime _runtime() => runtimeFactory(_runtimes.campaign());
+  NumericRuntime _numericRuntime() => numericFactory(_runtimes.numeric());
+  GreenSkillRuntime _greenSkillRuntime() => greenSkillFactory(_runtimes.greenSkills());
 
   Future<void> configure(Map<String, String> input) async {
     await _loaded.future;
     await _serial(() async {
-      await _save(config: {for (final k in _settingsKeys) k: (input[k] ?? '').trim()});
+      await _save(config: {for (final k in krCorrectionSettingKeys) k: (input[k] ?? '').trim()});
       for (final key in _rows.keys) {
         _invalidate(key);
         _scheduleKnown(key);

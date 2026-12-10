@@ -5,7 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:umacapture/src/core/green_skill_runtime_io.dart';
-import 'package:umacapture/src/core/kr_factor_workflow.dart';
+import 'package:umacapture/src/core/kr_command_transport.dart';
+import 'package:umacapture/src/core/kr_receipt_inspection.dart';
 
 import 'support/reader_restore.dart';
 
@@ -139,6 +140,10 @@ void main() {
 
       events.clear();
       await expectReadOnlyRestore(cache, () async {
+        final inspected = await open().inspect('test', record.parent.path);
+        expect(inspected.status, KrReceiptStatus.reusable);
+        expect(inspected.complete, !partial);
+        expect(inspected.projection?.hasGreen, true);
         final restored = await open().process('test', record.parent.path, onReaderExecution: onReaderExecution);
         expect(restored.complete, !partial);
         expect(restored.hasGreen, true);
@@ -146,6 +151,12 @@ void main() {
       });
       expect(events, isEmpty);
     }
+    await expectReadOnlyRestore(cache, () async {
+      await files['master']!.writeAsString('wrong master');
+      final inspected = await open().inspect('test', record.parent.path);
+      expect(inspected.status, KrReceiptStatus.blocked);
+      expect(events, isEmpty);
+    });
   });
   test('rejects misbound, invalid or missing positions and mismatched exit', () {
     for (final malformed in [

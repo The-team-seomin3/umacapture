@@ -1,5 +1,9 @@
 import 'package:flutter/foundation.dart';
 
+export '/src/core/kr_correction_paths.dart' show krCampaignDirectoryName;
+
+export '/src/core/kr_root_selection_io.dart' show koreanBootstrapFileName, koreanDefaultDataDirName;
+
 /// Name of the directory holding the Hive settings boxes, relative to the data
 /// root (or the native documents dir). Shared by `PathInfo.settingsDir` and
 /// `StorageBox.ensureOpened` so the location the migration copies and the
@@ -7,12 +11,9 @@ import 'package:flutter/foundation.dart';
 const String settingsBoxDirName = "settings";
 
 // Paths shared by the KR workflow and the storage view.
-const String koreanBootstrapFileName = 'data_root_kr.json';
-const String koreanDefaultDataDirName = 'kr-factor-app';
 const String krWorkflowSettingsFileName = 'kr-workflow-settings.json';
 const String krWorkflowRunsDirName = 'kr-runs';
 const String krWorkflowResultsDirName = 'kr-results';
-const String krCampaignDirectoryName = 'kr_campaign';
 
 /// Name of the crash-reporting SDK's own database directory, created directly
 /// under the application support directory.
