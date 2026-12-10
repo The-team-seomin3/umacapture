@@ -94,6 +94,14 @@ An explicit partial-result retry shows **재시도 준비 중** during setup.
 reader has returned and the app is checking its output. The dialog counts verified
 results across the three readers and shows their individual status for each record.
 
+If capture is requested while existing records are being restored, the active
+reader finishes its current check or write before capture starts. The start
+control shows the waiting request and allows cancellation before it is sent.
+Remaining restoration stays queued until capture stops. New records captured
+during the session still enter the correction queue as usual. If a record
+from an earlier session changes, its automatic correction waits until capture
+stops. Storage or module operations that block capture still take precedence.
+
 ## Hall of Fame score, stats and rank
 
 The same KR correction queue also reads the evaluation score and the five stats

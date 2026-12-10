@@ -144,6 +144,9 @@ enum LongReadKind {
   /// KR campaign OCR holds its source record and reference files while reading them.
   campaign,
 
+  /// One reader stage of the existing KR library’s automatic restoration.
+  startupRestore,
+
   /// Bundling a storage folder into a zip. Reads only.
   zip,
 

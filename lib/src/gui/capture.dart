@@ -11,6 +11,7 @@ import 'package:percent_indicator/circular_percent_indicator.dart';
 
 import '/src/app/route.dart';
 import '/src/chara_detail/storage.dart';
+import '/src/core/app_variant.dart';
 import '/src/core/capture_capability.dart';
 import '/src/core/live_content_freeze.dart';
 import '/src/core/path_entity.dart';
@@ -809,10 +810,17 @@ List<PathEntity> liveCaptureLongReadPaths(PathInfo pathInfo) => [
 LongReadKind? liveCaptureBlockedBy(PathInfo pathInfo, Iterable<LongReadClaim> claims) =>
     storageDeleteBlockedBy(StorageDeletePathsRequest(liveCaptureLongReadPaths(pathInfo)), claims);
 
-/// Announces a live capture session to the long-read registry for as long as one is running.
+final _ownsCapturePathsProvider = Provider<bool>((ref) {
+  final priority = ref.watch(krCapturePriorityProvider);
+  return ref.watch(capturingStateProvider) ||
+      priority == KrCapturePriority.dispatching ||
+      priority == KrCapturePriority.capturing;
+});
+
+/// Announces a live capture from KR dispatch through the end of the session.
 ///
 /// **A listener and not a `hold`, because no Dart block spans the session.** The core owns both
-/// edges: a session begins and ends with a `captureTriggered` event, which reaches Dart as
+/// session edges: a session begins and ends with a `captureTriggered` event, which reaches Dart as
 /// [capturingStateProvider], and nothing here is on the stack in between —
 /// [LongReadKind.liveCapture] states that at the member. That is the same situation
 /// `StorageZipProgress` and `CharaDetailRecordRegenerationController` are in, and the same answer:
@@ -867,7 +875,7 @@ void listenLiveCaptureLongRead(Ref ref) {
   }
 
   ref.onDispose(() => release(defer: true));
-  ref.listen<bool>(capturingStateProvider, (_, capturing) {
+  ref.listen<bool>(_ownsCapturePathsProvider, (_, capturing) {
     if (!capturing) {
       release();
       return;
@@ -996,9 +1004,13 @@ CaptureToggleBlocker? resolveCaptureToggleBlocker({
   return null;
 }
 
+// Only automatic existing-record restoration can yield to a queued KR start.
+Iterable<LongReadClaim> _captureStartBlockers(Iterable<LongReadClaim> claims) =>
+    isKoreanFactorApp && !kIsWeb ? claims.where((claim) => claim.kind != LongReadKind.startupRestore) : claims;
+
 /// Re-asks, at the moment the source picker resolves, whether a live session may still start.
 ///
-/// **This is the only gate in the live-capture path that is asked twice, and the picker is why.**
+/// The picker keeps the gate open across an asynchronous user choice.
 /// The toggle resolves [resolveCaptureToggleBlocker] in `build` and withholds itself while another
 /// job holds the record store, but a web press opens `getDisplayMedia` and the session does not
 /// announce itself as [LongReadKind.liveCapture] until the core reports it capturing — minutes
@@ -1022,18 +1034,18 @@ CaptureToggleBlocker? liveCaptureStartPreflight(ProviderContainer container) {
 }
 
 /// The live-capture toggle's gate, asked by something that starts a session without pressing the
-/// toggle — the web picker's second evaluation ([liveCaptureStartPreflight]) and the addon's
-/// `start_capture` action — so each refuses on exactly the terms the toggle is withheld on.
+/// toggle. The web picker, desktop handoff and addon share the toggle's refusal rules.
 ///
 /// [read] is the caller's reader (a container's or a ref's `read`); [captureUnsupported] is the
 /// caller's answer to the capability probe, which only it knows how to ask.
 CaptureToggleBlocker? liveCaptureStartBlocker(
   T Function<T>(ProviderListenable<T> provider) read, {
   required bool captureUnsupported,
+  bool controllerReady = false,
 }) {
   final layout = read(pathLayoutProvider);
   return resolveCaptureToggleBlocker(
-    controllerUnavailable: read(platformControllerProvider) == null,
+    controllerUnavailable: !controllerReady && read(platformControllerProvider) == null,
     captureUnsupported: captureUnsupported,
     // **THIS SESSION'S OWN ACTIVITY IS WHAT IS BEING ASKED ABOUT**, the same rule
     // `VideoImportButton.preflight` states: the start that is asking is not yet `capturing`, and an
@@ -1041,7 +1053,9 @@ CaptureToggleBlocker? liveCaptureStartBlocker(
     activity: resolveCaptureActivity(capturing: read(capturingStateProvider), importState: videoImportState.value),
     // A null layout answers "nothing can be holding a path under a root the app has not resolved",
     // which is `listenLiveCaptureLongRead`'s own reading of it.
-    heldByLongRead: layout != null && liveCaptureBlockedBy(layout, read(longReadRegistryProvider).values) != null,
+    heldByLongRead:
+        layout != null &&
+        liveCaptureBlockedBy(layout, _captureStartBlockers(read(longReadRegistryProvider).values)) != null,
   );
 }
 
@@ -1925,7 +1939,7 @@ class CaptureControlGroup extends ConsumerWidget {
                 // to hold. The layout and not `pathInfoProvider`, for the reason `video_import.dart`
                 // states: this control needs to know where the store is, not that it was
                 // successfully prepared, and the second throws while it has not been.
-                heldByLongRead: layout != null && liveCaptureBlockedBy(layout, claims) != null,
+                heldByLongRead: layout != null && liveCaptureBlockedBy(layout, _captureStartBlockers(claims)) != null,
               ),
               // Guarded here as well as inside the button: an unavailable import renders a zero-sized
               // child, and a zero-sized child still takes a Wrap gap -- which would push the capture
@@ -1972,6 +1986,26 @@ class CaptureControlGroup extends ConsumerWidget {
     required CaptureActivity activity,
     required bool heldByLongRead,
   }) {
+    if (isKoreanFactorApp && !kIsWeb) {
+      final priority = ref.watch(krCapturePriorityProvider);
+      if (priority == KrCapturePriority.waiting) {
+        return OutlinedButton(
+          key: const ValueKey('capture_waiting_cancel'),
+          onPressed: () => ref.read(platformControllerProvider)?.cancelPendingCaptureStart(),
+          child: const Text('보정 확인이 끝나면 캡처 시작 · 취소'),
+        );
+      }
+      if (priority == KrCapturePriority.dispatching ||
+          (priority == KrCapturePriority.capturing && activity != CaptureActivity.capturing)) {
+        return OutlinedButton(
+          onPressed: null,
+          child: Text(
+            "$tr_capture.capture_control.starting_capture_button".tr(),
+            key: const ValueKey('capture_starting_label'),
+          ),
+        );
+      }
+    }
     // One expression decides both halves. `disabled` used to be a disjunction and the sentence a
     // nested ternary over the same three booleans, which is two places that had to agree by hand.
     final blocker = resolveCaptureToggleBlocker(
