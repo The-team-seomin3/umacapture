@@ -11,6 +11,7 @@ import '/src/core/fs/record_id_safety.dart';
 import '/src/core/fs/resolve_future_directory_io.dart';
 import '/src/core/kr_command_transport.dart';
 import '/src/core/kr_receipt_inspection.dart';
+import '/src/core/kr_record_snapshot.dart';
 
 const _captureFiles = ['record.json', 'prediction.json', 'campaign.json', 'campaign.png'];
 const _moduleFiles = ['version_info.json', 'race_title_info.json', 'labels.json'];
@@ -100,7 +101,10 @@ class CampaignRuntime {
     final pointer = _pointer(id);
     if (!await pointer.exists()) return null;
     await checkEligible(id, captureDirectory);
-    return (await _inspectReceipt(id, captureDirectory, await _binding(captureDirectory))).projection;
+    final binding = await _binding(captureDirectory);
+    final record = await _snapshot(id, captureDirectory, binding, null);
+    final receipt = await _inspectReceipt(id, captureDirectory, binding, record);
+    return receipt.update == null ? receipt.projection : null;
   }
 
   Future<KrReceiptInspection<CampaignProjection>> inspect(
@@ -111,8 +115,8 @@ class CampaignRuntime {
     try {
       await _checkInputs(id, captureDirectory);
       final binding = await _binding(captureDirectory);
-      await _checkPlannedDate(id, captureDirectory, binding, expectedCapturedDate);
-      return _inspectReceipt(id, captureDirectory, binding);
+      final record = await _snapshot(id, captureDirectory, binding, expectedCapturedDate);
+      return _inspectReceipt(id, captureDirectory, binding, record);
     } on FileSystemException catch (error) {
       return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
     } on FormatException catch (error) {
@@ -126,12 +130,14 @@ class CampaignRuntime {
     String id,
     String directory,
     Map<String, String> binding,
+    KrRecordSnapshot record,
   ) => inspectKrReceipt(
     pointer: _pointer(id),
     id: id,
     binding: binding,
+    record: record,
     receiptVersion: 1,
-    readReport: (output, exit) => _readOutput(directory, output, exit, binding),
+    readReport: (output, exit, origin) => _readOutput(directory, output, exit, origin, record),
   );
 
   Future<Map<String, String>> _binding(String directory) {
@@ -159,6 +165,7 @@ class CampaignRuntime {
     String id,
     String captureDirectory, {
     required Map<String, String> expectedBinding,
+    KrReceiptInspection<Object?>? expectedReceipt,
     String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
   }) => _process(
@@ -166,30 +173,35 @@ class CampaignRuntime {
     captureDirectory,
     force: false,
     expectedBinding: expectedBinding,
+    expectedReceipt: expectedReceipt,
     expectedCapturedDate: expectedCapturedDate,
     onReaderExecution: onReaderExecution,
   );
 
-  Future<void> _checkPlannedDate(
+  Future<KrRecordSnapshot> _snapshot(
     String id,
     String captureDirectory,
     Map<String, String> binding,
     String? expectedCapturedDate,
   ) async {
-    if (expectedCapturedDate == null) return;
-    final bytes = await File(_inputs(captureDirectory)['record.json']!).readAsBytes();
-    if (sha256.convert(bytes).toString() != binding['record.json']) {
-      throw const FormatException('The capture record changed during inspection.');
-    }
-    final record = jsonDecode(utf8.decode(bytes)) as Map;
-    final metadata = record['metadata'];
+    final paths = _inputs(captureDirectory);
+    final record = await KrRecordSnapshot.read(paths['record.json']!, binding['record.json']!);
+    final metadata = record.record['metadata'];
     if (metadata is! Map ||
         metadata['record_id'] is! Map ||
         metadata['record_id']['self'] != id ||
-        metadata['captured_date'] != expectedCapturedDate ||
+        (expectedCapturedDate != null && metadata['captured_date'] != expectedCapturedDate) ||
         const {'InheritanceOnly', 'FriendInheritance'}.contains(metadata['record_type'])) {
       throw const FormatException('The capture identity does not match the queue journal.');
     }
+    final version = await _boundJson(paths, binding, 'version_info.json');
+    if (version is! Map) throw const FormatException('JSON 객체가 필요합니다.');
+    for (final key in ['region', 'recognizer_version']) {
+      if (metadata[key] is! String || metadata[key] != version[key]) {
+        throw const FormatException('캡처와 모듈 버전이 일치하지 않습니다.');
+      }
+    }
+    return record;
   }
 
   Future<void> _checkInputs(String id, String captureDirectory) async {
@@ -209,6 +221,7 @@ class CampaignRuntime {
     required bool force,
     String? expectedCapturedDate,
     Map<String, String>? expectedBinding,
+    KrReceiptInspection<Object?>? expectedReceipt,
     void Function(bool running)? onReaderExecution,
   }) async {
     await _checkInputs(id, captureDirectory);
@@ -216,11 +229,21 @@ class CampaignRuntime {
     if (expectedBinding != null && !_equal.equals(expectedBinding, before)) {
       throw const FormatException('The reader inputs no longer match the checked plan.');
     }
-    await _checkPlannedDate(id, captureDirectory, before, expectedCapturedDate);
+    final record = await _snapshot(id, captureDirectory, before, expectedCapturedDate);
     final cache = Directory(cacheDirectory);
     final pointer = _pointer(id);
-    final existing = force ? null : (await _inspectReceipt(id, captureDirectory, before)).projection;
-    if (existing != null) return existing;
+    if (!force) {
+      final receipt = await _inspectReceipt(id, captureDirectory, before, record);
+      receipt.checkPlan(expectedReceipt);
+      if (receipt.projection case final existing?) {
+        await receipt.update?.publish(pointer, () async {
+          if (!_equal.equals(before, await _binding(captureDirectory))) {
+            throw const FormatException('The capture inputs changed before publication.');
+          }
+        });
+        return existing;
+      }
+    }
 
     await cache.create(recursive: true);
     final attempt = await cache.createTemp('attempt-');
@@ -248,7 +271,7 @@ class CampaignRuntime {
     if (result.exitCode != 0 && result.exitCode != 2) {
       throw ProcessException(python, [reader], result.stderr.trim(), result.exitCode);
     }
-    final parsed = await _readOutput(captureDirectory, output, result.exitCode, before);
+    final parsed = await _readOutput(captureDirectory, output, result.exitCode, before, record);
     if (!_equal.equals(before, await _binding(captureDirectory))) {
       throw const FormatException('판독 중 입력 파일이 변경되었습니다. 다시 실행하세요.');
     }
@@ -261,6 +284,7 @@ class CampaignRuntime {
         'exit': result.exitCode,
         'binding': before,
         'report_sha256': parsed.reportDigest,
+        'record_proof': ?record.proof,
       }),
       flush: true,
     );
@@ -268,35 +292,28 @@ class CampaignRuntime {
     return parsed.projection;
   }
 
-  Future<({CampaignProjection projection, String reportDigest})> _readOutput(
+  Future<KrReceiptReport<CampaignProjection>> _readOutput(
     String capture,
     String output,
     int code,
-    Map<String, String> binding,
+    Map<String, String> origin,
+    KrRecordSnapshot record,
   ) async {
     final file = File(p.join(output, 'campaign-review.json'));
     final bytes = await file.readAsBytes();
     final report = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     final paths = _inputs(capture);
-    final inputs = {for (final key in paths.keys) key: binding[key]};
+    final inputs = {for (final key in paths.keys) key: origin[key]};
     if (report['schema_version'] != 1 ||
         report['complete'] != (code == 0) ||
         !_equal.equals(report['inputs_sha256'], inputs)) {
       throw const FormatException('캠페인 결과의 버전, 완료 상태 또는 입력 해시가 일치하지 않습니다.');
     }
-    // Decode exactly the bytes that were bound, even if an external module
-    // replacement races the initial fingerprint pass during cache reuse.
-    Future<dynamic> boundJson(String key) async {
-      final data = await File(paths[key]!).readAsBytes();
-      if (sha256.convert(data).toString() != binding[key]) throw FormatException('입력 변경: $key');
-      return jsonDecode(utf8.decode(data));
-    }
-
-    final native = await boundJson('record.json') as Map<String, dynamic>;
+    final native = record.record;
     final nativeRaces = (native['races'] as List).cast<Map<String, dynamic>>();
-    final titles = (await boundJson('race_title_info.json') as List).cast<Map<String, dynamic>>();
-    final aliases = await boundJson('scenario_aliases') as Map<String, dynamic>;
-    final labels = await boundJson('labels.json') as Map<String, dynamic>;
+    final titles = (await _boundJson(paths, origin, 'race_title_info.json') as List).cast<Map<String, dynamic>>();
+    final aliases = await _boundJson(paths, origin, 'scenario_aliases') as Map<String, dynamic>;
+    final labels = await _boundJson(paths, origin, 'labels.json') as Map<String, dynamic>;
     final projection = CampaignProjection.fromReport(
       report,
       nativePlacings: [for (final race in nativeRaces) race['position'] as int],
@@ -309,23 +326,42 @@ class CampaignRuntime {
       scenarioAliases: aliases,
     );
     final derivedFile = File(p.join(output, 'record-kr-campaign.json'));
+    List<int>? currentDerived;
     if (code == 0) {
       final data = await derivedFile.readAsBytes();
       if (sha256.convert(data).toString() != report['derived_sha256']) throw const FormatException('파생 기록 해시 불일치');
       // A complete receipt may change only these native fields and race titles.
       final fields = report['fields'] as Map;
-      native['fans'] = fields['fans']['value'];
-      native['scenario']['id'] = fields['scenario']['value'];
-      native['trained_date'] = fields['trained_date']['value'];
-      for (var i = 0; i < nativeRaces.length; i++) {
-        nativeRaces[i]['title'] = report['races'][i]['title_sid'];
+      final corrected = <String, dynamic>{
+        ...native,
+        'fans': fields['fans']['value'],
+        'scenario': {...native['scenario'] as Map, 'id': fields['scenario']['value']},
+        'trained_date': fields['trained_date']['value'],
+        'races': [
+          for (var i = 0; i < nativeRaces.length; i++) {...nativeRaces[i], 'title': report['races'][i]['title_sid']},
+        ],
+      };
+      final original = jsonDecode(utf8.decode(data)) as Map<String, dynamic>;
+      if (record.digest == origin['record.json']) {
+        if (!_equal.equals(corrected, original)) throw const FormatException('파생 기록 내용 불일치');
+      } else {
+        final expected = krInheritanceEquivalenceDigest(corrected);
+        if (expected == null || expected != krInheritanceEquivalenceDigest(original)) {
+          throw const FormatException('파생 기록 내용 불일치');
+        }
+        currentDerived = utf8.encode(jsonEncode(corrected));
       }
-      if (!_equal.equals(native, jsonDecode(utf8.decode(data)))) throw const FormatException('파생 기록 내용 불일치');
     } else if (report.containsKey('derived_sha256') || await derivedFile.exists()) {
       throw const FormatException('부분 판독 결과에 예기치 않은 파생 기록이 있습니다.');
     }
-    return (projection: projection, reportDigest: sha256.convert(bytes).toString());
+    return (projection: projection, reportDigest: sha256.convert(bytes).toString(), derived: currentDerived);
   }
+}
+
+Future<dynamic> _boundJson(Map<String, String> paths, Map<String, String> binding, String key) async {
+  final bytes = await File(paths[key]!).readAsBytes();
+  if (sha256.convert(bytes).toString() != binding[key]) throw FormatException('입력 변경: $key');
+  return jsonDecode(utf8.decode(bytes));
 }
 
 Future<dynamic> _json(String path) async => jsonDecode(await File(path).readAsString());

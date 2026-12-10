@@ -10,6 +10,7 @@ import '/src/core/fs/record_id_safety.dart';
 import '/src/core/fs/resolve_future_directory_io.dart';
 import '/src/core/kr_command_transport.dart';
 import '/src/core/kr_receipt_inspection.dart';
+import '/src/core/kr_record_snapshot.dart';
 
 const _sources = ['record.json', 'prediction.json', 'skill.png'];
 const _equal = DeepCollectionEquality();
@@ -75,9 +76,9 @@ abstract class SkillImageRuntime<T> {
       final binding = await _hashFiles(files);
       checkBinding(binding);
       await _checkCacheLocation(captureDirectory);
-      final native = await _object(files['record.json']!, expectedSha256: binding['record.json']);
-      _checkIdentity(native, id, expectedCapturedDate);
-      return _inspectReceipt(id, binding, native);
+      final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
+      _checkIdentity(record.record, id, expectedCapturedDate);
+      return _inspectReceipt(id, binding, record);
     } on FileSystemException catch (error) {
       return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
     } on FormatException catch (error) {
@@ -95,22 +96,22 @@ abstract class SkillImageRuntime<T> {
 
   File _pointer(String id) => File(p.join(cacheDirectory, '${sha256.convert(utf8.encode(id))}.json'));
 
-  Future<KrReceiptInspection<T>> _inspectReceipt(String id, Map<String, String> binding, Map native) =>
+  Future<KrReceiptInspection<T>> _inspectReceipt(String id, Map<String, String> binding, KrRecordSnapshot record) =>
       inspectKrReceipt(
         pointer: _pointer(id),
         id: id,
         binding: binding,
-        readReport: (output, exit) => _readOutput(output, native, binding, exit),
+        record: record,
+        readReport: (output, exit, origin) => _readOutput(output, record.record, origin, exit),
       );
 
-  Future<({T projection, String reportDigest})> _readOutput(
-    String output,
-    Map native,
-    Map<String, String> binding,
-    int exit,
-  ) async {
+  Future<KrReceiptReport<T>> _readOutput(String output, Map native, Map<String, String> binding, int exit) async {
     final bytes = await reportFile(output).readAsBytes();
-    return (projection: parseReport(bytes, native, binding, exit), reportDigest: sha256.convert(bytes).toString());
+    return (
+      projection: parseReport(bytes, native, binding, exit),
+      reportDigest: sha256.convert(bytes).toString(),
+      derived: null,
+    );
   }
 
   Future<T> process(
@@ -131,6 +132,7 @@ abstract class SkillImageRuntime<T> {
     String id,
     String captureDirectory, {
     required Map<String, String> expectedBinding,
+    KrReceiptInspection<Object?>? expectedReceipt,
     String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
   }) => _process(
@@ -138,6 +140,7 @@ abstract class SkillImageRuntime<T> {
     captureDirectory,
     force: false,
     expectedBinding: expectedBinding,
+    expectedReceipt: expectedReceipt,
     expectedCapturedDate: expectedCapturedDate,
     onReaderExecution: onReaderExecution,
   );
@@ -148,6 +151,7 @@ abstract class SkillImageRuntime<T> {
     required bool force,
     String? expectedCapturedDate,
     Map<String, String>? expectedBinding,
+    KrReceiptInspection<Object?>? expectedReceipt,
     void Function(bool running)? onReaderExecution,
   }) async {
     await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
@@ -160,10 +164,20 @@ abstract class SkillImageRuntime<T> {
     await _checkCacheLocation(captureDirectory);
     final cache = Directory(cacheDirectory);
     final pointer = _pointer(id);
-    final native = await _object(files['record.json']!, expectedSha256: expectedBinding?['record.json']);
-    _checkIdentity(native, id, expectedCapturedDate);
-    final existing = force ? null : (await _inspectReceipt(id, binding, native)).projection;
-    if (existing != null) return existing;
+    final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
+    _checkIdentity(record.record, id, expectedCapturedDate);
+    if (!force) {
+      final receipt = await _inspectReceipt(id, binding, record);
+      receipt.checkPlan(expectedReceipt);
+      if (receipt.projection case final existing?) {
+        await receipt.update?.publish(pointer, () async {
+          if (!_equal.equals(binding, await _hashFiles(files))) {
+            throw const FormatException('The capture inputs changed before publication.');
+          }
+        });
+        return existing;
+      }
+    }
 
     await cache.create(recursive: true);
     final attempt = await cache.createTemp('attempt-');
@@ -178,7 +192,7 @@ abstract class SkillImageRuntime<T> {
     if (run.exitCode != 0 && run.exitCode != 2) {
       throw ProcessException(python, [reader], run.stderr.trim(), run.exitCode);
     }
-    final parsed = await _readOutput(output, native, binding, run.exitCode);
+    final parsed = await _readOutput(output, record.record, binding, run.exitCode);
     if (!_equal.equals(binding, await _hashFiles(files))) throw const FormatException('판독 중 입력이 변경되었습니다.');
     final staged = File(p.join(attempt.path, 'receipt.json'));
     await staged.writeAsString(
@@ -188,6 +202,7 @@ abstract class SkillImageRuntime<T> {
         'attempt': p.basename(attempt.path),
         'exit': run.exitCode,
         'report_sha256': parsed.reportDigest,
+        'record_proof': ?record.proof,
       }),
       flush: true,
     );
@@ -200,19 +215,8 @@ Future<Map<String, String>> _hashFiles(Map<String, String> paths) => Isolate.run
   () async => {for (final e in paths.entries) e.key: (await sha256.bind(File(e.value).openRead()).first).toString()},
 );
 
-Future<Map> _object(String path, {String? expectedSha256}) async {
-  final file = File(path);
-  final String json;
-  if (expectedSha256 == null) {
-    json = await file.readAsString();
-  } else {
-    final bytes = await file.readAsBytes();
-    if (sha256.convert(bytes).toString() != expectedSha256) {
-      throw const FormatException('The capture record changed during inspection.');
-    }
-    json = utf8.decode(bytes);
-  }
-  final value = jsonDecode(json);
+Future<Map> _object(String path) async {
+  final value = jsonDecode(await File(path).readAsString());
   if (value is! Map) throw const FormatException('JSON 객체가 필요합니다.');
   return value;
 }

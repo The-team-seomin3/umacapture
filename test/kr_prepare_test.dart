@@ -4,110 +4,24 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:umacapture/src/core/kr_command_transport.dart';
 import 'package:umacapture/src/core/kr_correction_paths.dart';
 import 'package:umacapture/src/core/kr_correction_runtimes_io.dart';
 import 'package:umacapture/src/core/kr_prepare_io.dart';
 import 'package:umacapture/src/core/kr_prepare_target_io.dart';
+
+import 'support/kr_fixture_reader.dart';
 
 const _nativeVersion = {'region': 'JPN', 'recognizer_version': 'fixture'};
 const _stats = ['speed', 'stamina', 'power', 'guts', 'intelligence'];
 
 String _hash(String file) => sha256.convert(File(file).readAsBytesSync()).toString();
 
-class _Reader implements KrCommandTransport {
-  final calls = <String>[];
-  Future<void> Function(String record, String reader)? onCall;
-  var killed = false;
-
-  @override
-  Future<void> cancel() async => killed = true;
-
-  @override
-  Future<KrProcessOutput> execute(String executable, List<String> args) async {
-    final script = args[3];
-    final reader = KrCorrectionReader.values.singleWhere((reader) => reader.script == p.basename(script));
-    final green = reader == KrCorrectionReader.greenSkills;
-    String arg(String name) => args[args.indexOf('--$name') + 1];
-    final capture = arg(green ? 'capture-dir' : 'capture');
-    final id = p.basename(capture);
-    calls.add('$id/${reader.label}');
-    await onCall?.call(id, reader.label);
-    if (killed) return (exitCode: 1, stdout: '', stderr: 'Interrupted fixture reader');
-    final output = Directory(arg(green ? 'output-dir' : 'output'))..createSync();
-    void write(String file, Map<String, Object?> report) =>
-        File(p.join(output.path, file)).writeAsStringSync(jsonEncode(report));
-    final sources = {
-      for (final name in ['record.json', 'prediction.json']) name: _hash(p.join(capture, name)),
-    };
-    final model = _hash(arg('model'));
-    switch (reader) {
-      case KrCorrectionReader.campaign:
-        final module = arg('module');
-        write('campaign-review.json', {
-          'schema_version': 1,
-          'complete': false,
-          'fields': {
-            'fans': {'status': 'resolved', 'value': 0},
-            'scenario': {'status': 'resolved', 'value': 0},
-            'trained_date': {'status': 'unresolved', 'value': null},
-            'race_summary': {
-              'status': 'resolved',
-              'value': {'races': 0, 'wins': 0},
-            },
-          },
-          'races': [],
-          'race_summary_matches': true,
-          'known_g1_wins': 0,
-          'unclassified_wins': 0,
-          'g1_wins': 0,
-          'inputs_sha256': {
-            ...sources,
-            for (final name in ['campaign.json', 'campaign.png']) name: _hash(p.join(capture, name)),
-            for (final name in ['labels.json', 'version_info.json', 'race_title_info.json'])
-              name: _hash(p.join(module, name)),
-            'config': _hash(arg('config')),
-            'master': _hash(arg('master')),
-            'model': model,
-            'scenario_aliases': _hash(p.join(p.dirname(script), 'scenario_aliases.v1.json')),
-          },
-        });
-        return (exitCode: 2, stdout: '', stderr: '');
-      case KrCorrectionReader.numeric:
-        write('numeric-review.json', {
-          'schema_version': 1,
-          'complete': true,
-          'inputs_sha256': {...sources, 'skill.png': _hash(p.join(capture, 'skill.png')), 'model': model},
-          'fields': {
-            for (final field in ['evaluation_value', ..._stats])
-              field: {
-                'status': 'resolved',
-                'value': 10,
-                'native': 0,
-                'readings': ['10'],
-              },
-          },
-        });
-      case KrCorrectionReader.greenSkills:
-        write('green-skill-review.json', {
-          'schema_version': 1,
-          'source_sha256': {...sources, 'skill.png': _hash(p.join(capture, 'skill.png'))},
-          'kr_master_sha256': _hash(arg('kr-master')),
-          'model_sha256': model,
-          'coverage_complete': true,
-          'positions': [],
-        });
-    }
-    return (exitCode: 0, stdout: '', stderr: '');
-  }
-}
-
 void main() {
   late Directory temporary;
   late KrPrepareTarget target;
   late KrCorrectionPaths paths;
   late Map<String, String> config;
-  late _Reader transport;
+  late KrFixtureReader transport;
 
   File write(String path, Object value) {
     final file = File(p.join(temporary.path, path));
@@ -128,6 +42,9 @@ void main() {
       'status': {for (final stat in _stats) stat: 0},
       'skills': [],
       'races': [],
+      'fans': 5,
+      'scenario': {'id': 0},
+      'trained_date': '2000/01/01',
     });
     for (final name in ['prediction.json', 'campaign.json', 'campaign.png', 'skill.png']) {
       write('$capture/$name', 'fixture');
@@ -189,7 +106,7 @@ void main() {
     record('a');
     record('b', shelf: archiveShelf);
     journal();
-    transport = _Reader();
+    transport = KrFixtureReader();
   });
   tearDown(() => temporary.deleteSync(recursive: true));
 
@@ -239,6 +156,193 @@ void main() {
       for (final entry in Directory(paths.capturePath(shelf, id)).listSync().whereType<File>())
         entry.path: _hash(entry.path),
   };
+
+  test('legacy proof upgrade and inheritance-only maintenance preserve all reader origins without OCR', () async {
+    transport.completeCampaignIds.add('a');
+    transport.partialPairs.addAll(['a/numeric', 'a/green_skills']);
+    record('grandchild', shelf: archiveShelf);
+    journal(known: {'a': '2026/12/01', 'b': '2026/12/01', 'grandchild': '2026/12/01'});
+    final aFile = File(p.join(paths.capturePath(activeShelf, 'a'), 'record.json'));
+    final aRecord = jsonDecode(aFile.readAsStringSync()) as Map<String, dynamic>;
+    aRecord['races'] = [
+      {'title': 44, 'position': 2, 'distance': 1800},
+      {'title': 55, 'position': 1, 'distance': 2400},
+    ];
+    aFile.writeAsStringSync(jsonEncode(aRecord));
+    write('store/modules/race_title_info.json', [
+      {'sid': 1, 'gid': 1001, 'tags': []},
+      {
+        'sid': 2,
+        'gid': 1002,
+        'tags': ['grade_g1'],
+      },
+    ]);
+    final initial = await run();
+    expect((await run(digest: digest(initial.data))).exit, 0);
+    expect(transport.calls, hasLength(9));
+    transport.calls.clear();
+
+    const ids = ['a', 'b', 'grandchild'];
+    final receipts = [
+      for (final reader in KrCorrectionReader.values)
+        for (final id in ids) pointer(id, reader),
+    ];
+    Map<String, dynamic> decode(File file) => jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    Map<String, String> attemptFiles() => {
+      for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
+        if (p.split(entity.path).any((part) => part.startsWith('attempt-'))) entity.path: _hash(entity.path),
+    };
+    Map<String, String> correctionFiles() => {
+      for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
+        entity.path: _hash(entity.path),
+    };
+
+    final origin = [for (final file in receipts) decode(file)..remove('record_proof')];
+    for (final (index, file) in receipts.indexed) {
+      file.writeAsStringSync(jsonEncode(origin[index]));
+    }
+    final originalAttempts = attemptFiles();
+    final legacyFiles = correctionFiles();
+    final upgrade = await run();
+    expect(upgrade.exit, 0, reason: upgrade.error);
+    expect((upgrade.data['pairs'] as List).map((pair) => pair['action']), everyElement('proof_upgrade'));
+    expect(correctionFiles(), legacyFiles);
+    final appliedUpgrade = await run(digest: digest(upgrade.data));
+    expect(appliedUpgrade.exit, 0, reason: appliedUpgrade.error);
+    expect((appliedUpgrade.data['results'] as List).map((pair) => pair['status']), everyElement('upgraded_proof'));
+    expect([for (final file in receipts) decode(file)..remove('record_proof')], origin);
+    expect(attemptFiles(), originalAttempts);
+
+    aRecord['metadata']['record_id']['parent1'] = 'parent-a';
+    aRecord['metadata']['record_id']['parent2'] = 'parent-b';
+    aRecord['metadata']['relation_bonus'] = 4;
+    aFile.writeAsStringSync(jsonEncode(aRecord));
+    final bFile = File(p.join(paths.capturePath(archiveShelf, 'b'), 'record.json'));
+    final bRecord = decode(bFile);
+    bRecord['metadata']['record_id']['parent2'] = 'parent-c';
+    bFile.writeAsStringSync(jsonEncode(bRecord));
+    final grandchildFile = File(p.join(paths.capturePath(archiveShelf, 'grandchild'), 'record.json'));
+    final grandchild = decode(grandchildFile);
+    grandchild['metadata']['relation_bonus'] = 8;
+    grandchildFile.writeAsStringSync(jsonEncode(grandchild));
+
+    final beforeRefresh = correctionFiles();
+    final refresh = await run();
+    expect(refresh.exit, 0, reason: refresh.error);
+    final pairs = (refresh.data['pairs'] as List).cast<Map>();
+    expect(pairs.map((pair) => pair['status']), everyElement('reusable'));
+    expect(pairs.where((pair) => pair['action'] == 'derived_refresh').map((pair) => pair['record_id']), ['a']);
+    expect(pairs.where((pair) => pair['complete'] == false), hasLength(4));
+    expect(correctionFiles(), beforeRefresh, reason: 'preflight must not publish the derivative');
+
+    final applied = await run(digest: digest(refresh.data));
+    expect(applied.exit, 0, reason: applied.error);
+    expect((applied.data['results'] as List).where((row) => row['status'] == 'refreshed_derived'), hasLength(1));
+    expect(transport.calls, isEmpty);
+    expect(attemptFiles(), originalAttempts);
+    expect([
+      for (final file in receipts)
+        decode(file)
+          ..remove('record_proof')
+          ..remove('current_derived'),
+    ], origin);
+
+    final campaign = pointer('a', KrCorrectionReader.campaign);
+    final active = decode(campaign);
+    final refreshed = active['current_derived'] as Map;
+    final derivative = File(p.join(campaign.parent.path, 'derived-${refreshed['sha256']}.json'));
+    expect(_hash(derivative.path), refreshed['sha256']);
+    expect(refreshed['record_sha256'], _hash(aFile.path));
+    expect(decode(derivative), {
+      ...aRecord,
+      'fans': 0,
+      'trained_date': '2026/12/01',
+      'races': [
+        {'title': 1, 'position': 2, 'distance': 1800},
+        {'title': 2, 'position': 1, 'distance': 2400},
+      ],
+    });
+    final archive = pointer('b', KrCorrectionReader.campaign);
+    expect(decode(archive), isNot(contains('current_derived')));
+    expect(
+      File(p.join(archive.parent.path, decode(archive)['attempt'], 'output', 'record-kr-campaign.json')).existsSync(),
+      isFalse,
+    );
+
+    final prepared = correctionFiles();
+    final app = KrCorrectionRuntimes(paths, config, transport: transport);
+    expect((await app.campaign().cached('a', aFile.parent.path))!.countG1({2}), 1);
+    final number = await app.numeric().process('a', aFile.parent.path);
+    expect(number.score, 10);
+    expect(number.guts, isNull);
+    expect((await app.greenSkills().process('a', aFile.parent.path)).coverageComplete, isFalse);
+    final repeat = await run();
+    expect((repeat.data['pairs'] as List).map((pair) => pair['action']), everyElement(isNull));
+    expect((await run(digest: digest(repeat.data))).exit, 0);
+    expect(transport.calls, isEmpty);
+    expect(correctionFiles(), prepared);
+
+    // A legacy mismatch must never acquire its proof from the modified record.
+    final numeric = pointer('a', KrCorrectionReader.numeric);
+    numeric.writeAsStringSync(jsonEncode(decode(numeric)..remove('record_proof')));
+    final stale = await run();
+    final changed = (stale.data['pairs'] as List).where((pair) => pair['status'] == 'stale').single as Map;
+    expect(changed['reader'], 'numeric');
+    expect(changed['changed_keys'], ['record.json']);
+    expect((await run(digest: digest(stale.data))).exit, 0);
+    expect(transport.calls, ['a/numeric']);
+
+    // A native data change must not reuse any reader, even with a saved proof.
+    transport.calls.clear();
+    aRecord['evaluation_value'] = 100;
+    aFile.writeAsStringSync(jsonEncode(aRecord));
+    final nonInheritance = await run();
+    expect(
+      (nonInheritance.data['pairs'] as List)
+          .where((pair) => pair['status'] == 'stale')
+          .map((pair) => [pair['record_id'], pair['reader'], pair['changed_keys']]),
+      [
+        for (final reader in KrCorrectionReader.values)
+          [
+            'a',
+            reader.label,
+            ['record.json'],
+          ],
+      ],
+    );
+    expect((await run(digest: digest(nonInheritance.data))).exit, 0);
+    expect(transport.calls, [for (final reader in KrCorrectionReader.values) 'a/${reader.label}']);
+  });
+
+  test('apply never turns a planned derived refresh into OCR when the origin is damaged mid-apply', () async {
+    transport.completeCampaignIds.add('b');
+    final first = await run();
+    expect((await run(digest: digest(first.data))).exit, 0);
+    transport.calls.clear();
+    final archive = File(p.join(paths.capturePath(archiveShelf, 'b'), 'record.json'));
+    final modified = jsonDecode(archive.readAsStringSync()) as Map;
+    modified['metadata']['record_id']['parent1'] = 'new-parent';
+    archive.writeAsStringSync(jsonEncode(modified));
+    pointer('a', KrCorrectionReader.numeric).deleteSync();
+    final plan = await run();
+    final refresh = (plan.data['pairs'] as List).where((pair) => pair['action'] == 'derived_refresh').single as Map;
+    expect(refresh['record_id'], 'b');
+
+    final campaign = pointer('b', KrCorrectionReader.campaign);
+    final originalPointer = campaign.readAsStringSync();
+    final attempt = jsonDecode(originalPointer)['attempt'] as String;
+    final report = File(p.join(campaign.parent.path, attempt, 'output', 'campaign-review.json'));
+    transport.onCall = (id, reader) async {
+      if (id == 'a' && reader == 'numeric') report.writeAsStringSync('{}');
+    };
+    final attempted = await run(digest: digest(plan.data));
+    expect(attempted.exit, 1);
+    expect(transport.calls, ['a/numeric']);
+    expect(campaign.readAsStringSync(), originalPointer);
+    final failed = (attempted.data['results'] as List).where((result) => result['status'] == 'failed').single as Map;
+    expect(failed['record_id'], 'b');
+    expect(failed['reader'], 'campaign');
+  });
 
   test('preflight is read-only, prepares fresh pairs, then reuses all complete and partial results', () async {
     final before = originals();

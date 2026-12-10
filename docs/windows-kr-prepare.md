@@ -10,6 +10,18 @@ override only in that process and close the shell at the end of the test.
 For capture verification and queue admission before preparation, see
 [Prepare newly captured KR records](kr-factor-app.md#prepare-newly-captured-kr-records).
 
+Preflight is read-only. A reusable pair without an action is skipped by apply.
+A reusable pair with `proof_upgrade` saves a proof for an exact-match older
+receipt. `derived_refresh` selects the current complete Campaign derivative
+after a proven inheritance-only change. Neither action launches OCR or creates
+an attempt. Apply reports them as `upgraded_proof` or `refreshed_derived`.
+The original attempt and its hashes remain unchanged. A refreshed Campaign
+pointer links the current record digest to its separate `derived-<sha256>.json`.
+For a derived-refresh check, compare `current_derived.record_sha256` to the
+current `record.json` hash and `current_derived.sha256` to the new derivative
+hash. Keep the original attempt hashes for comparison. Count OCR work
+separately from these maintenance actions.
+
 ## Build and isolate the targets
 
 Use the exact candidate package named in the work issue. Reuse an already
@@ -191,7 +203,10 @@ function Read-Plan($Identity, [string]$Fixture) {
     }
     $plan
 }
-function Get-WorkPairs($Plan) { $Plan.pairs | Where-Object status -in missing,stale,invalid }
+function Get-OcrPairs($Plan) { $Plan.pairs | Where-Object status -in missing,stale,invalid }
+function Get-WorkPairs($Plan) {
+    $Plan.pairs | Where-Object { $_.status -in 'missing','stale','invalid' -or $_.action -in 'proof_upgrade','derived_refresh' }
+}
 function Invoke-Plan($Identity, [string]$Fixture, $Plan) {
     Assert-KrProcessesClosed
     Select-KrFixture $Fixture
@@ -202,7 +217,7 @@ function Invoke-Plan($Identity, [string]$Fixture, $Plan) {
     Write-Host "Apply exit $code in $($timer.Elapsed.TotalSeconds) s"
     if ($code -notin 0,3) { throw "Apply refused, failed or was interrupted ($code)" }
     $receipt = $json | ConvertFrom-Json
-    $published = @($receipt.results | Where-Object status -in new_complete,new_partial)
+    $published = @($receipt.results | Where-Object status -in new_complete,new_partial,upgraded_proof,refreshed_derived)
     $expectedPairs = @(Get-WorkPairs $Plan | ForEach-Object { "$($_.shelf)/$($_.record_id)/$($_.reader)" })
     $actualPairs = @($published | ForEach-Object { "$($_.shelf)/$($_.record_id)/$($_.reader)" })
     Assert-Same $expectedPairs $actualPairs 'Published pairs versus plan'
@@ -217,7 +232,7 @@ function Get-PointerHashes([string]$Fixture) {
     foreach ($area in 'results','numeric-results','green-skill-results') {
         $dir = Join-Path (Get-CorrectionRoot $Fixture) $area
         if (Test-Path -LiteralPath $dir) {
-            Get-ChildItem -LiteralPath $dir -File -Filter '*.json' | Sort-Object Name |
+            Get-ChildItem -LiteralPath $dir -File -Filter '*.json' | Where-Object Name -Match '^[a-f0-9]{64}\.json$' | Sort-Object Name |
                 ForEach-Object { "$area/$($_.Name) $(Get-Hash $_.FullName)" }
         }
     }
@@ -284,14 +299,14 @@ function Get-LaunchTrace {
    ```
 
    Confirm the deliberate refusal identifies a different effective root.
-   If all eligible pairs are reusable, move a single complete Campaign
+   If no pair needs OCR, move a single complete Campaign
    pointer outside the original fixture copy to create real work. Retain
    its attempt. The final plan must still contain at least one reusable pair
    of each completeness. Save the planned work, pointer hashes and attempt
    list for comparison.
 
    ```powershell
-   if (!@(Get-WorkPairs $originalPlan).Count) {
+   if (!@(Get-OcrPairs $originalPlan).Count) {
        $chosen = $originalPlan.pairs | Where-Object {
            $_.reader -eq 'campaign' -and $_.status -eq 'reusable' -and $_.complete
        } | Select-Object -First 1
@@ -310,10 +325,11 @@ function Get-LaunchTrace {
 
 2. Apply using the original executable and root. Require at least one
    `new_complete` or `new_partial` for the planned work. Compare the captures
-   and verify that existing reusable and blocked pairs were untouched.
+   and verify that blocked pairs and reusable pairs without an action were untouched.
+   For a reusable pair with maintenance, verify that its original attempt is unchanged.
 
    ```powershell
-   if (!@(Get-WorkPairs $originalPlan).Count) { throw 'Meaningful original apply needs work' }
+   if (!@(Get-OcrPairs $originalPlan).Count) { throw 'Meaningful original apply needs OCR work' }
    $originalApply = Invoke-Plan $original $originalFixture $originalPlan
    Assert-Same $originalSources @(Get-TreeHashes $originalTree) 'Original capture bytes'
    $originalPointers = @(Get-PointerHashes $originalFixture)
