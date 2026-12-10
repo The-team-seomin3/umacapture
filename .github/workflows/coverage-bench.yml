@@ -1,0 +1,121 @@
+name: Coverage bench (temporary)
+
+# TEMPORARY measurement workflow for the native-coverage speed-up; removed once measured.
+# Runs the native-coverage job's measurement in four variants, twice each, side by side:
+#   baseline       -- the single-process command native-coverage ran before this branch
+#   no-debug-heap  -- baseline + _NO_DEBUG_HEAP=1
+#   modules        -- no-debug-heap + --modules umacapture_tests.exe
+#   sharded        -- tool/ci/native_coverage.ps1 exactly as ci.yml now calls it
+on:
+  push:
+    branches: [claude/adoring-heisenberg-777bxx]
+
+concurrency:
+  group: coverage-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    name: bench ${{ matrix.variant }} rep ${{ matrix.rep }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, no-debug-heap, modules, sharded]
+        rep: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: OpenCV
+        uses: ./.github/actions/provision-opencv
+
+      - name: Configure (CMake + Ninja, Debug)
+        run: cmake -G Ninja -S native -B native/cmake-build-tests -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build umacapture_tests
+        run: cmake --build native/cmake-build-tests --target umacapture_tests
+
+      - name: Install OpenCppCoverage
+        shell: pwsh
+        run: |
+          $exe = "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          foreach ($attempt in 1..5) {
+            choco install opencppcoverage -y --no-progress
+            if (Test-Path $exe) { exit 0 }
+            Start-Sleep -Seconds 30
+          }
+          exit 1
+
+      - name: Measure (baseline)
+        if: matrix.variant == 'baseline'
+        run: >
+          & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          --sources native\src
+          --excluded_sources native\vendor
+          --export_type cobertura:native\coverage\coverage.xml
+          --export_type html:native\coverage\html
+          -- native\cmake-build-tests\umacapture_tests.exe
+
+      - name: Measure (no-debug-heap)
+        if: matrix.variant == 'no-debug-heap'
+        env:
+          _NO_DEBUG_HEAP: '1'
+        run: >
+          & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          --sources native\src
+          --excluded_sources native\vendor
+          --export_type cobertura:native\coverage\coverage.xml
+          --export_type html:native\coverage\html
+          -- native\cmake-build-tests\umacapture_tests.exe
+
+      - name: Measure (modules)
+        if: matrix.variant == 'modules'
+        env:
+          _NO_DEBUG_HEAP: '1'
+        run: >
+          & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
+          --modules umacapture_tests.exe
+          --sources native\src
+          --excluded_sources native\vendor
+          --export_type cobertura:native\coverage\coverage.xml
+          --export_type html:native\coverage\html
+          -- native\cmake-build-tests\umacapture_tests.exe
+
+      - name: Measure (sharded)
+        if: matrix.variant == 'sharded'
+        shell: pwsh
+        env:
+          _NO_DEBUG_HEAP: '1'
+        run: >
+          ./tool/ci/native_coverage.ps1
+          -TestExe native\cmake-build-tests\umacapture_tests.exe
+          -ReportDir native\coverage
+          -WorkDir "$env:RUNNER_TEMP\coverage-shards"
+          -Shards 4
+
+      # Uninstrumented per-test-case durations, to see how evenly the shards can be balanced.
+      - name: Per-test durations (uninstrumented)
+        if: matrix.variant == 'baseline' && matrix.rep == 1
+        shell: pwsh
+        working-directory: native/cmake-build-tests
+        run: |
+          $out = & .\umacapture_tests.exe --duration=true 2>&1
+          $out | Select-String 'test cases:|Status:'
+          $rows = $out | Select-String '^(\d+\.\d+) s: (.*)$' | ForEach-Object {
+            [pscustomobject] @{ Seconds = [double] $_.Matches[0].Groups[1].Value; Name = $_.Matches[0].Groups[2].Value }
+          }
+          "total of per-case durations: {0:N1} s over {1} cases" -f ($rows | Measure-Object Seconds -Sum).Sum, $rows.Count
+          $rows | Sort-Object Seconds -Descending | Select-Object -First 30 | Format-Table -AutoSize | Out-String -Width 300
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.variant }}-${{ matrix.rep }}
+          path: native/coverage/coverage.xml
+          if-no-files-found: warn
