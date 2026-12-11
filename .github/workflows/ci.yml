@@ -265,18 +265,25 @@ jobs:
           Write-Error "OpenCppCoverage could not be installed after 5 attempts; failing so coverage is not silently skipped."
           exit 1
 
-      # Runs the Debug test binary under instrumentation and exports HTML + Cobertura.
-      # --sources native\src keeps the report to backend code (substring match excludes
-      # vendored headers and the test TUs). Uses the full exe path because choco's PATH
-      # update is not visible to this step.
+      # Runs the Debug test binary under instrumentation and exports HTML + Cobertura into native\coverage.
+      # tool/ci/native_coverage.ps1 splits the test cases over four concurrent OpenCppCoverage processes, one
+      # per core of the runner, and merges their coverage; its header says how the cases are partitioned and
+      # how a shard is judged. It also carries the OpenCppCoverage filters (--modules / --sources).
+      #
+      # _NO_DEBUG_HEAP: OpenCppCoverage starts the test binary as a debugger, and a process created under a
+      # debugger gets the Windows NT debug heap (heap tail/free checking and parameter validation) unless this
+      # variable is set. native-tests runs the same binary without a debugger, so without it every allocation
+      # here pays a cost the measured run does not. The Debug CRT heap is unaffected either way.
       - name: Measure coverage
+        shell: pwsh
+        env:
+          _NO_DEBUG_HEAP: '1'
         run: >
-          & "C:\Program Files\OpenCppCoverage\OpenCppCoverage.exe"
-          --sources native\src
-          --excluded_sources native\vendor
-          --export_type cobertura:native\coverage\coverage.xml
-          --export_type html:native\coverage\html
-          -- native\cmake-build-tests\umacapture_tests.exe
+          ./tool/ci/native_coverage.ps1
+          -TestExe native\cmake-build-tests\umacapture_tests.exe
+          -ReportDir native\coverage
+          -WorkDir "$env:RUNNER_TEMP\coverage-shards"
+          -Shards 4
 
       - name: Upload coverage report
         if: always()
