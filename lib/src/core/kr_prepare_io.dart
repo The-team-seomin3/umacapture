@@ -97,7 +97,8 @@ class _Pair {
 
   bool get needsProcessing => switch (inspection.status) {
     KrReceiptStatus.missing || KrReceiptStatus.stale || KrReceiptStatus.invalid => true,
-    KrReceiptStatus.reusable || KrReceiptStatus.blocked => false,
+    KrReceiptStatus.reusable => inspection.update != null,
+    KrReceiptStatus.blocked => false,
   };
 
   Map<String, Object?> toJson() => {
@@ -108,6 +109,8 @@ class _Pair {
     'complete': ?inspection.complete,
     if (inspection.changedKeys.isNotEmpty) 'changed_keys': inspection.changedKeys.toList()..sort(),
     'reason': ?inspection.reason,
+    'pointer_sha256': ?inspection.pointerDigest,
+    if (inspection.update case final update?) 'action': update.action.planLabel,
     if (inspection.binding.isNotEmpty) 'binding': SplayTreeMap.of(inspection.binding),
   };
 }
@@ -154,13 +157,16 @@ class _Plan {
           'stale': 0,
           'invalid': 0,
           'blocked': 0,
+          for (final action in KrReceiptAction.values) action.planLabel: 0,
         },
     };
     for (final pair in pairs) {
       final verdict = pair.inspection;
-      final status = verdict.status == KrReceiptStatus.reusable
-          ? (verdict.complete! ? 'reusable_complete' : 'reusable_partial')
-          : verdict.status.name;
+      final status =
+          verdict.update?.action.planLabel ??
+          (verdict.status == KrReceiptStatus.reusable
+              ? (verdict.complete! ? 'reusable_complete' : 'reusable_partial')
+              : verdict.status.name);
       result[pair.reader.label]!.update(status, (count) => count + 1);
     }
     return result;
@@ -334,18 +340,21 @@ Future<bool> _process(_Pair pair, KrCorrectionRuntimes runtimes) async {
       id,
       path,
       expectedBinding: binding,
+      expectedReceipt: pair.inspection,
       expectedCapturedDate: date,
     )).complete,
     KrCorrectionReader.numeric => (await runtimes.numeric().processPlanned(
       id,
       path,
       expectedBinding: binding,
+      expectedReceipt: pair.inspection,
       expectedCapturedDate: date,
     )).complete,
     KrCorrectionReader.greenSkills => (await runtimes.greenSkills().processPlanned(
       id,
       path,
       expectedBinding: binding,
+      expectedReceipt: pair.inspection,
       expectedCapturedDate: date,
     )).complete,
   };
@@ -380,7 +389,9 @@ Future<int> _apply(
         }
         final wasLaunched = transport.launches;
         final complete = await _process(pair, runtimes);
-        status = transport.launches == wasLaunched ? 'reused' : (complete ? 'new_complete' : 'new_partial');
+        status =
+            pair.inspection.update?.action.resultLabel ??
+            (transport.launches == wasLaunched ? 'reused' : (complete ? 'new_complete' : 'new_partial'));
       } catch (error) {
         failed = true;
         status = 'failed';

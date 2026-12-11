@@ -101,6 +101,9 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
   // Skill-image attempts live under the owning reader’s KR results directory.
   (file: 'skill_image_runtime_io.dart', base: 'attempt', segment: 'output'),
   (file: 'skill_image_runtime_io.dart', base: 'attempt', segment: 'receipt.json'),
+  // Maintenance stages a pointer and optional derived file inside the owning result directory.
+  (file: 'kr_receipt_inspection.dart', base: 'stage', segment: 'receipt.json'),
+  (file: 'kr_receipt_inspection.dart', base: 'stage', segment: 'derived.json'),
 };
 
 // These reads inspect JP roots, packaged executables, or bound inputs and outputs.
@@ -119,7 +122,6 @@ const readOnlyPathExemptions = {
   (file: 'campaign_queue_io.dart', base: 'tools', segment: 'kr_factor_ocr'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'campaign-review.json'),
   (file: 'campaign_runtime_io.dart', base: 'output', segment: 'record-kr-campaign.json'),
-  (file: 'campaign_runtime_io.dart', base: 'capture', segment: 'record.json'),
   (file: 'skill_image_runtime_io.dart', base: 'captureDirectory', segment: 'record.json'),
   (file: 'numeric_runtime_io.dart', base: 'output', segment: 'numeric-review.json'),
   (file: 'green_skill_runtime_io.dart', base: 'output', segment: 'green-skill-review.json'),

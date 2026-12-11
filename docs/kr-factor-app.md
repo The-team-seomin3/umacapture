@@ -89,6 +89,12 @@ Factor review and its export gate operate separately.
 
 On reopening, **저장 결과 확인 중** means the app is checking a saved result and its
 inputs. A valid complete or partial result reappears without starting its OCR reader.
+If only parent links or the relation bonus change, Campaign, Numeric and Green Skills
+can reuse saved results when their receipts prove that all other record data and
+reader inputs match. Exact-match older receipts get this proof as they are reused.
+For a complete Campaign result, the app can refresh the derived record with the
+current parent metadata without changing the original OCR report or its output.
+A partial result remains partial and does not produce a complete derived record.
 An explicit partial-result retry shows **재시도 준비 중** during setup.
 **보정 중** means the app is invoking that reader. **판독 결과 확인 중** means the
 reader has returned and the app is checking its output. The dialog counts verified
