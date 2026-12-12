@@ -24,6 +24,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:umacapture/src/app/pages.dart';
+import 'package:umacapture/src/app/route.dart';
+import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/gui/app_widget.dart';
 import 'package:umacapture/src/gui/storage_settings.dart';
 
@@ -43,6 +45,20 @@ Future<void> _pump(WidgetTester tester, Widget body) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppTranslations);
+
+  test('KR alone routes Statistics directly after Hall of Fame', () {
+    final expected = [
+      DashboardRoute.name,
+      CaptureRoute.name,
+      CharaDetailRoute.name,
+      if (isKoreanFactorApp) StatisticsRoute.name,
+      AddonRoute.name,
+      SettingsRoute.name,
+    ];
+    expect(Pages.labels.map((entry) => entry.route.routeName), expected);
+    expect(Pages.routes.map((route) => route.routeName), expected);
+    expect(AppRouter().routes.single.children!.map((route) => route.name), expected);
+  });
 
   // The rail reads `sidebarExtendedStateProvider`, which is a Hive-backed
   // preference. Registered per leaf group, never nested — `support/hive.dart`

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:umacapture/main.dart';
 import 'package:umacapture/src/app/pages.dart';
+import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/core/localization_util.dart';
 import 'package:umacapture/src/gui/app_widget.dart';
 
@@ -76,7 +77,7 @@ void main() {
       final ko = localeJson('assets/translations/ko.json');
       expect(find.text((ko['app'] as Map)['single_tab']['waiting'] as String), findsOneWidget);
       expect(tester.takeException(), isNull);
-      expect(Pages.labels.first.label, '대시보드');
+      expect(Pages.labels.first.label, isKoreanFactorApp ? '한국어 인자 OCR' : '대시보드');
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(body: AppNavigationDrawer(onSelected: (_) {})),

@@ -23,6 +23,9 @@ const tr_race_grade = "pages.chara_detail.column_predicate.race_grade";
 // explicitly cleared back to null (which `?? this` would never allow).
 const _unset = Object();
 
+int countNativeRaceWins(CharaDetailRecord record, Set<int> titleSids) =>
+    record.races.where((race) => race.won && titleSids.contains(race.title)).length;
+
 /// Counts wins among races of a given grade (e.g. G1), optionally narrowed to a
 /// hand-picked subset of those races.
 ///
@@ -126,7 +129,7 @@ class RaceGradeWinningCountColumnSpec extends ColumnSpec<int> with RaceGradeWinn
   @override
   List<int> parse(RefBase ref, List<CharaDetailRecord> records) {
     final targets = _targets(ref);
-    return records.map((r) => r.races.where((e) => e.won && targets.contains(e.title)).length).toList();
+    return records.map((record) => countNativeRaceWins(record, targets)).toList();
   }
 
   @override
