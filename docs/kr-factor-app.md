@@ -258,9 +258,13 @@ Hall of Fame grid. Unresolved values are excluded from the affected metric and
 included in its coverage count. Verified zero is counted. The page updates
 when saved results become available.
 
-Distance aptitude S is pending verification of the KR capture slots and rank
-mapping. The first five tiles are record count, evaluation ranking, player
-evaluation trend, G1 wins ranking, and strategy adoption.
+**적성 S 보유 수** counts S grades among active records in the selected
+category, in short, mile, middle and long distance order. [KR image-first
+verification](https://github.com/The-team-seomin3/umacapture/issues/109#issuecomment-7645597637)
+matched 396 distance values across 99 records. Short-distance images covered
+G through B. Short-distance S and A remain unverified against real KR
+captures. The tile uses the shared S/A encoding for those two grades, and its
+automated tests exercise that boundary with synthetic records.
 The factor cell's sort and CSV values still use the upstream labels. JSON, ZIP, stored records,
 stars and user-entered titles retain their existing meanings.
 
