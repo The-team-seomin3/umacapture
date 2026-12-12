@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:umacapture/src/chara_detail/campaign_projection.dart';
 import 'package:umacapture/src/chara_detail/kr_raw_evidence.dart';
 import 'package:umacapture/src/chara_detail/spec/loader.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
@@ -246,6 +247,75 @@ void main() {
     await tester.tap(kr);
     await _settle(tester);
     expect(find.byType(KrRawPreviewList), findsNothing);
+  });
+
+  testWidgets('only a mismatched race summary warns while preserving raw text and score', (tester) async {
+    for (final matches in [false, true]) {
+      final races = matches ? 1 : 2;
+      final text = '$races전 1승';
+      final projection = CampaignProjection.fromReport(
+        {
+          'schema_version': 1,
+          'complete': false,
+          'fields': {
+            'fans': {'status': 'resolved', 'value': 0},
+            'scenario': {'status': 'resolved', 'value': 0},
+            'trained_date': matches
+                ? {'status': 'unresolved', 'value': null}
+                : {'status': 'resolved', 'value': '2026/12/01'},
+            'race_summary': {
+              'status': 'resolved',
+              'value': {'races': races, 'wins': 1},
+              'evidence': [
+                {'role': 'value', 'text': text, 'score': 0.923},
+              ],
+            },
+          },
+          'races': [
+            {
+              'position': 1,
+              'status': 'resolved',
+              'grade': 'G1',
+              'title_sid': 1,
+              'title_gid': 101,
+              'candidate_sids': [1],
+            },
+          ],
+          'race_summary_matches': matches,
+          'known_g1_wins': 1,
+          'unclassified_wins': 0,
+          'g1_wins': matches ? 1 : null,
+        },
+        nativePlacings: [1],
+        titleGids: {1: 101},
+        g1Sids: {1},
+        scenarioLabels: ['example'],
+        scenarioAliases: {},
+        rawImageDigest: 'digest',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: KrRawPreviewList(
+              supported: true,
+              capture: KrRawPreviewCapture(
+                campaign: projection.raw,
+                numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
+                campaignStatus: 'partial',
+                numericStatus: 'current',
+                greenStatus: 'current',
+                greenVerified: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text(text), findsOneWidget);
+      expect(find.textContaining('점수 0.923'), findsOneWidget);
+      expect(find.text('레이스 전적 · KR 판독 실패'), matches ? findsNothing : findsOneWidget);
+      expect(find.textContaining('전적과 개별 레이스'), matches ? findsNothing : findsOneWidget);
+      expect(find.text('레이스 전적'), matches ? findsOneWidget : findsNothing);
+    }
   });
 
   testWidgets('lists unsupported fields and distinguishes retained scores from empty and missing readings', (

@@ -89,7 +89,12 @@ KrRawEvidence krCampaignEvidence(Map report, String imageDigest) {
     KrRawImage.campaign,
     imageDigest,
     List.unmodifiable([
-      for (final key in krCampaignKeys) _campaignField(key, fields[key] as Map),
+      for (final key in krCampaignKeys)
+        _campaignField(
+          key,
+          fields[key] as Map,
+          summaryMismatch: key == 'race_summary' && report['race_summary_matches'] == false,
+        ),
       for (final (index, row) in races.indexed) ...[
         _raceField('race_title', index + 1, row as Map, [
           'ocr_title',
@@ -102,7 +107,8 @@ KrRawEvidence krCampaignEvidence(Map report, String imageDigest) {
   );
 }
 
-KrRawField _campaignField(String key, Map field) {
+KrRawField _campaignField(String key, Map field, {required bool summaryMismatch}) {
+  final mismatch = summaryMismatch && field['status'] == 'resolved';
   final evidence = field['evidence'];
   final readings = <KrRawReading>[];
   var malformed = evidence != null && evidence is! List;
@@ -124,9 +130,13 @@ KrRawField _campaignField(String key, Map field) {
   }
   return KrRawField(
     key,
-    field['status'] == 'unresolved' ? KrRawState.failed : KrRawState.reading,
+    mismatch || field['status'] == 'unresolved' ? KrRawState.failed : KrRawState.reading,
     readings: List.unmodifiable(readings),
-    reason: malformed ? 'invalid_text' : (field['reason'] is String ? field['reason'] as String : null),
+    reason: mismatch
+        ? 'summary_mismatch'
+        : malformed
+        ? 'invalid_text'
+        : (field['reason'] is String ? field['reason'] as String : null),
   );
 }
 

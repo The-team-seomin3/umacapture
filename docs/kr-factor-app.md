@@ -169,7 +169,8 @@ placement. Scores appear only beside the reading that has a stored score.
   the reader did not save raw text.
 - **KR 판독 실패** means the saved result records an unresolved field. Any
   retained text is still shown. An unresolved match or validation can have
-  readable text.
+  readable text. A parsed race summary that disagrees with the race count
+  or wins also shows this warning alongside its original text and score.
 
 Number and race readings currently have no stored per-reading scores.
 Green skill reports retain verified identities without original name readings.

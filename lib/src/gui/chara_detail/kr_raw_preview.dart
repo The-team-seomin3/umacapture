@@ -37,6 +37,7 @@ String _reason(String? reason) => switch (reason) {
   'not_retained' => '이 보고서는 OCR 원문을 보존하지 않습니다',
   'strategy_class' => '작전 판독기는 분류값만 저장하고 원문은 저장하지 않습니다',
   'unlinked' => '현재 캡처와 연결된 원문이 없습니다',
+  'summary_mismatch' => '전적과 개별 레이스의 경기 수 또는 승수가 일치하지 않습니다',
   'missing_label' => '저장 결과에서 항목을 찾지 못했습니다',
   'duplicate_label' => '같은 항목이 여러 번 발견되었습니다',
   'invalid_text' => '저장된 원문 형식을 읽을 수 없습니다',
