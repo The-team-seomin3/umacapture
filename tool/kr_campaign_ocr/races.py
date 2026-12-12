@@ -130,6 +130,10 @@ def badge_grade(crop, raw, catalog_grade=None):
     return token if token in {"OP", "EX", "L", "데뷔", "미승리"} else None
 
 
+def measured_score(score):
+    return score if score is not None and 0 <= score <= 1 else None
+
+
 def read_races(image, predictions, race_info, master_path, ocr):
     entries, by_name = race_catalog(race_info, master_path)
     titles = [p for p in predictions if p["model"] == "race_title"]
@@ -163,8 +167,8 @@ def read_races(image, predictions, race_info, master_path, ocr):
     pending = []
     retry_titles = []
     for i, pos in enumerate(positions):
-        text, _ = readings[i]
-        badge, _ = readings[i + len(titles)]
+        text, title_score = readings[i]
+        badge, badge_score = readings[i + len(titles)]
         candidates = sorted(by_name.get(key(text), ()))
         catalog_grade = entries[candidates[0]][2] if len(candidates) == 1 else None
         grade = badge_grade(badges[i], badge, catalog_grade)
@@ -177,6 +181,7 @@ def read_races(image, predictions, race_info, master_path, ocr):
         label = pos["prediction"]["label"]
         position = label + 1 if type(label) is int and 0 <= label < 18 else None
         result = {"ocr_title": text, "ocr_badge": badge, "grade": grade, "position": position,
+                  "ocr_scores": {"ocr_title": measured_score(title_score), "ocr_badge": measured_score(badge_score)},
                   "candidate_sids": valid, "title_sid": None, "title_gid": None,
                   "name_ko": next(iter(matched_names)) if len(matched_names) == 1 else None,
                   "status": "unresolved"}
@@ -191,18 +196,20 @@ def read_races(image, predictions, race_info, master_path, ocr):
             pending.append(i)
     if retry_titles:
         rereadings = ocr([crop for _, crop in retry_titles])
-        for (i, _), (text, _) in zip(retry_titles, rereadings, strict=True):
+        for (i, _), (text, score) in zip(retry_titles, rereadings, strict=True):
             row = results[i]
             row["ocr_title_retry"] = text
+            row["ocr_scores"]["ocr_title_retry"] = measured_score(score)
             matches = by_name.get(key(text), ())
             if len(matches) == 1:
                 sid = next(iter(matches))
                 if entries[sid][2] == "grade_g3":
                     row.update(candidate_sids=[sid], name_ko=entries[sid][1])
     if pending:
-        for i, (venue_text, _) in zip(pending, ocr([venues[k] for k in pending]), strict=True):
+        for i, (venue_text, score) in zip(pending, ocr([venues[k] for k in pending]), strict=True):
             row = results[i]
             row["ocr_course"] = venue_text
+            row["ocr_scores"]["ocr_course"] = measured_score(score)
             # Only a unique visible course prefix can distinguish same-name IDs.
             row["candidate_sids"] = [s for s in row["candidate_sids"]
                                      if key(venue_text) == key(entries[s][3]) or
