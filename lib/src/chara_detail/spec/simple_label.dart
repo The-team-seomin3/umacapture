@@ -10,6 +10,7 @@ import '/src/chara_detail/spec/base.dart';
 import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/parser.dart';
+import '/src/core/app_variant.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
 import '/src/gui/chara_detail/common.dart';
@@ -36,13 +37,19 @@ class SimpleLabelPredicate with SimpleLabelPredicateMappable {
   }
 }
 
-class SimpleLabelCellData implements CellData {
+class SimpleLabelCellData implements DisplayTextCellData {
   final String label;
 
-  SimpleLabelCellData(this.label);
+  @override
+  final String csv;
+
+  SimpleLabelCellData(this.label, {String? csv}) : csv = csv ?? label;
 
   @override
-  String get csv => label;
+  String get display => label;
+
+  @override
+  Object get paintState => (label, csv);
 
   @override
   CellSelectedCallback? get onSelected => null;
@@ -144,11 +151,13 @@ class SimpleLabelColumnSpec extends ColumnSpec<int> with SimpleLabelColumnSpecMa
   @override
   CellBuilder<int> cellBuilder(RefBase ref) {
     final labels = ref.watch(labelMapProvider)[labelKey]!;
+    final korean = labelKey == LabelKeys.raceStrategy && isKoreanFactorApp;
     return CellBuilder((value) {
       // Guard against a module label list that lags the recognized value: a raw index out of range would
       // throw out of a cell into _buildGrid and blank every column. Degrade to one raw-index cell.
       final label = labels.getOrNull(value) ?? value.toString();
-      return TrinaCell(value: label)..setUserData(SimpleLabelCellData(label));
+      final display = korean ? strategyDisplayName(labels, value, korean: true) : label;
+      return TrinaCell(value: label)..setUserData(SimpleLabelCellData(display, csv: label));
     });
   }
 
@@ -172,7 +181,7 @@ class SimpleLabelColumnSpec extends ColumnSpec<int> with SimpleLabelColumnSpecMa
 
   @override
   String tooltip(RefBase ref) {
-    final labels = campaignScenarioOptions(ref.readOnly, this, ref.read(labelMapProvider)[labelKey]!);
+    final labels = _labelOptions(ref.readOnly);
     final indices = labels.length.range().toList();
     const sep = "\n";
     if (predicate.rejects.isEmpty) {
@@ -184,6 +193,14 @@ class SimpleLabelColumnSpec extends ColumnSpec<int> with SimpleLabelColumnSpecMa
       final rejected = indices.where((e) => predicate.rejects.contains(e));
       return "${"$tr_simple_label.tooltip.reject".tr()}:$sep${rejected.map((e) => labels[e].joinLines(" ")).join(sep)}";
     }
+  }
+
+  List<String> _labelOptions(RefBase ref) {
+    final labels = ref.watch(labelMapProvider)[labelKey]!;
+    if (labelKey == LabelKeys.raceStrategy && isKoreanFactorApp) {
+      return [for (final index in labels.length.range()) strategyDisplayName(labels, index, korean: true)];
+    }
+    return campaignScenarioOptions(ref, this, labels);
   }
 
   @override
@@ -205,7 +222,7 @@ class _SimpleLabelSelector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spec = _clonedSpecProvider.watch(ref, specId);
-    final labels = campaignScenarioOptions(ref.base, spec, ref.watch(labelMapProvider)[spec.labelKey]!);
+    final labels = spec._labelOptions(ref.base);
     final indices = labels.length.range().toList();
     return FormGroup(
       title: Text("$tr_simple_label.selection.label".tr()),
@@ -318,6 +335,7 @@ class SimpleLabelColumnSelector extends ConsumerWidget {
 }
 
 class SimpleLabelColumnBuilder extends ColumnBuilder {
+  final String? storedTitle;
   final Parser parser;
   final String labelKey;
   final Set<int>? rejects;
@@ -340,6 +358,7 @@ class SimpleLabelColumnBuilder extends ColumnBuilder {
 
   SimpleLabelColumnBuilder({
     required this.title,
+    this.storedTitle,
     required this.category,
     required this.labelKey,
     required this.parser,
@@ -356,7 +375,7 @@ class SimpleLabelColumnBuilder extends ColumnBuilder {
   SimpleLabelColumnSpec build(RefBase ref) {
     return SimpleLabelColumnSpec(
       id: const Uuid().v4(),
-      title: title,
+      title: storedTitle ?? title,
       parser: parser,
       labelKey: labelKey,
       predicate: rejects == null ? SimpleLabelPredicate.any() : SimpleLabelPredicate(rejects: rejects!),

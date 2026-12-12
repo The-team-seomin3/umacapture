@@ -22,11 +22,15 @@ import '/src/chara_detail/spec/script.dart';
 import '/src/chara_detail/spec/simple_label.dart';
 import '/src/chara_detail/spec/skill.dart';
 import '/src/chara_detail/spec/skill_difference.dart';
+import '/src/core/app_variant.dart';
 import '/src/core/utils.dart';
 
 final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
   final labels = ref.watch(labelMapProvider);
-  final strategies = labels["race_strategy.name"]!.indexed.toList();
+  final strategyLabels = labels[LabelKeys.raceStrategy]!;
+  final strategies = strategyLabels.indexed.toList();
+  String strategyTitle((int, String) strategy) =>
+      isKoreanFactorApp ? strategyDisplayName(strategyLabels, strategy.$1, korean: true) : strategy.$2;
   final factorInfo = ref.watch(factorInfoProvider);
   final ratingStorages = ref.watch(charaDetailRecordRatingStorageDataProvider);
   final memoStorages = ref.watch(charaDetailRecordMemoStorageDataProvider);
@@ -368,13 +372,14 @@ final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
     ),
     for (final strategy in strategies)
       SimpleLabelColumnBuilder(
-        title: strategy.$2,
+        title: strategyTitle(strategy),
+        storedTitle: strategy.$2,
         category: ColumnCategory.metadata,
         labelKey: LabelKeys.raceStrategy,
         parser: RaceStrategyParser(),
         rejects: strategies.where((e) => e.$1 != strategy.$1).map((e) => e.$1).toSet(),
         builderId: "race_strategy_${strategy.$1}",
-        presetDescription: "$tr_columns.descriptions.strategy".tr(args: [strategy.$2]),
+        presetDescription: "$tr_columns.descriptions.strategy".tr(args: [strategyTitle(strategy)]),
       ),
     RelationBonusColumnBuilder(title: "$tr_columns.relation_bonus.title".tr(), category: ColumnCategory.metadata),
     if (ratingStorages.isEmpty)
