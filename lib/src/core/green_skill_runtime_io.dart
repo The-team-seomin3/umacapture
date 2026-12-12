@@ -109,6 +109,7 @@ class GreenSkillRuntime extends SkillImageRuntime<GreenSkillProjection> {
     }
     final result = GreenSkillProjection(
       positions: List.unmodifiable(positions),
+      raw: krGreenEvidence(entries, binding['skill.png']!),
       nativeSkillIds: List.unmodifiable(nativeSkillIds),
       coverageComplete: report['coverage_complete'] as bool,
     );

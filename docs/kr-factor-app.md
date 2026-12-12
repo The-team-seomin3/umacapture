@@ -181,7 +181,10 @@ Only the original numeric view has a verified header rectangle. Race readings
 stay in the list. Older reports without scores retain their available text
 when valid. Reader changes can invalidate prior results. Use the existing
 preparation workflow for selected records. Preview never backfills old data.
-Green skill reports retain verified identities without original name readings.
+New green skill reports show the original and padded readings at each attempted
+skill position, with the icon classification and detected circle shown separately.
+The position number starts at one and follows the capture order. A missing name
+does not negate a green icon. Older reports cannot supply discarded readings.
 Race strategy stores a class without raw OCR text, so its raw result is unavailable.
 External factor diagnostics do not have a verified link to this dialog's
 capture. Opening the preview and switching modes only displays existing evidence.

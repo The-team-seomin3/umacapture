@@ -30,17 +30,76 @@ class GreenReaderTests(unittest.TestCase):
         self.image[550:576, 34:62] = (55, 238, 152)
         rows, complete = self.read()
         self.assertTrue(complete)
-        self.assertEqual(rows[0], {"index": 0, "category": "green", "skill_id": None, "name": None})
+        self.assertEqual(rows[0], {"index": 0, "category": "green", "skill_id": None, "name": None,
+                                   "name_evidence": {"readings": [], "suffix": None, "reason": "no_view"}})
         self.image[550:576, 34:62] = (32, 160, 255)
         rows, complete = self.read()
         self.assertEqual(rows[0]["category"], "non_green")
+        self.assertEqual(rows[0]["name_evidence"], {"readings": [], "suffix": None, "reason": "not_green"})
         self.assertTrue(complete)
         self.image[550:576, 339:367] = (55, 238, 152)
         self.assertFalse(self.read()[1], "The unrecorded last slot contains an icon")
         self.image[:] = 240
         rows, complete = self.read()
         self.assertEqual(rows[0]["category"], "unknown")
+        self.assertEqual(rows[0]["name_evidence"], {"readings": [], "suffix": None, "reason": "unknown_category"})
         self.assertFalse(complete)
+
+    def test_green_position_keeps_each_observation_even_when_name_is_withheld(self):
+        self.image[550:576, 34:62] = (55, 238, 152)
+        self.image[558:566, 76:84] = 80
+        catalog = {"예시○": {(13, "예시○")}, "다름": {(5, "다름"), (9, "다름")}, "가·나": {(2, "가・나")}}
+        for first, second, reason in (
+            (("가 · 나", .85), ("가・나", 1), "matched"),
+            (("예시", .93), ("예시", .91), "unknown_tier"),
+            (("예시○", .98), ("예시○", .99), "unknown_tier"),
+            (("하나", .87), ("둘", .94), "disagreement"),
+            (("하나", .87), ("하나", .84), "low_score"),
+            (("  ", 0), ("하나", .9), "empty"),
+            (("다름", .99), ("다름", .97), "ambiguous"),
+            (("사례", .97), ("사례", .99), "unmatched"),
+        ):
+            with self.subTest(reason=reason):
+                rows, coverage = skills.read_positions(self.record, self.predictions, self.image, catalog,
+                                                       lambda _: [first, second])
+                self.assertTrue(coverage)
+                self.assertEqual(rows[0]["category"], "green")
+                self.assertEqual((rows[0]["skill_id"], rows[0]["name"]),
+                                 (2, "가・나") if reason == "matched" else (None, None))
+                self.assertEqual(rows[0]["name_evidence"], {
+                    "readings": [{"role": "original", "text": first[0], "score": first[1]},
+                                 {"role": "padded", "text": second[0], "score": second[1]}],
+                    "suffix": None, "reason": reason,
+                })
+
+    def test_skipped_positions_do_not_consume_the_next_green_pair(self):
+        self.image[550:576, 34:62] = (32, 160, 255)
+        self.image[550:576, 339:367] = (55, 238, 152)
+        self.record["skills"].append({"id": 1})
+        self.predictions["skill_tab"].append({"model": "skill", "prediction": {"label": 1}, "rect": {
+            "top_left": {"x": 373, "y": 554, "anchor": self.anchor},
+            "bottom_right": {"x": 615, "y": 572, "anchor": self.anchor},
+        }})
+        for radius in (5, 3):
+            cv2.circle(self.image, (401, 562), radius, (80, 80, 80), 1)
+        rows, coverage = skills.read_positions(self.record, self.predictions, self.image, {}, self.fail)
+        self.assertTrue(coverage)
+        self.assertEqual(rows[1]["name_evidence"], {"readings": [], "suffix": "◎", "reason": "no_view"})
+        self.image[558:566, 377:385] = 80
+
+        def recognize(crops):
+            self.assertEqual(len(crops), 2)
+            return [("예 시", .98), ("예시", .99)]
+
+        rows, coverage = skills.read_positions(self.record, self.predictions, self.image,
+                                               {"예시◎": {(17, "예시◎")}}, recognize)
+        self.assertTrue(coverage)
+        self.assertEqual(rows[0]["name_evidence"]["reason"], "not_green")
+        self.assertEqual(rows[1], {"index": 1, "category": "green", "skill_id": 17, "name": "예시◎",
+                                   "name_evidence": {"suffix": "◎", "reason": "matched", "readings": [
+                                       {"role": "original", "text": "예 시", "score": .98},
+                                       {"role": "padded", "text": "예시", "score": .99},
+                                   ]}})
 
     def test_truncated_rows_and_wrong_native_binding(self):
         self.image[550:576, 34:62] = (32, 160, 255)

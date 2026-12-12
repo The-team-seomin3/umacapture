@@ -14,7 +14,8 @@ class KrRawReading {
 }
 
 class KrRawField {
-  const KrRawField(this.key, this.state, {this.readings = const [], this.reason, this.row});
+  const KrRawField(this.key, this.state, {this.readings = const [], this.reason, this.row, this.suffix});
+  final String? suffix;
   final String key;
   final KrRawState state;
   final List<KrRawReading> readings;
@@ -185,5 +186,64 @@ KrRawField _raceField(String key, int row, Map saved, List<String> keys, {bool f
     row: row,
     readings: List.unmodifiable(readings),
     reason: keys.any((name) => saved.containsKey(name) && saved[name] is! String) ? 'invalid_text' : null,
+  );
+}
+
+// Position order, category and identity have already been checked against
+// the capture. Optional diagnostics must never change filter membership.
+KrRawEvidence? krGreenEvidence(List entries, String digest) {
+  if (!entries.any((row) => row is Map && row.containsKey('name_evidence'))) return null;
+  return KrRawEvidence(
+    KrRawImage.skill,
+    digest,
+    List.unmodifiable([for (final (index, row) in entries.indexed) _greenField(row as Map, index + 1)]),
+  );
+}
+
+KrRawField _greenField(Map row, int position) {
+  KrRawField unavailable(String reason) => KrRawField('green', KrRawState.missing, row: position, reason: reason);
+  final data = row['name_evidence'];
+  if (data == null) return unavailable('not_retained');
+  if (data is! Map || data['readings'] is! List) return unavailable('invalid_text');
+  final views = data['readings'] as List;
+  final reason = data['reason'];
+  final suffix = data['suffix'];
+  final category = row['category'];
+  if (!const {null, '', '○', '◎'}.contains(suffix)) return unavailable('invalid_text');
+  if (views.isEmpty) {
+    if (category == 'non_green' && reason == 'not_green') return unavailable('not_green');
+    if (category == 'unknown' && reason == 'unknown_category') return unavailable('unknown_category');
+    if (category == 'green' && reason == 'no_view' && row['skill_id'] == null) {
+      return KrRawField('green', KrRawState.failed, row: position, reason: 'no_view', suffix: suffix as String?);
+    }
+    return unavailable('invalid_text');
+  }
+  if (category != 'green' ||
+      views.length != 2 ||
+      !const {
+        'matched',
+        'low_score',
+        'empty',
+        'disagreement',
+        'unknown_tier',
+        'ambiguous',
+        'unmatched',
+      }.contains(reason) ||
+      (reason == 'matched') != (row['skill_id'] != null)) {
+    return unavailable('invalid_text');
+  }
+  final readings = <KrRawReading>[];
+  for (final (index, item) in views.indexed) {
+    final role = index == 0 ? 'original' : 'padded';
+    if (item is! Map || item['role'] != role || item['text'] is! String) return unavailable('invalid_text');
+    readings.add(KrRawReading(item['text'] as String, role: role, score: _score(item['score'])));
+  }
+  return KrRawField(
+    'green',
+    reason == 'matched' ? KrRawState.reading : KrRawState.failed,
+    row: position,
+    reason: reason as String,
+    suffix: suffix == '' ? null : suffix as String?,
+    readings: List.unmodifiable(readings),
   );
 }

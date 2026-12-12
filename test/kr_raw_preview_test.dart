@@ -268,13 +268,27 @@ void main() {
           ),
         ]),
         numericStatus: 'partial',
-        campaignStatus: 'checking',
-        greenStatus: 'current',
+        campaignStatus: 'current',
+        campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
+        green: krGreenEvidence([
+          {
+            'category': 'green',
+            'name_evidence': {
+              'reason': 'disagreement',
+              'suffix': '○',
+              'readings': [
+                {'role': 'original', 'text': '오르막', 'score': 0.91},
+                {'role': 'padded', 'text': '오르멱', 'score': 0.99},
+              ],
+            },
+          },
+        ], sha256.convert(bytes).toString()),
+        greenStatus: 'partial',
         greenVerified: true,
       );
     });
     await _settle(tester);
-    expect(find.textContaining('KR 판독 실패'), findsOneWidget);
+    expect(find.text('평가점 · KR 판독 실패'), findsOneWidget);
     expect(find.text('0,오류!'), findsWidgets);
     expect(find.text('retry?'), findsOneWidget);
     expect(find.text('99999'), findsNothing);
@@ -283,6 +297,7 @@ void main() {
     await tester.tap(find.byIcon(Symbols.arrow_downward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
+    expect(find.text('오르막'), findsNothing);
     expect(find.textContaining('KR 결과 없음'), findsWidgets);
     expect(
       tester.widget<OutlinedButton>(find.ancestor(of: jp, matching: find.byType(OutlinedButton))).onPressed,
@@ -291,12 +306,20 @@ void main() {
     await tester.tap(find.byIcon(Symbols.arrow_upward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('오르막'),
+      80,
+      scrollable: find.descendant(of: find.byType(KrRawPreviewList), matching: find.byType(Scrollable)).first,
+      maxScrolls: 12,
+    );
+    expect(find.text('오르막'), findsOneWidget);
     path.writeAsBytesSync([...bytes, 0]);
     for (final reader in preview.recordPreviewReaders) {
       container.invalidate(reader.at(aDir.path));
     }
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
+    expect(find.text('오르막'), findsNothing);
     expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsWidgets);
     await tester.tap(kr);
     await _settle(tester);
@@ -370,6 +393,84 @@ void main() {
       expect(find.textContaining('전적과 개별 레이스'), matches ? findsNothing : findsOneWidget);
       expect(find.text('레이스 전적'), matches ? findsOneWidget : findsNothing);
     }
+  });
+
+  Future<void> showGreen(WidgetTester tester, KrRawEvidence? green) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: KrRawPreviewList(
+            supported: true,
+            capture: KrRawPreviewCapture(
+              green: green,
+              numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
+              campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
+              numericStatus: 'current',
+              campaignStatus: 'current',
+              greenStatus: 'partial',
+              greenVerified: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('one blank view never conceals or contradicts the other name reading', (tester) async {
+    for (final blankFirst in [true, false]) {
+      await showGreen(
+        tester,
+        krGreenEvidence([
+          {
+            'category': 'green',
+            'name_evidence': {
+              'reason': 'empty',
+              'suffix': null,
+              'readings': [
+                {'role': 'original', 'text': blankFirst ? '  ' : '하나', 'score': blankFirst ? 0 : 0.9},
+                {'role': 'padded', 'text': blankFirst ? '하나' : '  ', 'score': blankFirst ? 0.9 : 0},
+              ],
+            },
+          },
+        ], 'digest'),
+      );
+      expect(find.textContaining('하나 이상이 비어 있습니다'), findsOneWidget);
+      expect(find.text('하나'), findsOneWidget);
+      expect(find.textContaining('점수 0.9'), findsOneWidget);
+    }
+  });
+
+  testWidgets('green skill names keep both OCR views and separate tier and category evidence', (tester) async {
+    final green = krGreenEvidence([
+      {
+        'category': 'green',
+        'name_evidence': {
+          'reason': 'disagreement',
+          'suffix': '○',
+          'readings': [
+            {'role': 'original', 'text': '오르막', 'score': 0.91},
+            {'role': 'padded', 'text': '오르멱', 'score': 0.99},
+          ],
+        },
+      },
+      {
+        'category': 'non_green',
+        'name_evidence': {'reason': 'not_green', 'suffix': null, 'readings': []},
+      },
+      {
+        'category': 'unknown',
+        'name_evidence': {'reason': 'unknown_category', 'suffix': null, 'readings': []},
+      },
+    ], 'digest');
+    await showGreen(tester, green);
+    expect(find.text('스킬 1번 · KR 판독 실패'), findsOneWidget);
+    expect(find.text('오르막'), findsOneWidget);
+    expect(find.text('오르멱'), findsOneWidget);
+    expect(find.textContaining('점수 0.91'), findsOneWidget);
+    expect(find.textContaining('점수 0.99'), findsOneWidget);
+    expect(find.text('기호 판독 · ○'), findsOneWidget);
+    expect(find.textContaining('녹색 아이콘이 아니어서'), findsOneWidget);
+    expect(find.textContaining('아이콘 분류 미확정'), findsOneWidget);
   });
 
   testWidgets('lists unsupported fields and distinguishes retained scores from empty and missing readings', (

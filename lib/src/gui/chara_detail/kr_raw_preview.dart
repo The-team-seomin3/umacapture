@@ -25,7 +25,11 @@ const _names = {
   'inheritance': '계승 전용 기록',
 };
 
-String _name(KrRawField field) => field.row == null ? _names[field.key]! : '${field.row}행 ${_names[field.key]}';
+String _name(KrRawField field) {
+  if (field.row == null) return _names[field.key]!;
+  if (field.key == 'green') return '스킬 ${field.row}번';
+  return '${field.row}행 ${_names[field.key]}';
+}
 
 String _reason(String? reason) => switch (reason) {
   'checking' || 'queued' || 'preparing' || 'running' || 'validating' => '저장 결과 확인 대기',
@@ -34,6 +38,16 @@ String _reason(String? reason) => switch (reason) {
   'source_changed' => '현재 이미지가 저장 결과의 원본과 다릅니다',
   'image_unavailable' => '저장 결과에 연결된 원본 이미지를 읽을 수 없습니다',
   'cancelled' => '대기 작업이 취소되었습니다',
+  'not_green' => '녹색 아이콘이 아니어서 이름을 판독하지 않았습니다',
+  'unknown_category' => '아이콘 분류 미확정 · 이름 판독 안 함',
+  'no_view' => '녹색 아이콘 · 이름 영역을 찾을 수 없습니다',
+  'low_score' => '녹색 아이콘 · 이름 판독 점수 미달',
+  'empty' => '녹색 아이콘 · 이름 판독 중 하나 이상이 비어 있습니다',
+  'disagreement' => '녹색 아이콘 · 두 판독 결과가 일치하지 않습니다',
+  'unknown_tier' => '녹색 아이콘 · 기호를 확정할 수 없습니다',
+  'ambiguous' => '녹색 아이콘 · 일치하는 스킬이 여러 개입니다',
+  'unmatched' => '녹색 아이콘 · 일치하는 스킬이 없습니다',
+  'matched' => '녹색 아이콘 · 이름 대조 완료',
   'not_retained' => '이 보고서는 OCR 원문을 보존하지 않습니다',
   'strategy_class' => '작전 판독기는 분류값만 저장하고 원문은 저장하지 않습니다',
   'unlinked' => '현재 캡처와 연결된 원문이 없습니다',
@@ -65,11 +79,14 @@ class KrRawPreviewList extends StatelessWidget {
                   for (final key in [...krCampaignKeys, 'races'])
                     KrRawField(key, KrRawState.missing, reason: capture?.campaignStatus),
                 ],
-            KrRawField(
-              'green',
-              KrRawState.missing,
-              reason: capture?.greenVerified == true ? 'not_retained' : capture?.greenStatus,
-            ),
+            ...capture?.green?.fields ??
+                [
+                  KrRawField(
+                    'green',
+                    KrRawState.missing,
+                    reason: capture?.greenVerified == true ? 'not_retained' : capture?.greenStatus,
+                  ),
+                ],
             const KrRawField('factors', KrRawState.missing, reason: 'unlinked'),
             const KrRawField('strategy', KrRawState.missing, reason: 'strategy_class'),
             const KrRawField('aptitude', KrRawState.unsupported),
@@ -99,6 +116,7 @@ class KrRawPreviewList extends StatelessWidget {
                 Text(reason, style: style.bodySmall)
               else if (field.state == KrRawState.failed)
                 Text(textSaved ? '저장 원문은 있으나 대조 또는 검증이 미확정입니다' : '확인된 원문이 없습니다', style: style.bodySmall),
+              if (field.suffix case final suffix?) Text('기호 판독 · $suffix', style: style.bodySmall),
               for (final (index, reading) in field.readings.indexed) ...[
                 Text(
                   [

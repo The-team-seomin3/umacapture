@@ -248,6 +248,7 @@ class _Work {
       campaign: entry.projection?.raw,
       numericStatus: entry.numeric.status,
       campaignStatus: entry.status,
+      green: entry.greenSkill.projection?.raw,
       greenStatus: entry.greenSkill.status,
       greenVerified: entry.greenSkill.projection != null,
     );
