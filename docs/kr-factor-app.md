@@ -172,7 +172,15 @@ placement. Scores appear only beside the reading that has a stored score.
   readable text. A parsed race summary that disagrees with the race count
   or wins also shows this warning alongside its original text and score.
 
-Number and race readings currently have no stored per-reading scores.
+New numeric reports pair each reading with its view and measured OCR score.
+Race titles, badges, title retries and course readings have separate scores per row.
+The list shows the stored number. Lower scores use more of the theme's error
+color (full emphasis at 0.80 and below). This visual cue does not change reader
+thresholds or measure the reliability of a corrected value or a catalog match.
+Only the original numeric view has a verified header rectangle. Race readings
+stay in the list. Older reports without scores retain their available text
+when valid. Reader changes can invalidate prior results. Use the existing
+preparation workflow for selected records. Preview never backfills old data.
 Green skill reports retain verified identities without original name readings.
 Race strategy stores a class without raw OCR text, so its raw result is unavailable.
 External factor diagnostics do not have a verified link to this dialog's
