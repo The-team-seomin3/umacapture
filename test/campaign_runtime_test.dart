@@ -47,7 +47,18 @@ class _CampaignReader implements KrCommandTransport {
       'schema_version': 1,
       'complete': !partial,
       'fields': {
-        'fans': {'status': 'resolved', 'value': 0},
+        'fans': {
+          'status': 'resolved',
+          'value': 0,
+          'evidence': [
+            {
+              'role': 'value',
+              'text': 'O,0명?',
+              'rect': [2, 4, 9, 10],
+              'score': 0.625,
+            },
+          ],
+        },
         'scenario': {'status': 'resolved', 'value': 0},
         'trained_date': {'status': partial ? 'unresolved' : 'resolved', 'value': partial ? null : '2026/12/01'},
         'race_summary': {
@@ -182,6 +193,10 @@ void main() {
         final restored = await runtime().process('r', capture, onReaderExecution: onReaderExecution);
         expect(restored.complete, !partial);
         expect(restored.g1Wins, 0);
+        final reading = restored.raw!.fields.first.readings.single;
+        expect(reading.text, 'O,0명?');
+        expect(reading.score, 0.625);
+        expect(reading.rect, (left: 2, top: 4, right: 9, bottom: 10));
         expect(restored.strategy, 0);
       });
       expect(events, isEmpty);

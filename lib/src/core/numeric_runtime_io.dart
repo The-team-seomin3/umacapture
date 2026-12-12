@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
 import '/src/chara_detail/numeric_projection.dart';
+import '/src/chara_detail/kr_raw_evidence.dart';
 import '/src/core/skill_image_runtime_io.dart';
 
 const _sources = ['record.json', 'prediction.json', 'skill.png'];
@@ -34,7 +35,16 @@ class NumericRuntime extends SkillImageRuntime<NumericProjection> {
   ];
 
   @override
-  NumericProjection parseReport(List<int> bytes, Map native, Map<String, String> binding, Object? exit) {
+  bool get includeNumericRects => true;
+
+  @override
+  NumericProjection parseReport(
+    List<int> bytes,
+    Map native,
+    Map<String, String> binding,
+    Object? exit, {
+    List<KrRawRect?>? numericRects,
+  }) {
     final report = jsonDecode(utf8.decode(bytes));
     final hashes = {
       for (final key in [..._sources, 'model']) key: binding[key],
@@ -81,6 +91,10 @@ class NumericRuntime extends SkillImageRuntime<NumericProjection> {
       power: values['power'],
       guts: values['guts'],
       intelligence: values['intelligence'],
+      raw: switch (binding['skill.png']) {
+        final digest? => krNumericEvidence(report['fields'] as Map, digest, numericRects),
+        null => null,
+      },
     );
     if (result.complete != report['complete']) throw const FormatException('수치 판독 완료 상태 불일치');
     return result;

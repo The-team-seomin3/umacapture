@@ -1,0 +1,155 @@
+/// Raw-only evidence from a report admitted by the existing receipt validator.
+typedef KrRawRect = ({int left, int top, int right, int bottom});
+
+enum KrRawImage { skill, campaign }
+
+enum KrRawState { reading, missing, unsupported, failed }
+
+class KrRawReading {
+  const KrRawReading(this.text, {this.score, this.rect, this.role});
+  final String text;
+  final num? score;
+  final KrRawRect? rect;
+  final String? role;
+}
+
+class KrRawField {
+  const KrRawField(this.key, this.state, {this.readings = const [], this.reason, this.row});
+  final String key;
+  final KrRawState state;
+  final List<KrRawReading> readings;
+  final String? reason;
+  final int? row;
+}
+
+class KrRawEvidence {
+  const KrRawEvidence(this.image, this.imageSha256, this.fields);
+  final KrRawImage image;
+  final String imageSha256;
+  final List<KrRawField> fields;
+}
+
+const krNumericKeys = ['evaluation_value', 'speed', 'stamina', 'power', 'guts', 'intelligence'];
+const krCampaignKeys = ['fans', 'scenario', 'trained_date', 'race_summary'];
+
+KrRawRect? krRawRect(Object? raw) {
+  if (raw case [final int l, final int t, final int r, final int b] when l >= 0 && t >= 0 && r > l && b > t) {
+    return (left: l, top: t, right: r, bottom: b);
+  }
+  return null;
+}
+
+/// Ordered KR Numeric crops are anchored to precisely the native header the
+/// validated Numeric report bound. A malformed geometry leaves every raw text usable in the list.
+List<KrRawRect?>? krNumericRects(Object? prediction) {
+  if (prediction is! Map || prediction['status_header'] is! List) return null;
+  final boxes = (prediction['status_header'] as List)
+      .whereType<Map>()
+      .where((entry) => const {'evaluation_value', 'status_value'}.contains(entry['model']))
+      .toList();
+  if (boxes.length != krNumericKeys.length ||
+      boxes.first['model'] != 'evaluation_value' ||
+      boxes.skip(1).any((box) => box['model'] != 'status_value')) {
+    return null;
+  }
+  return [
+    for (final box in boxes)
+      if (box['rect'] case {'top_left': {'x': final l, 'y': final t}, 'bottom_right': {'x': final r, 'y': final b}})
+        krRawRect([l, t, r, b])
+      else
+        null,
+  ];
+}
+
+KrRawEvidence krNumericEvidence(Map fields, String imageDigest, List<KrRawRect?>? rects) {
+  return KrRawEvidence(
+    KrRawImage.skill,
+    imageDigest,
+    List.unmodifiable([
+      for (final (index, key) in krNumericKeys.indexed) _numericField(key, fields[key] as Map, rects?[index]),
+    ]),
+  );
+}
+
+KrRawField _numericField(String key, Map field, KrRawRect? rect) {
+  final readings = field['readings'] as List;
+  return KrRawField(
+    key,
+    field['status'] == 'unresolved' ? KrRawState.failed : KrRawState.reading,
+    readings: List.unmodifiable([
+      for (final (index, text) in readings.indexed) KrRawReading(text as String, rect: index == 0 ? rect : null),
+    ]),
+  );
+}
+
+KrRawEvidence krCampaignEvidence(Map report, String imageDigest) {
+  final fields = report['fields'] as Map;
+  final races = report['races'] as List;
+  return KrRawEvidence(
+    KrRawImage.campaign,
+    imageDigest,
+    List.unmodifiable([
+      for (final key in krCampaignKeys)
+        _campaignField(
+          key,
+          fields[key] as Map,
+          summaryMismatch: key == 'race_summary' && report['race_summary_matches'] == false,
+        ),
+      for (final (index, row) in races.indexed) ...[
+        _raceField('race_title', index + 1, row as Map, [
+          'ocr_title',
+          'ocr_title_retry',
+        ], failed: row['status'] == 'unresolved'),
+        _raceField('race_badge', index + 1, row, ['ocr_badge'], failed: row['grade'] == null),
+        if (row.containsKey('ocr_course')) _raceField('race_course', index + 1, row, ['ocr_course']),
+      ],
+    ]),
+  );
+}
+
+KrRawField _campaignField(String key, Map field, {required bool summaryMismatch}) {
+  final mismatch = summaryMismatch && field['status'] == 'resolved';
+  final evidence = field['evidence'];
+  final readings = <KrRawReading>[];
+  var malformed = evidence != null && evidence is! List;
+  for (final entry in evidence is List ? evidence : const []) {
+    if (entry case {'role': final String role, 'text': final String text} when role == 'label' || role == 'value') {
+      final score = entry['score'];
+      readings.add(
+        KrRawReading(
+          text,
+          role: role,
+          // The producer uses empty text and zero for a crop with no measured OCR.
+          score: score is num && score.isFinite && (text.isNotEmpty || score != 0) ? score : null,
+          rect: krRawRect(entry['rect']),
+        ),
+      );
+    } else {
+      malformed = true;
+    }
+  }
+  return KrRawField(
+    key,
+    mismatch || field['status'] == 'unresolved' ? KrRawState.failed : KrRawState.reading,
+    readings: List.unmodifiable(readings),
+    reason: mismatch
+        ? 'summary_mismatch'
+        : malformed
+        ? 'invalid_text'
+        : (field['reason'] is String ? field['reason'] as String : null),
+  );
+}
+
+KrRawField _raceField(String key, int row, Map saved, List<String> keys, {bool failed = false}) {
+  final readings = [
+    for (final name in keys)
+      if (saved[name] case final String text) KrRawReading(text, role: name == 'ocr_title_retry' ? 'retry' : null),
+  ];
+  return KrRawField(
+    key,
+    failed ? KrRawState.failed : KrRawState.reading,
+    row: row,
+    readings: List.unmodifiable(readings),
+    reason: keys.any((name) => saved.containsKey(name) && saved[name] is! String) ? 'invalid_text' : null,
+  );
+}

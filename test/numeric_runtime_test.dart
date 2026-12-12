@@ -131,6 +131,9 @@ void main() {
         expect(restored.complete, !partial);
         expect(restored.speed, partial ? null : 100);
         expect(restored.guts, 100);
+        final speed = restored.raw!.fields.singleWhere((field) => field.key == 'speed');
+        expect(speed.readings.map((reading) => reading.text), ['100', partial ? '10' : '100']);
+        expect(speed.readings.every((reading) => reading.score == null), isTrue);
       });
       expect(events, isEmpty);
     }

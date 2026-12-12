@@ -19,6 +19,7 @@ import 'package:umacapture/src/core/numeric_runtime_io.dart';
 import 'package:umacapture/src/core/green_skill_runtime_io.dart';
 import 'package:umacapture/src/core/kr_correction_paths.dart';
 import 'package:umacapture/src/core/kr_correction_runtimes_io.dart';
+import 'package:umacapture/src/core/kr_raw_preview_feed.dart';
 import 'package:umacapture/src/chara_detail/green_skill_projection.dart';
 import 'package:umacapture/src/core/path_entity.dart';
 import 'package:umacapture/src/core/platform_channel.dart';
@@ -960,6 +961,13 @@ void main() {
     }
     expect(next.state.entries[key]?.status, 'current');
     expect(next.state.entries[key]?.numeric.status, 'partial');
+    final row = (await next.container.read(charaDetailRecordStorageLoaderProvider.future)).single;
+    final directory = p.join(paths.charaDetailActiveDir.path, row.id);
+    final lookup = next.container.read(krRawPreviewFeedProvider);
+    expect(lookup(RecordSource.active, row, directory)?.numericStatus, 'partial');
+    expect(lookup(RecordSource.archive, row, directory), isNull);
+    expect(lookup(RecordSource.active, makeRecord(id: row.id, card: 2), directory), isNull);
+    expect(lookup(RecordSource.active, row, p.join(paths.charaDetailArchiveDir.path, row.id)), isNull);
     expect(runs.calls, ['sample']);
     expect(runs.numericCalls, [('sample', false)]);
     expect(runs.greenCalls, [('sample', false)]);
@@ -1084,5 +1092,27 @@ void main() {
     expect(store.container.read(campaignProjectionsProvider).containsKey('archived'), isFalse);
     store.container.read(recordSourceProvider.notifier).set(RecordSource.archive);
     expect(store.container.read(campaignProjectionsProvider)['archived']!.fans, 0);
+  }, skip: !isKoreanFactorApp);
+  test('isolated same ID across shelves and directory mismatch', () async {
+    write('shared', 8);
+    write('shared', 9, archived: true);
+    final store = await boot();
+    final c = store.container;
+    await store.queue.configure(config());
+    await store.queue.inventory();
+    await store.queue.enqueue(['active/shared'], confirmKorean: true);
+    await waitFor(() => store.state.entries['active/shared']?.status == 'current', 'active only');
+    final active = (await c.read(charaDetailRecordStorageLoaderProvider.future)).single;
+    final archive = (await c.read(charaDetailArchiveStorageLoaderProvider.future)).single;
+    final a = p.join(paths.charaDetailActiveDir.path, active.id);
+    final b = p.join(paths.charaDetailArchiveDir.path, archive.id);
+    final before = List.of(runs.calls);
+    final read = c.read(krRawPreviewFeedProvider);
+    expect(read(RecordSource.active, active, a), isNotNull);
+    expect(read(RecordSource.active, archive, a), isNull);
+    expect(read(RecordSource.active, active, b), isNull);
+    expect(read(RecordSource.archive, active, b), isNull);
+    expect(read(RecordSource.archive, archive, b), isNull);
+    expect(runs.calls, before);
   }, skip: !isKoreanFactorApp);
 }

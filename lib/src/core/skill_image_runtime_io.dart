@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '/src/chara_detail/kr_raw_evidence.dart';
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/fs/resolve_future_directory_io.dart';
 import '/src/core/kr_command_transport.dart';
@@ -35,7 +37,14 @@ abstract class SkillImageRuntime<T> {
   void checkBinding(Map<String, String> binding) {}
   File reportFile(String output);
   List<String> readerArguments(String directory, String output);
-  T parseReport(List<int> bytes, Map native, Map<String, String> binding, Object? exit);
+  bool get includeNumericRects => false;
+  T parseReport(
+    List<int> bytes,
+    Map native,
+    Map<String, String> binding,
+    Object? exit, {
+    List<KrRawRect?>? numericRects,
+  });
 
   Map<String, String> _paths(String directory) => {
     for (final name in _sources) name: p.join(directory, name),
@@ -96,19 +105,29 @@ abstract class SkillImageRuntime<T> {
 
   File _pointer(String id) => File(p.join(cacheDirectory, '${sha256.convert(utf8.encode(id))}.json'));
 
-  Future<KrReceiptInspection<T>> _inspectReceipt(String id, Map<String, String> binding, KrRecordSnapshot record) =>
-      inspectKrReceipt(
-        pointer: _pointer(id),
-        id: id,
-        binding: binding,
-        record: record,
-        readReport: (output, exit, origin) => _readOutput(output, record.record, origin, exit),
-      );
+  Future<KrReceiptInspection<T>> _inspectReceipt(
+    String id,
+    Map<String, String> binding,
+    KrRecordSnapshot record, {
+    List<KrRawRect?>? numericRects,
+  }) => inspectKrReceipt(
+    pointer: _pointer(id),
+    id: id,
+    binding: binding,
+    record: record,
+    readReport: (output, exit, origin) => _readOutput(output, record.record, origin, exit, numericRects),
+  );
 
-  Future<KrReceiptReport<T>> _readOutput(String output, Map native, Map<String, String> binding, int exit) async {
+  Future<KrReceiptReport<T>> _readOutput(
+    String output,
+    Map native,
+    Map<String, String> binding,
+    int exit,
+    List<KrRawRect?>? numericRects,
+  ) async {
     final bytes = await reportFile(output).readAsBytes();
     return (
-      projection: parseReport(bytes, native, binding, exit),
+      projection: parseReport(bytes, native, binding, exit, numericRects: numericRects),
       reportDigest: sha256.convert(bytes).toString(),
       derived: null,
     );
@@ -156,7 +175,7 @@ abstract class SkillImageRuntime<T> {
   }) async {
     await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
     final files = _paths(captureDirectory);
-    final binding = await _hashFiles(files);
+    final (binding, numericRects) = await _hashInputs(files, includeNumericRects: includeNumericRects);
     checkBinding(binding);
     if (expectedBinding != null && !_equal.equals(expectedBinding, binding)) {
       throw const FormatException('The reader inputs no longer match the checked plan.');
@@ -167,7 +186,7 @@ abstract class SkillImageRuntime<T> {
     final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
     _checkIdentity(record.record, id, expectedCapturedDate);
     if (!force) {
-      final receipt = await _inspectReceipt(id, binding, record);
+      final receipt = await _inspectReceipt(id, binding, record, numericRects: numericRects);
       receipt.checkPlan(expectedReceipt);
       if (receipt.projection case final existing?) {
         await receipt.update?.publish(pointer, () async {
@@ -192,7 +211,7 @@ abstract class SkillImageRuntime<T> {
     if (run.exitCode != 0 && run.exitCode != 2) {
       throw ProcessException(python, [reader], run.stderr.trim(), run.exitCode);
     }
-    final parsed = await _readOutput(output, record.record, binding, run.exitCode);
+    final parsed = await _readOutput(output, record.record, binding, run.exitCode, numericRects);
     if (!_equal.equals(binding, await _hashFiles(files))) throw const FormatException('판독 중 입력이 변경되었습니다.');
     final staged = File(p.join(attempt.path, 'receipt.json'));
     await staged.writeAsString(
@@ -211,9 +230,40 @@ abstract class SkillImageRuntime<T> {
   }
 }
 
-Future<Map<String, String>> _hashFiles(Map<String, String> paths) => Isolate.run(
-  () async => {for (final e in paths.entries) e.key: (await sha256.bind(File(e.value).openRead()).first).toString()},
-);
+Future<Map<String, String>> _hashFiles(Map<String, String> paths) async => (await _hashInputs(paths)).$1;
+
+Future<(Map<String, String>, List<KrRawRect?>?)> _hashInputs(
+  Map<String, String> paths, {
+  bool includeNumericRects = false,
+}) => Isolate.run(() async {
+  final hashes = <String, String>{};
+  List<KrRawRect?>? rects;
+  for (final entry in paths.entries) {
+    var stream = File(entry.value).openRead();
+    if (includeNumericRects && entry.key == 'prediction.json') {
+      BytesBuilder? bytes = BytesBuilder(copy: false);
+      stream = stream.map((chunk) {
+        if (bytes != null && bytes!.length + chunk.length <= 2 * 1024 * 1024) {
+          bytes!.add(chunk);
+        } else {
+          bytes = null;
+        }
+        return chunk;
+      });
+      hashes[entry.key] = (await sha256.bind(stream).first).toString();
+      if (bytes != null) {
+        try {
+          rects = krNumericRects(jsonDecode(utf8.decode(bytes!.takeBytes())));
+        } on FormatException {
+          // Optional placement data does not change the admission of a receipt.
+        }
+      }
+    } else {
+      hashes[entry.key] = (await sha256.bind(stream).first).toString();
+    }
+  }
+  return (hashes, rects);
+});
 
 Future<Map> _object(String path) async {
   final value = jsonDecode(await File(path).readAsString());
