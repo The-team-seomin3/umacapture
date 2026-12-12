@@ -73,6 +73,29 @@ void main() {
       expect(runtime.parseReport(utf8.encode(jsonEncode(uncertain)), native, binding, 2).hasGreen, isNull);
     }
   });
+  test('verified name diagnostics remain independent of IDs and membership', () {
+    final entry = row('green', id: 180023, name: '정식 이름');
+    final views = [
+      {'role': 'original', 'text': '원·문', 'score': 0.87},
+      {'role': 'padded', 'text': '원・문', 'score': 1},
+    ];
+    entry['name_evidence'] = {'readings': views, 'suffix': '◎', 'reason': 'matched'};
+    final known = runtime.parseReport(utf8.encode(jsonEncode(report(entry))), native, binding, 0);
+    expect(known.raw!.imageSha256, binding['skill.png']);
+    final field = known.raw!.fields.single;
+    expect(field.row, 1);
+    expect(field.suffix, '◎');
+    expect(field.readings.map((r) => r.text), ['원·문', '원・문']);
+    expect(field.readings.map((r) => r.score), [0.87, 1]);
+    views.last['role'] = 'original';
+    final invalid = runtime.parseReport(utf8.encode(jsonEncode(report(entry))), native, binding, 0);
+    expect(invalid.raw!.fields.single.readings, isEmpty);
+    expect(invalid.positions.single.skillId, 180023);
+    expect(invalid.hasGreen, true);
+    entry.remove('name_evidence');
+    expect(runtime.parseReport(utf8.encode(jsonEncode(report(entry))), native, binding, 0).raw, isNull);
+  });
+
   test('Green Skills readback preserves complete and partial receipts and never starts OCR', () async {
     final root = await Directory.systemTemp.createTemp('kr-green-restore-');
     addTearDown(() => root.delete(recursive: true));

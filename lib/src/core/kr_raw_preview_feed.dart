@@ -7,6 +7,7 @@ import '/src/chara_detail/storage.dart';
 class KrRawPreviewCapture {
   const KrRawPreviewCapture({
     this.numeric,
+    this.green,
     this.campaign,
     required this.numericStatus,
     required this.campaignStatus,
@@ -14,7 +15,7 @@ class KrRawPreviewCapture {
     required this.greenVerified,
   });
 
-  final KrRawEvidence? numeric, campaign;
+  final KrRawEvidence? numeric, campaign, green;
   final String numericStatus, campaignStatus, greenStatus;
   final bool greenVerified;
 }

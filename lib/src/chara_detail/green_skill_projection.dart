@@ -1,3 +1,5 @@
+import 'kr_raw_evidence.dart';
+
 enum GreenSkillCategory { green, nonGreen, unknown }
 
 class GreenSkillPosition {
@@ -11,7 +13,8 @@ class GreenSkillPosition {
 }
 
 class GreenSkillProjection {
-  const GreenSkillProjection({required this.positions, required this.coverageComplete, this.nativeSkillIds});
+  const GreenSkillProjection({required this.positions, required this.coverageComplete, this.nativeSkillIds, this.raw});
+  final KrRawEvidence? raw;
   const GreenSkillProjection.pending() : this(positions: const [], coverageComplete: false);
 
   final List<GreenSkillPosition> positions;

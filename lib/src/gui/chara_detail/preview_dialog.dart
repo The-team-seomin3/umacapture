@@ -296,13 +296,15 @@ KrRawPreviewCapture? _matchRawImages(KrRawPreviewCapture? raw, Map<KrRawImage, _
 
   final (numeric, numericStatus) = match(raw.numeric, raw.numericStatus);
   final (campaign, campaignStatus) = match(raw.campaign, raw.campaignStatus);
+  final (green, greenStatus) = match(raw.green, raw.greenStatus);
   return KrRawPreviewCapture(
+    green: green,
     numeric: numeric,
     campaign: campaign,
     numericStatus: numericStatus,
     campaignStatus: campaignStatus,
-    greenStatus: raw.greenStatus,
-    greenVerified: raw.greenVerified,
+    greenStatus: greenStatus,
+    greenVerified: raw.greenVerified && raw.green == null,
   );
 }
 

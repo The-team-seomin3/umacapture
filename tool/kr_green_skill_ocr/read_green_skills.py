@@ -100,27 +100,37 @@ def name_views(crop):
             suffix, end = lighter
     cols = np.flatnonzero(mask[:, :end].any(axis=0))
     if not len(cols):
-        return None
+        return suffix, None
     line = crop[:, max(0, cols[0] - 2):min(end, cols[-1] + 3)]
     return suffix, (line, cv2.copyMakeBorder(line, 2, 2, 2, 2, cv2.BORDER_REPLICATE))
 
 
 def lookup(readings, suffix, catalog):
+    identity, _ = lookup_result(readings, suffix, catalog)
+    return identity
+
+
+def lookup_result(readings, suffix, catalog):
+    """Report the first failed name check independently of icon classification."""
     keys = []
     for text, confidence in readings:
         key = name_key(text)
-        if not key or not 0.85 <= confidence <= 1.0:
-            return None, None
+        if not key:
+            return (None, None), "empty"
+        if not 0.85 <= confidence <= 1.0:
+            return (None, None), "low_score"
         if key.endswith(("○", "◎")):
             # The independent ink check must supply any circle tier.
-            return None, None
+            return (None, None), "unknown_tier"
         keys.append(key + suffix)
     if keys[0] != keys[1]:
-        return None, None
+        return (None, None), "disagreement"
     if not suffix and any(keys[0] + mark in catalog for mark in ("○", "◎")):
-        return None, None
+        return (None, None), "unknown_tier"
     matches = catalog.get(keys[0], set())
-    return next(iter(matches)) if len(matches) == 1 else (None, None)
+    if len(matches) != 1:
+        return (None, None), "ambiguous" if matches else "unmatched"
+    return next(iter(matches)), "matched"
 
 
 def read_positions(record, predictions, image, catalog, recognize):
@@ -157,12 +167,14 @@ def read_positions(record, predictions, image, catalog, recognize):
             category = icon_category(image[y - round(h / 5):bottom + round(h / 5),
                                            x - round(1.9 * h):x - round(h / 3)])
         coverage &= category != "unknown"
-        result = {"index": index, "category": category, "skill_id": None, "name": None}
+        reason = {"green": "no_view", "non_green": "not_green", "unknown": "unknown_category"}[category]
+        evidence = {"readings": [], "suffix": None, "reason": reason}
+        result = {"index": index, "category": category, "skill_id": None, "name": None, "name_evidence": evidence}
         results.append(result)
         if category == "green":
-            views = name_views(image[y:bottom, x:right])
-            if views:
-                suffix, pair = views
+            suffix, pair = name_views(image[y:bottom, x:right])
+            evidence["suffix"] = suffix or None
+            if pair:
                 scans.append((result, suffix))
                 crops.extend(pair)
     if rows:
@@ -178,7 +190,14 @@ def read_positions(record, predictions, image, catalog, recognize):
         if len(readings) != len(crops):
             raise ValueError("Incomplete skill OCR batch")
         for i, (result, suffix) in enumerate(scans):
-            result["skill_id"], result["name"] = lookup(readings[2 * i:2 * i + 2], suffix, catalog)
+            pair = readings[2 * i:2 * i + 2]
+            evidence = result["name_evidence"]
+            evidence["readings"] = [
+                {"role": role, "text": text, "score": score if 0 <= score <= 1 else None}
+                for role, (text, score) in zip(("original", "padded"), pair, strict=True)
+            ]
+            identity, evidence["reason"] = lookup_result(pair, suffix, catalog)
+            result["skill_id"], result["name"] = identity
     return results, bool(coverage)
 
 
