@@ -334,7 +334,6 @@ class _ImageViewer extends ConsumerStatefulWidget {
   final KrRawPreviewCapture? krRaw;
 
   const _ImageViewer({
-    super.key,
     required this.recordDir,
     required this.imageSize,
     required this.imagePaths,
