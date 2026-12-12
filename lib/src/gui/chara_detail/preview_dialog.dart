@@ -260,12 +260,13 @@ class _KrPreviewImage {
   }
 }
 
-final _factorPreview = FutureProvider.autoDispose.family<KrRawEvidence?, (String, String, String, CharaDetailRecord)>(
-  (ref, key) => readFactorPreview(key.$1, key.$2, key.$3, key.$4),
-);
+final krFactorPreviewProvider = FutureProvider.autoDispose
+    .family<KrFactorLookup, (String, String, String, CharaDetailRecord)>(
+      (ref, key) => readFactorPreview(key.$1, key.$2, key.$3, key.$4),
+    );
 
 /// These snapshots replace the corresponding image reads for the KR grid
-/// dialog in every mode. A mode switch never reopens an image or a report.
+/// dialog in every mode. The factor link is verified on entering KR mode.
 final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImage, _KrPreviewImage>, String>((
   ref,
   path,
@@ -293,7 +294,7 @@ final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImag
 KrRawPreviewCapture? _matchRawImages(
   KrRawPreviewCapture? raw,
   Map<KrRawImage, _KrPreviewImage>? images,
-  KrRawEvidence? factor,
+  AsyncValue<KrFactorLookup>? factor,
 ) {
   if (raw == null && factor == null) return null;
   raw ??= const KrRawPreviewCapture(
@@ -313,8 +314,13 @@ KrRawPreviewCapture? _matchRawImages(
   final (numeric, numericStatus) = match(raw.numeric, raw.numericStatus);
   final (campaign, campaignStatus) = match(raw.campaign, raw.campaignStatus);
   final (green, greenStatus) = match(raw.green, raw.greenStatus);
+  final (verifiedFactor, factorStatus) = match(
+    factor?.asData?.value.evidence,
+    factor == null ? 'unlinked' : factor.asData?.value.status ?? (factor.hasError ? 'incompatible' : 'checking'),
+  );
   return KrRawPreviewCapture(
-    factor: match(factor, 'current').$1,
+    factor: verifiedFactor,
+    factorStatus: factorStatus,
     green: green,
     numeric: numeric,
     campaign: campaign,
@@ -631,11 +637,7 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
     final krImages = hasKr ? ref.watch(_krPreviewImagesProvider(recordDir.path)).unwrapPrevious().asData?.value : null;
     final root = widget.gridRoot;
     final factor = showKr && root != null && !record.isInheritanceOnly
-        ? ref
-              .watch(_factorPreview((root, recordDir.path, widget.gridSource!.name, record)))
-              .unwrapPrevious()
-              .asData
-              ?.value
+        ? ref.watch(krFactorPreviewProvider((root, recordDir.path, widget.gridSource!.name, record))).unwrapPrevious()
         : null;
     final raw = showKr
         ? _matchRawImages(

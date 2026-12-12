@@ -9,6 +9,7 @@ class KrRawPreviewCapture {
     this.numeric,
     this.green,
     this.factor,
+    this.factorStatus = 'unlinked',
     this.campaign,
     required this.numericStatus,
     required this.campaignStatus,
@@ -17,7 +18,7 @@ class KrRawPreviewCapture {
   });
 
   final KrRawEvidence? numeric, campaign, green, factor;
-  final String numericStatus, campaignStatus, greenStatus;
+  final String numericStatus, campaignStatus, greenStatus, factorStatus;
   final bool greenVerified;
 }
 

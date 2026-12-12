@@ -91,7 +91,8 @@ class KrRawPreviewList extends StatelessWidget {
                     reason: capture?.greenVerified == true ? 'not_retained' : capture?.greenStatus,
                   ),
                 ],
-            ...capture?.factor?.fields ?? [const KrRawField('factors', KrRawState.missing, reason: 'unlinked')],
+            ...capture?.factor?.fields ??
+                [KrRawField('factors', KrRawState.missing, reason: capture?.factorStatus ?? 'unlinked')],
             const KrRawField('strategy', KrRawState.missing, reason: 'strategy_class'),
             const KrRawField('aptitude', KrRawState.unsupported),
           ]

@@ -32,7 +32,7 @@ void main() {
   }
 
   Future<bool> link() => bindFactorPreview(root, capture, work, response);
-  Future<KrRawEvidence?> read() => readFactorPreview(root, capture, 'active', record);
+  Future<KrRawEvidence?> read() async => (await readFactorPreview(root, capture, 'active', record)).evidence;
   setUp(() {
     temp = Directory.systemTemp.createTempSync();
     root = p.join(temp.path, 'original');
@@ -103,7 +103,7 @@ void main() {
   });
   tearDown(() => temp.deleteSync(recursive: true));
   test('a successful unconfirmed run links raw and retry only and survives root relocation', () async {
-    expect(await read(), isNull);
+    expect((await readFactorPreview(root, capture, 'active', record)).status, 'unlinked');
     expect(await link(), isTrue);
     write(p.join(work, 'review.json'), {'edited': true});
     final value = (await read())!;
@@ -112,15 +112,15 @@ void main() {
     expect(value.fields.first.readings.first.score, 0);
     expect(value.fields.last.readings.last.text, '재판독');
     expect(value.fields.last.readings.last.score, 0.95);
-    expect(await readFactorPreview(root, capture, 'archive', record), isNull);
-    expect(await readFactorPreview(root, capture, 'active', makeRecord(id: 'a', card: 2)), isNull);
+    expect((await readFactorPreview(root, capture, 'archive', record)).evidence, isNull);
+    expect((await readFactorPreview(root, capture, 'active', makeRecord(id: 'a', card: 2))).evidence, isNull);
     final other = p.join(root, 'storage', 'chara_detail', 'archive', 'a');
     for (final f in Directory(capture).listSync().whereType<File>()) {
       final dest = p.join(other, p.basename(f.path));
       File(dest).createSync(recursive: true);
       f.copySync(dest);
     }
-    expect(await readFactorPreview(root, other, 'archive', record), isNull);
+    expect((await readFactorPreview(root, other, 'archive', record)).evidence, isNull);
     root = Directory(root).renameSync(p.join(temp.path, 'relocated')).path;
     capture = p.join(root, 'storage', 'chara_detail', 'active', 'a');
     expect((await read())!.fields[1].key, 'parent1');
@@ -199,6 +199,7 @@ void main() {
           ? File(p.join(diag, 'crops', filename))
           : File(p.join(capture, filename));
       file.writeAsStringSync('changed');
+      expect((await readFactorPreview(root, capture, 'active', record)).status, 'incompatible');
       expect(await read(), isNull);
     });
   }

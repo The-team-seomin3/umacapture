@@ -90,16 +90,20 @@ Future<bool> bindFactorPreview(String root, String capture, String work, Map res
   }
 }
 
-Future<KrRawEvidence?> readFactorPreview(String root, String capture, String source, CharaDetailRecord record) async {
+Future<KrFactorLookup> readFactorPreview(String root, String capture, String source, CharaDetailRecord record) async {
+  const invalid = (evidence: null, status: 'incompatible');
   try {
     final loc = _Location(root, capture);
-    if (loc.id != record.id || loc.shelf != source || record.isFriend || record.isInheritanceOnly) return null;
+    if (loc.id != record.id || loc.shelf != source || record.isFriend || record.isInheritanceOnly) return invalid;
+    if (await FileSystemEntity.type(loc.link, followLinks: false) == FileSystemEntityType.notFound) {
+      return (evidence: null, status: 'unlinked');
+    }
     final bytes = await loc.read(loc.link);
     final result = await _validate(loc, capture, _json(bytes), record: record);
-    if (!_equal.equals(bytes, await loc.read(loc.link))) return null;
-    return result;
+    if (!_equal.equals(bytes, await loc.read(loc.link))) return invalid;
+    return (evidence: result, status: 'current');
   } catch (_) {
-    return null;
+    return invalid;
   }
 }
 
