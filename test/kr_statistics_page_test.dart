@@ -29,6 +29,8 @@ import 'support/kr_numeric_grid.dart';
 import 'support/records.dart';
 import 'support/riverpod.dart';
 
+const _shortDistanceNote = '한국판 단거리 S·A는 실제 캡처에서 미확인';
+
 class _ActiveStore extends CharaDetailRecordStorage {
   _ActiveStore(this._records);
   final List<CharaDetailRecord> _records;
@@ -214,8 +216,9 @@ void main() {
     expect(plotted.map((point) => point.y), [900, 400, 0]);
     expect(plotted.first.x, closeTo(1 + 19 / 28, 0.0001));
     expect(find.text('집계 기준 3건 · 미확인 제외 2건'), findsOneWidget);
-    expect(find.byType(StaggeredGridTile), findsNWidgets(5));
-    expect(find.byType(CountSRankStatisticWidget), findsNothing);
+    expect(find.byType(StaggeredGridTile), findsNWidgets(6));
+    expect(find.byType(CountSRankStatisticWidget), findsOneWidget);
+    expect(find.text(_shortDistanceNote), findsOneWidget);
 
     queue.restore(_entry('pending', score: 520, campaign: _campaign('2026/01/05', 0, 0)));
     await tester.pumpAndSettle();
@@ -273,6 +276,68 @@ void main() {
     expect(find.textContaining('fixture not available'), findsOneWidget);
     expect(find.textContaining('unexpected second loader'), findsNothing);
   }, skip: !isKoreanFactorApp);
+
+  testWidgets('distance S chart counts all four slots at the S/A boundary for active categories', (tester) async {
+    CharaDetailRecord record(String id, DistanceAptitude distance, {RecordType type = RecordType.standard}) {
+      final data = makeRecord(id: id, card: 1, recordType: type).toMap();
+      (data['aptitudes'] as Map<String, dynamic>)['distance'] = distance.toMap();
+      return CharaDetailRecordMapper.fromMap(data);
+    }
+
+    final records = [
+      record('all-s', const DistanceAptitude(7, 7, 7, 7)),
+      record('three-s', const DistanceAptitude(6, 7, 7, 7)),
+      record('two-s', const DistanceAptitude(6, 6, 7, 7)),
+      record('inheritance-a', const DistanceAptitude(6, 6, 6, 6), type: RecordType.inheritanceOnly),
+      record('friend-long-s', const DistanceAptitude(6, 6, 6, 7), type: RecordType.friendStandard),
+    ];
+    var archiveRead = false;
+    final container = ProviderContainer(
+      overrides: [
+        statisticsInitialLoader.overrideWith((ref) async {
+          await ref.watch(charaDetailRecordStorageLoaderProvider.future);
+          return [];
+        }),
+        charaDetailRecordStorageLoaderProvider.overrideWith(() => _ActiveStore(records)),
+        charaDetailArchiveStorageLoaderProvider.overrideWithBuild((ref, notifier) {
+          archiveRead = true;
+          return [record('archived-s', const DistanceAptitude(7, 7, 7, 7))];
+        }),
+      ],
+    );
+    container.read(recordSourceProvider.notifier).set(RecordSource.archive);
+    await _pump(
+      tester,
+      container,
+      child: const Center(child: SizedBox(width: 220, height: 220, child: CountSRankStatisticWidget())),
+    );
+    await tester.pumpAndSettle();
+
+    final chart = find.byType(BarChart);
+    Iterable<double> barHeights() => tester.widget<BarChart>(chart).data.barGroups.map((bar) => bar.barRods.single.toY);
+    final labels = isKoreanFactorApp ? ['단거리', '마일', '중거리', '장거리'] : ['短距離', 'マイル', '中距離', '長距離'];
+    expect(CountSRankChartData(records).labels, labels);
+    for (final label in labels) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(barHeights(), [1, 2, 3, 4]);
+    expect(archiveRead, isFalse);
+    expect(find.text(_shortDistanceNote), isKoreanFactorApp ? findsOneWidget : findsNothing);
+    expect(find.text('韓国版の短距離S・Aは実際のキャプチャーで未確認'), findsNothing);
+
+    final next = find.byIcon(Symbols.keyboard_arrow_right_rounded);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(barHeights(), [1, 2, 3, 3]);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(chart, findsNothing);
+    expect(find.text('-'), findsOneWidget);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(barHeights(), [0, 0, 0, 1]);
+    expect(archiveRead, isFalse);
+  });
 
   testWidgets('JP statistics keep all fourteen dashboard tiles', (tester) async {
     final loading = Completer<void>();

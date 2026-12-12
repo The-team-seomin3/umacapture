@@ -587,7 +587,9 @@ class StatisticGroup extends ConsumerWidget {
                     MostFrequentCharacterStatisticWidget.asTile(),
                     MostFrequentSkillStatisticWidget.asTile(),
                     MostFrequentFactorStatisticWidget.asTile(),
-                    CountSRankStatisticWidget.asTile(),
+                  ],
+                  CountSRankStatisticWidget.asTile(),
+                  if (!koreanTiles) ...[
                     CountBlueFactorStatisticWidget.asTile(),
                     CountRedFactorStatisticWidget.asTile(),
                   ],

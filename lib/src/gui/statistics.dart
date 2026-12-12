@@ -1024,8 +1024,21 @@ class _CountSRankStatisticWidgetState extends ConsumerState<CountSRankStatisticW
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final title = Text("$tr_statistics.count_s_rank.title".tr());
     return _StatisticTile(
-      title: Text("$tr_statistics.count_s_rank.title".tr()),
+      title: isKoreanFactorApp
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                title,
+                Text(
+                  "$tr_statistics.count_s_rank.kr_validation_note".tr(),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            )
+          : title,
       bottom: _CategorySwitcher(
         options: _RecordCategory.fourWay,
         selected: category,

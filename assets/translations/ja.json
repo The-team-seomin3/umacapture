@@ -2188,6 +2188,7 @@
             },
             "count_s_rank": {
                 "title": "適性S保有数",
+                "kr_validation_note": "韓国版の短距離S・Aは実際のキャプチャーで未確認",
                 "aptitude": {
                     "short_range": "短距離",
                     "mile_range": "マイル",

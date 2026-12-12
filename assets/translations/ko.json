@@ -2188,6 +2188,7 @@
             },
             "count_s_rank": {
                 "title": "적성 S 보유 수",
+                "kr_validation_note": "한국판 단거리 S·A는 실제 캡처에서 미확인",
                 "aptitude": {
                     "short_range": "단거리",
                     "mile_range": "마일",
