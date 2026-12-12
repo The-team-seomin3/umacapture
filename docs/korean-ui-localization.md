@@ -39,8 +39,8 @@ Korean game recognition or a Windows release package.
 ## Hall of Fame strategy filters
 
 In KR Hall of Fame management, the metadata filter presets, strategy choices,
-filter summaries and cell text use the four supported labels in slot order:
-도주, 선행, 선입, 추입. A missing label outside those slots falls back to its raw
+filter summaries and cell text show 도주, 선행, 선입 and 추입 in slot order.
+A missing label outside those slots falls back to its raw
 index. Saved column names, CSV headers and values, sorting keys and script inputs
 retain their existing values.
 
