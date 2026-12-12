@@ -10,6 +10,9 @@ class CampaignProjection {
   final DateTime? trainedDate;
   final int? g1Wins;
   final KrRawEvidence? raw;
+
+  /// Independent of title resolution. Never substitute a later race.
+  final int? strategy;
   final List<int?> _g1WinningTitles;
   final Set<int> _g1Sids;
 
@@ -21,6 +24,7 @@ class CampaignProjection {
       trainedDate = null,
       g1Wins = null,
       raw = null,
+      strategy = null,
       _g1WinningTitles = const [],
       _g1Sids = const {};
 
@@ -31,6 +35,7 @@ class CampaignProjection {
     this.scenarioLabel,
     this.trainedDate,
     this.g1Wins,
+    this.strategy,
     this._g1WinningTitles,
     this._g1Sids,
     this.raw,
@@ -85,6 +90,7 @@ class CampaignProjection {
     final races = report['races'] as List;
     if (races.length != nativePlacings.length) throw const FormatException('Campaign race length mismatch');
     var unknownWinningGrades = 0;
+    int? firstStrategy;
     var rowsResolved = true;
     final winningTitles = <int?>[];
     const grades = {'G1', 'G2', 'G3', 'PRE-OP', 'OP', 'EX', 'L', '데뷔', '미승리'};
@@ -95,6 +101,11 @@ class CampaignProjection {
           nativePlacings[index] < 1) {
         throw const FormatException('Campaign placing mismatch');
       }
+      final strategy = row['strategy'];
+      if (strategy != null && (strategy is! int || strategy < 0 || strategy > 3)) {
+        throw const FormatException('Invalid campaign strategy');
+      }
+      if (index == 0) firstStrategy = strategy as int?;
       final grade = row['grade'];
       if (grade != null && !grades.contains(grade)) throw const FormatException('Unknown campaign grade');
       final sid = row['title_sid'];
@@ -152,6 +163,7 @@ class CampaignProjection {
       label,
       trainedDate,
       g1Wins,
+      covered ? firstStrategy : null,
       List.unmodifiable(winningTitles),
       Set.unmodifiable(g1Sids),
       rawImageDigest == null ? null : krCampaignEvidence(report, rawImageDigest),

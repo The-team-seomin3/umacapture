@@ -72,7 +72,8 @@ CampaignProjection _campaign(String? date, int races, int wins) {
         'race_summary': field({'races': races, 'wins': races}),
       },
       'races': [
-        for (var n = 0; n < races; n++) {'position': 1, 'grade': n < wins ? 'G1' : 'G2', 'status': 'unresolved'},
+        for (var n = 0; n < races; n++)
+          {'position': 1, 'grade': n < wins ? 'G1' : 'G2', 'status': 'unresolved', 'strategy': n == 0 ? 2 : 3},
       ],
       'race_summary_matches': true,
       'known_g1_wins': wins,
@@ -198,6 +199,26 @@ void main() {
     ref.read(recordSourceProvider.notifier).set(RecordSource.archive);
     await tester.pumpAndSettle();
     expect(container.read(numericProjectionsProvider)['corrected']?.score, 999);
+    // The active shelf has one native runner and one corrected late surger.
+    final strategyChart = find.descendant(
+      of: find.byType(CountStrategyStatisticWidget),
+      matching: find.byType(PieChart),
+    );
+    List<double> votes() {
+      final sections = tester.widget<PieChart>(strategyChart).data.sections;
+      return [
+        for (final color in AppChartColors.standard().categories.take(4))
+          sections.singleWhere((section) => section.color == color).value,
+      ];
+    }
+
+    expect(votes(), [1, 0, 1, 0]);
+    queue.restore(_entry('corrected', score: 900));
+    await tester.pumpAndSettle();
+    expect(votes(), [1, 0, 0, 0]);
+    queue.restore(corrected);
+    await tester.pumpAndSettle();
+    expect(votes(), [1, 0, 1, 0]);
     final ranking = '평가점 상위';
     expect(_inside(ranking, find.text('900')), findsOneWidget);
     expect(_inside(ranking, find.text('999')), findsNothing);

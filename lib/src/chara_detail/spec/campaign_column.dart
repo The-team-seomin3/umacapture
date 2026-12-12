@@ -25,6 +25,7 @@ class CampaignGridColumn<T> {
   final bool unrestricted;
   final bool numeric;
   final bool date;
+  final bool raceStrategy;
   final bool skipInheritance;
   final String? Function(T)? label;
   final List<String>? rankLabels;
@@ -35,6 +36,7 @@ class CampaignGridColumn<T> {
     this.unrestricted, {
     this.numeric = false,
     this.date = false,
+    this.raceStrategy = false,
     this.skipInheritance = false,
     this.label,
     this.rankLabels,
@@ -47,6 +49,11 @@ class CampaignGridColumn<T> {
     Map<String, NumericProjection> projections, {
     bool unrestricted = true,
   }) => CampaignGridColumn._(projections, (p) => p.score, unrestricted, numeric: true, skipInheritance: true);
+
+  static CampaignGridColumn<CampaignProjection> strategy(
+    Map<String, CampaignProjection> projections, {
+    bool unrestricted = true,
+  }) => CampaignGridColumn._(projections, (p) => p.strategy, unrestricted, raceStrategy: true);
 
   static CampaignGridColumn<CampaignProjection> trainingDate(
     Map<String, CampaignProjection> projections, {
@@ -103,6 +110,10 @@ class CampaignGridColumn<T> {
         predicate.min == null && predicate.max == null,
         numeric: true,
       ),
+      SimpleLabelColumnSpec(parser: RaceStrategyParser(), :final predicate) => strategy(
+        projections(),
+        unrestricted: predicate.rejects.isEmpty,
+      ),
       SimpleLabelColumnSpec(parser: CampaignScenarioParser(), :final predicate) =>
         CampaignGridColumn<CampaignProjection>._(
           projections(),
@@ -128,6 +139,12 @@ class CampaignGridColumn<T> {
 
   Object? effectiveValue(CharaDetailRecord record, Object? native) {
     final projection = projectionFor(record);
+    if (raceStrategy) {
+      if (record.races.isEmpty) return null;
+      if (projection != null) return read(projection);
+      final slot = record.metadata.strategy;
+      return slot >= 0 && slot < 4 && slot == record.races.first.strategy ? slot : null;
+    }
     return projection != null ? read(projection) : (_missingNativeDate(record) ? null : native);
   }
 
@@ -159,6 +176,7 @@ class CampaignGridColumn<T> {
       null => '미확인',
       int _ when skipInheritance && projection == null && (rankLabels != null || value == evaluationValueAbsent) =>
         original.csv,
+      int n when raceStrategy => strategyDisplayName(const [], n, korean: true),
       int n when rankLabels != null => rankLabels!.getOrNull(n) ?? n.toString(),
       int n when numeric => n.toNumberString(),
       DateTime day => day.toDateString(),

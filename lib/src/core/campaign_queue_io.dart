@@ -812,7 +812,7 @@ class _Work {
       }
     }
     final tools = p.join(paths.executableDir.path, 'tool');
-    for (final name in ['kr_campaign.py', 'fields.py', 'races.py', 'scenario_aliases.v1.json']) {
+    for (final name in ['kr_campaign.py', 'fields.py', 'races.py', 'strategy.py', 'scenario_aliases.v1.json']) {
       watchFile(p.join(tools, 'kr_campaign_ocr', name));
     }
     watchFile(p.join(tools, 'kr_factor_ocr', 'kr_factor_ocr.py'));

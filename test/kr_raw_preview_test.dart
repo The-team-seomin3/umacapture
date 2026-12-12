@@ -278,6 +278,7 @@ void main() {
     expect(find.textContaining('점수 0.0'), findsOneWidget);
     expect(find.text('빈 판독'), findsOneWidget);
     expect(find.text('이 보고서는 OCR 원문을 보존하지 않습니다'), findsOneWidget);
-    expect(find.text('레이스 작전 · KR 미지원'), findsOneWidget);
+    expect(find.text('레이스 작전 · KR 결과 없음'), findsOneWidget);
+    expect(find.text('적성·기타 스킬 · KR 미지원'), findsOneWidget);
   });
 }

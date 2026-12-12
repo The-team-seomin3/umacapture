@@ -472,7 +472,7 @@ class _ImageViewerState extends ConsumerState<_ImageViewer> {
 }
 
 /// The dialog's zoomable image area: turns the already-loaded [imageSize] into a
-/// fit-to-width [ImageViewer], or shows the load-error placeholder when the size
+/// fit-to-width [_ImageViewer], or shows the load-error placeholder when the size
 /// data is missing or degenerate.
 ///
 /// Takes the loaded data as inputs (watched by the dialog's build) so the disk

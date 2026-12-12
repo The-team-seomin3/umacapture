@@ -35,6 +35,7 @@ String _reason(String? reason) => switch (reason) {
   'image_unavailable' => '저장 결과에 연결된 원본 이미지를 읽을 수 없습니다',
   'cancelled' => '대기 작업이 취소되었습니다',
   'not_retained' => '이 보고서는 OCR 원문을 보존하지 않습니다',
+  'strategy_class' => '작전 판독기는 분류값만 저장하고 원문은 저장하지 않습니다',
   'unlinked' => '현재 캡처와 연결된 원문이 없습니다',
   'missing_label' => '저장 결과에서 항목을 찾지 못했습니다',
   'duplicate_label' => '같은 항목이 여러 번 발견되었습니다',
@@ -65,7 +66,7 @@ class KrRawPreviewList extends StatelessWidget {
               reason: capture?.greenVerified == true ? 'not_retained' : capture?.greenStatus,
             ),
             const KrRawField('factors', KrRawState.missing, reason: 'unlinked'),
-            const KrRawField('strategy', KrRawState.unsupported),
+            const KrRawField('strategy', KrRawState.missing, reason: 'strategy_class'),
             const KrRawField('aptitude', KrRawState.unsupported),
           ]
         : const [KrRawField('inheritance', KrRawState.unsupported)];

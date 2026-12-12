@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
 import 'package:umacapture/src/chara_detail/spec/base.dart';
 import 'package:umacapture/src/chara_detail/spec/loader.dart';
+import 'package:umacapture/src/chara_detail/spec/parser.dart';
+import 'package:umacapture/src/chara_detail/spec/simple_label.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/core/campaign_queue.dart';
@@ -29,6 +31,7 @@ const _manifest = String.fromEnvironment('CAMPAIGN_FIXTURE_MANIFEST');
 final _refProvider = Provider<Ref>((ref) => ref);
 final _selection = settableNotifierProvider<Set<int>>({});
 
+final _rejectStrategies = settableNotifierProvider<Set<int>>({});
 final _exactG1 = settableNotifierProvider<int?>(null);
 
 void main() {
@@ -43,6 +46,7 @@ void main() {
       final manifest = jsonDecode(await File(_manifest).readAsString()) as Map;
       final cases = (manifest['cases'] as List).cast<Map>();
       expect(cases.length, 2);
+      final checkStrategy = cases.any((item) => (item['expected'] as Map).containsKey('strategy'));
       final temp = await Directory.systemTemp.createTemp('campaign-grid-acceptance-');
       addTearDown(() => temp.delete(recursive: true));
       final root = DirectoryPath(temp.path);
@@ -96,7 +100,17 @@ void main() {
             labelMapProvider.overrideWithValue(labels),
             raceGradeSidProvider('grade_g1').overrideWithValue(grade),
             currentColumnSpecsProvider.overrideWith(
-              (ref) => campaignTestSpecs(selected: ref.watch(_selection), exactG1: ref.watch(_exactG1)),
+              (ref) => [
+                ...campaignTestSpecs(selected: ref.watch(_selection), exactG1: ref.watch(_exactG1)),
+                if (checkStrategy)
+                  SimpleLabelColumnSpec(
+                    id: 'style',
+                    title: 'style',
+                    parser: RaceStrategyParser(),
+                    labelKey: LabelKeys.raceStrategy,
+                    predicate: SimpleLabelPredicate(rejects: ref.watch(_rejectStrategies)),
+                  ),
+              ],
             ),
           ],
         );
@@ -189,6 +203,27 @@ void main() {
           );
           expect(row.cells['g1']!.value == expected['g1_wins'], isTrue, reason: 'persisted G1');
           expect(projection.complete, item['expect_derived_record']);
+          if (checkStrategy) {
+            final slot = expected['strategy'] as int;
+            expect(projection.strategy, slot);
+            expect(row.cells['style']!.value, ['도주', '선행', '선입', '추입'][slot]);
+          }
+        }
+        if (checkStrategy) {
+          for (var slot = 0; slot < 4; slot++) {
+            container.read(_rejectStrategies.notifier).set({0, 1, 2, 3}..remove(slot));
+            final visible = container
+                .read(currentGridProvider)
+                .rows
+                .map((row) => row.getUserData<CharaDetailRecord>()!.id);
+            final expected = cases.where((c) => c['expected']['strategy'] == slot).map((c) => c['capture_id']);
+            expect(
+              (visible.length == expected.length && visible.toSet().containsAll(expected)),
+              isTrue,
+              reason: 'strategy membership',
+            );
+          }
+          container.read(_rejectStrategies.notifier).set({});
         }
         for (final item in cases) {
           final count = item['expected']['g1_wins'] as int;

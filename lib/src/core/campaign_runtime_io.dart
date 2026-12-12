@@ -55,6 +55,7 @@ class CampaignRuntime {
     'reader': reader,
     'fields': p.join(p.dirname(reader), 'fields.py'),
     'races': p.join(p.dirname(reader), 'races.py'),
+    'strategy': p.join(p.dirname(reader), 'strategy.py'),
     'factor_reader': p.join(p.dirname(p.dirname(reader)), 'kr_factor_ocr', 'kr_factor_ocr.py'),
   };
 
