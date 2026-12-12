@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '/const.dart';
+import '/src/core/kr_factor_preview_io.dart';
 import '/src/core/kr_factor_workflow.dart';
 import '/src/core/providers.dart';
 import '/src/gui/kr_campaign_dialog.dart';
@@ -185,12 +186,17 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
       _showAudit = false;
       _export = null;
     });
+    final root = widget.dataRoot;
     final response = await _invoke(questionsOnly ? 'load' : 'run', request);
+    final linked =
+        questionsOnly ||
+        await bindFactorPreview(root, request['capture'] as String, request['working_dir'] as String, response.data);
     if (!mounted) return;
     setState(() {
       _sessionRequest = request;
       _questionsOnly = questionsOnly;
       _acceptSession(response);
+      if (!linked) _status = '$_status 전당 기록과 인자 원문을 연결하지 못했습니다.';
     });
   });
 

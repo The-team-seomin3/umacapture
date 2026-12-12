@@ -8,6 +8,7 @@ class KrRawPreviewCapture {
   const KrRawPreviewCapture({
     this.numeric,
     this.green,
+    this.factor,
     this.campaign,
     required this.numericStatus,
     required this.campaignStatus,
@@ -15,7 +16,7 @@ class KrRawPreviewCapture {
     required this.greenVerified,
   });
 
-  final KrRawEvidence? numeric, campaign, green;
+  final KrRawEvidence? numeric, campaign, green, factor;
   final String numericStatus, campaignStatus, greenStatus;
   final bool greenVerified;
 }

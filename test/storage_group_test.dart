@@ -108,6 +108,12 @@ const nestedSegmentExemptions = <({String file, String base, String segment})>{
 
 // These reads inspect JP roots, packaged executables, or bound inputs and outputs.
 const readOnlyPathExemptions = {
+  // Existing capture and adapter files checked before showing raw factor OCR.
+  (file: 'kr_factor_preview_io.dart', base: 'capture', segment: 'factor.png'),
+  (file: 'kr_factor_preview_io.dart', base: 'work', segment: 'diagnostics'),
+  (file: 'kr_factor_preview_io.dart', base: 'work', segment: 'review.json'),
+  (file: 'kr_factor_preview_io.dart', base: 'diagnostics', segment: 'diagnostic.json'),
+  (file: 'kr_factor_preview_io.dart', base: 'diagnostics', segment: 'crops'),
   (file: 'kr_root_selection_io.dart', base: 'documentsDirectory', segment: 'umacapture'),
   (file: 'kr_root_selection_io.dart', base: 'supportDirectory', segment: 'umacapture'),
   (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),

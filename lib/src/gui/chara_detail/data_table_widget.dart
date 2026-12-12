@@ -404,6 +404,7 @@ class _CharaDetailDataTableWidgetState extends ConsumerState<_CharaDetailDataTab
               index,
               gridRecords: records,
               gridSource: source,
+              gridRoot: pathInfo.dataRoot?.path,
             );
           },
           label: Text("$tr_chara_detail.context_menu.preview".tr(), style: style),
@@ -1250,6 +1251,7 @@ class _CharaDetailDataTableWidgetState extends ConsumerState<_CharaDetailDataTab
                               index,
                               gridRecords: sorted,
                               gridSource: source,
+                              gridRoot: pathInfo.dataRoot?.path,
                             );
                           }
                         } catch (error, stackTrace) {
