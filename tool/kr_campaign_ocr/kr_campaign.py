@@ -14,6 +14,7 @@ import kr_factor_ocr as korean_ocr
 
 from fields import read_fields
 from races import read_races
+from strategy import read_strategies
 
 
 def read_json(path):
@@ -103,6 +104,9 @@ def run(args):
     )
     race_info = read_json(paths["race_title_info.json"])
     races = read_races(image, predictions, race_info, paths["master"], ocr)
+    strategies = read_strategies(image, predictions, record["races"])
+    for row, strategy in zip(races, strategies, strict=True):
+        row["strategy"] = strategy
     report, derived = make_result(record, fields, races)
     report["inputs_sha256"] = before
     if derived is not None:

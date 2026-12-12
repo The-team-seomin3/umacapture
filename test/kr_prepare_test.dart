@@ -96,6 +96,7 @@ void main() {
     }
     write('package/tool/kr_campaign_ocr/fields.py', 'fields');
     write('package/tool/kr_campaign_ocr/races.py', 'races');
+    write('package/tool/kr_campaign_ocr/strategy.py', 'strategy');
     write('package/tool/kr_campaign_ocr/scenario_aliases.v1.json', {});
     write('package/tool/kr_factor_ocr/kr_factor_ocr.py', 'shared reader');
     write('store/modules/version_info.json', _nativeVersion);

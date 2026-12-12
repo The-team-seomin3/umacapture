@@ -5,6 +5,7 @@ import 'package:umacapture/src/chara_detail/spec/base.dart';
 import 'package:umacapture/src/chara_detail/spec/campaign_column.dart';
 import 'package:umacapture/src/chara_detail/spec/datetime.dart';
 import 'package:umacapture/src/chara_detail/spec/loader.dart';
+import 'package:umacapture/src/chara_detail/spec/parser.dart';
 import 'package:umacapture/src/chara_detail/spec/race_grade.dart';
 import 'package:umacapture/src/chara_detail/spec/ranged_integer.dart';
 import 'package:umacapture/src/chara_detail/spec/simple_label.dart';
@@ -13,6 +14,9 @@ import 'package:umacapture/src/core/app_variant.dart';
 import 'package:umacapture/src/core/campaign_queue.dart';
 import 'package:umacapture/src/core/mapper_init.dart';
 import 'package:umacapture/src/core/providers.dart';
+
+import 'package:umacapture/src/gui/statistics.dart';
+import 'package:umacapture/src/gui/theme_extensions.dart';
 
 import 'support/kr_campaign_grid.dart';
 import 'support/records.dart';
@@ -65,7 +69,10 @@ Grid _grid(CampaignProjection projection, List<ColumnSpec> specs) {
         makeRecord(id: 'a', card: 1, fans: 99, trainedDate: '2025/01/02', races: [race(2), race(2)]),
       ]),
       currentColumnSpecsProvider.overrideWithValue(specs),
-      labelMapProvider.overrideWithValue({LabelKeys.campaignScenario: labels}),
+      labelMapProvider.overrideWithValue({
+        LabelKeys.campaignScenario: labels,
+        LabelKeys.raceStrategy: ['Run', 'Lead', 'Late', 'End'],
+      }),
       raceGradeSidProvider('grade_g1').overrideWithValue({1, 2}),
       campaignProjectionsProvider.overrideWithValue({'a': projection}),
     ],
@@ -76,6 +83,74 @@ Grid _grid(CampaignProjection projection, List<ColumnSpec> specs) {
 
 void main() {
   setUpAll(initializeMappers);
+  test('only a covered first strategy counts, independently of title resolution', () {
+    final later = _row('G3')..['strategy'] = 3;
+    final first = _row('G1', 1)..['strategy'] = 0;
+    expect(_decode(_report([first, later])).strategy, 0);
+    expect(_decode(_report([first, later], coverage: false)).strategy, isNull);
+    expect(_decode(_report([_row('G1', 1), later])).strategy, isNull);
+    expect(_decode(_report([])).strategy, isNull);
+    for (final bad in [-1, 4, true, 1.0, '1']) {
+      expect(() => _decode(_report([first, _row('G3')..['strategy'] = bad])), throwsFormatException);
+    }
+  });
+  test('strategy display, filter and chart agree without changing native CSV', () {
+    SimpleLabelColumnSpec spec(Set<int> rejects) => SimpleLabelColumnSpec(
+      id: 'style',
+      title: 'style',
+      parser: RaceStrategyParser(),
+      labelKey: LabelKeys.raceStrategy,
+      predicate: SimpleLabelPredicate(rejects: rejects),
+    );
+    final projection = _decode(_report([_row('G1', 1)..['strategy'] = 2, _row('G3')..['strategy'] = 0]));
+    final cell = _grid(projection, [spec({})]).rows.single.cells['style']!;
+    if (!isKoreanFactorApp) {
+      expect(cell.value, 'Run');
+      expect(
+        _grid(projection, [
+          spec({0}),
+        ]).rows,
+        isEmpty,
+      );
+      return;
+    }
+    expect(cell.value, '선입');
+    expect(cell.getUserData<CampaignGridCellData>()!.csv, 'Run');
+    expect(
+      _grid(projection, [
+        spec({0}),
+      ]).rows,
+      hasLength(1),
+    );
+    expect(
+      _grid(projection, [
+        spec({2}),
+      ]).rows,
+      isEmpty,
+    );
+    CountStrategyChartData chart(CampaignProjection p) => CountStrategyChartData(
+      [
+        makeRecord(id: 'a', card: 1, races: [race(2), race(2)]),
+      ],
+      const [],
+      AppChartColors.standard().categories,
+      projections: {'a': p},
+    );
+    expect(chart(projection).counts, [0, 0, 1, 0]);
+    for (final p in [
+      const CampaignProjection.pending(),
+      _decode(_report([_row('G1', 1)..['strategy'] = null, _row('G3')..['strategy'] = 3])),
+    ]) {
+      expect(_grid(p, [spec({})]).rows.single.cells['style']!.getUserData<CampaignGridCellData>()!.display, '미확인');
+      expect(
+        _grid(p, [
+          spec({2}),
+        ]).rows,
+        isEmpty,
+      );
+      expect(chart(p).unknownCount, 1);
+    }
+  });
   test('partial report counts known G1 independently from unresolved non-G1 identities', () {
     final partial = _decode(_report([_row('G1', 1), _row('G3')]));
     expect(partial.complete, isFalse);

@@ -52,10 +52,12 @@ class _CampaignReader implements KrCommandTransport {
         'trained_date': {'status': partial ? 'unresolved' : 'resolved', 'value': partial ? null : '2026/12/01'},
         'race_summary': {
           'status': 'resolved',
-          'value': {'races': 0, 'wins': 0},
+          'value': {'races': 1, 'wins': 0},
         },
       },
-      'races': [],
+      'races': [
+        {'position': 2, 'title_sid': 0, 'title_gid': 10, 'grade': 'G2', 'status': 'resolved', 'strategy': 0},
+      ],
       'race_summary_matches': true,
       'known_g1_wins': 0,
       'unclassified_wins': 0,
@@ -117,6 +119,7 @@ void main() {
     reader = write('package/kr_campaign_ocr/kr_campaign.py', 'synthetic');
     write('package/kr_campaign_ocr/fields.py', 'synthetic');
     write('package/kr_campaign_ocr/races.py', 'synthetic');
+    write('package/kr_campaign_ocr/strategy.py', 'synthetic');
     write('package/kr_campaign_ocr/scenario_aliases.v1.json', {
       'JP': ['한국어'],
     });
@@ -129,7 +132,13 @@ void main() {
     write('modules/labels.json', {
       'scenario.name': ['JP'],
     });
-    write('modules/race_title_info.json', []);
+    write('modules/race_title_info.json', [
+      {
+        'sid': 0,
+        'gid': 10,
+        'tags': ['grade_g2'],
+      },
+    ]);
     write('active/r/record.json', {
       'metadata': {
         ...version,
@@ -137,7 +146,9 @@ void main() {
         'record_type': 'Standard',
         'captured_date': '2026/12/01',
       },
-      'races': [],
+      'races': [
+        {'position': 2, 'title': 0, 'strategy': 3},
+      ],
       'fans': 22,
       'scenario': {'id': 4},
       'trained_date': '1999/12/31',
@@ -162,6 +173,7 @@ void main() {
       expect(events, ['start', 'transport', 'finish']);
       expect(projection.fans, 0);
       expect(projection.g1Wins, 0);
+      expect(projection.strategy, 0);
       expect(projection.scenarioLabel, '한국어');
       expect(projection.trainedDate, partial ? null : DateTime(2026, 12, 1));
       events.clear();
@@ -170,6 +182,7 @@ void main() {
         final restored = await runtime().process('r', capture, onReaderExecution: onReaderExecution);
         expect(restored.complete, !partial);
         expect(restored.g1Wins, 0);
+        expect(restored.strategy, 0);
       });
       expect(events, isEmpty);
       expect(File(p.join(capture, 'record.json')).readAsStringSync(), original);
@@ -180,6 +193,15 @@ void main() {
     expect(events, ['start', 'transport', 'finish']);
     expect(retried.complete, isTrue);
     expect(transport.calls, 3);
+  });
+
+  test('a changed strategy reader invalidates a saved campaign projection', () async {
+    await runtime().process('r', capture);
+    write('package/kr_campaign_ocr/strategy.py', 'updated');
+    final result = await runtime().inspect('r', capture);
+    expect(result.status, KrReceiptStatus.stale);
+    expect(result.changedKeys, ['strategy']);
+    expect(await runtime().cached('r', capture), isNull);
   });
 
   test('campaign inspection distinguishes missing, reusable, stale, invalid and blocked without writes', () async {
