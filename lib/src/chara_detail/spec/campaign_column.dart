@@ -43,6 +43,22 @@ class CampaignGridColumn<T> {
   T? projectionFor(CharaDetailRecord record) =>
       skipInheritance && record.isInheritanceOnly ? null : projections[record.id];
 
+  static CampaignGridColumn<NumericProjection> score(
+    Map<String, NumericProjection> projections, {
+    bool unrestricted = true,
+  }) => CampaignGridColumn._(projections, (p) => p.score, unrestricted, numeric: true, skipInheritance: true);
+
+  static CampaignGridColumn<CampaignProjection> trainingDate(
+    Map<String, CampaignProjection> projections, {
+    bool unrestricted = true,
+  }) => CampaignGridColumn._(projections, (p) => p.trainedDate, unrestricted, date: true);
+
+  static CampaignGridColumn<CampaignProjection> g1Wins(
+    Map<String, CampaignProjection> projections, {
+    Set<int> selection = const {},
+    bool unrestricted = true,
+  }) => CampaignGridColumn._(projections, (p) => p.countG1(selection), unrestricted, numeric: true);
+
   static CampaignGridColumn? forSpec(RefBase ref, ColumnSpec spec) {
     if (!isKoreanFactorApp || kIsWeb) return null;
     if (spec is CharaRankColumnSpec && spec.parser is EvaluationValueParser) {
@@ -57,8 +73,11 @@ class CampaignGridColumn<T> {
       );
     }
     if (spec is RangedIntegerColumnSpec) {
+      final unrestricted = spec.predicate.min == null && spec.predicate.max == null;
+      if (spec.parser is EvaluationValueParser) {
+        return score(ref.watch(numericProjectionsProvider), unrestricted: unrestricted);
+      }
       final int? Function(NumericProjection)? readNumeric = switch (spec.parser) {
-        EvaluationValueParser() => (p) => p.score,
         StatusSpeedParser() => (p) => p.speed,
         StatusStaminaParser() => (p) => p.stamina,
         StatusPowerParser() => (p) => p.power,
@@ -70,7 +89,7 @@ class CampaignGridColumn<T> {
         return CampaignGridColumn<NumericProjection>._(
           ref.watch(numericProjectionsProvider),
           readNumeric,
-          spec.predicate.min == null && spec.predicate.max == null,
+          unrestricted,
           numeric: true,
           skipInheritance: true,
         );
@@ -91,19 +110,15 @@ class CampaignGridColumn<T> {
           predicate.rejects.isEmpty,
           label: (p) => p.scenarioLabel,
         ),
-      DateTimeColumnSpec(parser: TrainedDateParser(), :final predicate) => CampaignGridColumn<CampaignProjection>._(
+      DateTimeColumnSpec(parser: TrainedDateParser(), :final predicate) => trainingDate(
         projections(),
-        (p) => p.trainedDate,
-        predicate.min == null && predicate.max == null,
-        date: true,
+        unrestricted: predicate.min == null && predicate.max == null,
       ),
-      RaceGradeWinningCountColumnSpec(grade: 'grade_g1', :final selection, :final predicate) =>
-        CampaignGridColumn<CampaignProjection>._(
-          projections(),
-          (p) => p.countG1(selection),
-          predicate.min == null && predicate.max == null,
-          numeric: true,
-        ),
+      RaceGradeWinningCountColumnSpec(grade: 'grade_g1', :final selection, :final predicate) => g1Wins(
+        projections(),
+        selection: selection,
+        unrestricted: predicate.min == null && predicate.max == null,
+      ),
       _ => null,
     };
   }
@@ -111,18 +126,18 @@ class CampaignGridColumn<T> {
   bool _missingNativeDate(CharaDetailRecord record) =>
       date && DateTime.tryParse(record.trainedDate.replaceAll('/', '-')) == null;
 
+  Object? effectiveValue(CharaDetailRecord record, Object? native) {
+    final projection = projectionFor(record);
+    return projection != null ? read(projection) : (_missingNativeDate(record) ? null : native);
+  }
+
   /// Use the spec's own evaluator for known values (including zero). An unknown
   /// value passes an unfiltered column, but cannot satisfy a value restriction.
   List<bool> evaluate(RefBase ref, ColumnSpec spec, List<CharaDetailRecord> records, List native) {
     final effective = native.toList();
     final unknown = <int>[];
     for (final (index, record) in records.indexed) {
-      final projection = projectionFor(record);
-      if (projection == null) {
-        if (_missingNativeDate(record)) unknown.add(index);
-        continue;
-      }
-      final value = read(projection);
+      final value = effectiveValue(record, native[index]);
       if (value == null) {
         unknown.add(index);
       } else {
@@ -139,11 +154,7 @@ class CampaignGridColumn<T> {
   TrinaCell cell(CharaDetailRecord record, TrinaCell native) {
     final original = native.getUserData<CellData>()!;
     final projection = projectionFor(record);
-    final value = projection != null
-        ? read(projection)
-        : _missingNativeDate(record)
-        ? null
-        : native.value;
+    final value = effectiveValue(record, native.value);
     final display = switch (value) {
       null => '미확인',
       int _ when skipInheritance && projection == null && (rankLabels != null || value == evaluationValueAbsent) =>
@@ -174,13 +185,7 @@ class CampaignGridColumn<T> {
   List<V> filterValues<V>(List<CharaDetailRecord> records, List<V> native) {
     final values = <V>[];
     for (final (index, record) in records.indexed) {
-      final projection = projectionFor(record);
-      if (projection != null) {
-        final value = read(projection);
-        if (value is V) values.add(value);
-      } else if (!_missingNativeDate(record)) {
-        values.add(native[index]);
-      }
+      if (effectiveValue(record, native[index]) case final V value) values.add(value);
     }
     return values;
   }

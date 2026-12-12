@@ -249,6 +249,18 @@ These are CLI options; the Flutter settings and UI are unchanged.
 The KR record table shows Korean names in factor cells, factor selection and column tooltips.
 The shared statistics widget labels its four strategy slots 도주, 선행, 선입 and 추입.
 From the KR OCR home, choose **작전 채택률** to open this chart for stored records. Close it to return to the current OCR work.
+
+Open **통계** after **전당 입성 관리** for the dedicated statistics page. It
+shows active records, with the existing category controls for record counts,
+score and G1 rankings, and strategy coverage. The score ranking, player score
+trend and unrestricted G1 ranking use the same effective values as the active
+Hall of Fame grid. Unresolved values are excluded from the affected metric and
+included in its coverage count. Verified zero is counted. The page updates
+when saved results become available.
+
+Distance aptitude S is pending verification of the KR capture slots and rank
+mapping. The first five tiles are record count, evaluation ranking, player
+evaluation trend, G1 wins ranking, and strategy adoption.
 The factor cell's sort and CSV values still use the upstream labels. JSON, ZIP, stored records,
 stars and user-entered titles retain their existing meanings.
 

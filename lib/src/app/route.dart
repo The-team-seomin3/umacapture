@@ -1,5 +1,6 @@
 import 'package:auto_route/auto_route.dart';
 
+import '/src/core/app_variant.dart';
 import '/src/gui/addon.dart';
 import '/src/gui/app_widget.dart';
 import '/src/gui/capture.dart';
@@ -21,6 +22,7 @@ class AppRouter extends RootStackRouter {
         AutoRoute(path: '', page: DashboardRoute.page, initial: true),
         AutoRoute(path: 'capture', page: CaptureRoute.page),
         AutoRoute(path: 'chara-detail', page: CharaDetailRoute.page),
+        if (isKoreanFactorApp) AutoRoute(path: 'statistics', page: StatisticsRoute.page),
         AutoRoute(path: 'addon', page: AddonRoute.page),
         // There is no storage route. The storage-management view is reached from
         // the settings page as a dialog (`storage_settings.dart`), so it has no

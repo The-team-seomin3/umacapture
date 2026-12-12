@@ -35,6 +35,13 @@ class Pages {
       selectedIcon: const Icon(Symbols.database_search_rounded, fill: 1),
       unselectedIcon: const Icon(Symbols.database_search_rounded),
     ),
+    if (isKoreanFactorApp)
+      PageLabel(
+        route: const StatisticsRoute(),
+        label: "pages.dashboard.statistic.title".tr(),
+        selectedIcon: const Icon(Symbols.bar_chart_rounded, fill: 1),
+        unselectedIcon: const Icon(Symbols.bar_chart_rounded),
+      ),
     PageLabel(
       route: const AddonRoute(),
       label: "pages.addon.title".tr(),

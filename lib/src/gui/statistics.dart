@@ -8,10 +8,16 @@ import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/campaign_column.dart';
+import '/src/chara_detail/spec/chara_rank.dart';
 import '/src/chara_detail/spec/character.dart';
 import '/src/chara_detail/spec/loader.dart';
+import '/src/chara_detail/spec/parser.dart';
+import '/src/chara_detail/spec/race_grade.dart';
 import '/src/chara_detail/storage.dart';
+import '/src/core/app_variant.dart';
 import '/src/core/callback.dart';
+import '/src/core/campaign_queue.dart';
 import '/src/core/utils.dart';
 import '/src/core/version_check.dart';
 import '/src/gui/common.dart';
@@ -28,7 +34,7 @@ final statisticsInitialLoader = FutureProvider((ref) async {
       ref.watch(charaDetailRecordStorageLoaderProvider.future),
       // factorInfoLoader internally awaits the skill-info module too, so this also
       // satisfies skillInfoProvider for the most-frequent-skill tile.
-      ref.watch(factorInfoLoader.future),
+      if (!isKoreanFactorApp) ref.watch(factorInfoLoader.future),
       ref.watch(charaRankBorderLoader.future),
       // Race-title module backs the grade -> sid lookup the G1 winning-count tile reads.
       ref.watch(raceTitleInfoLoader.future),
@@ -191,7 +197,27 @@ class _NumberOfRecordStatisticWidgetState extends ConsumerState<NumberOfRecordSt
   }
 }
 
-int _evaluationValueOf(WidgetRef ref, CharaDetailRecord record) => record.evaluationValue;
+final _krStatisticsScore = Provider(
+  (ref) => CampaignGridColumn.score(ref.watch(numericProjectionsForSourceProvider(RecordSource.active))),
+);
+final _krStatisticsDate = Provider(
+  (ref) => CampaignGridColumn.trainingDate(ref.watch(campaignProjectionsForSourceProvider(RecordSource.active))),
+);
+final _krStatisticsWins = Provider(
+  (ref) => CampaignGridColumn.g1Wins(ref.watch(campaignProjectionsForSourceProvider(RecordSource.active))),
+);
+
+int? _evaluationValueOf(WidgetRef ref, CharaDetailRecord record) {
+  if (!isKoreanFactorApp) return record.evaluationValue;
+  final native = EvaluationValueParser().parse(record);
+  final value = ref.watch(_krStatisticsScore).effectiveValue(record, native) as int?;
+  return value == evaluationValueAbsent ? null : value;
+}
+
+DateTime? _trainingDateOf(WidgetRef ref, CharaDetailRecord record) {
+  final native = DateTime.tryParse(record.trainedDate.replaceAll('/', '-'));
+  return ref.watch(_krStatisticsDate).effectiveValue(record, native) as DateTime?;
+}
 
 int _skillCountOf(WidgetRef ref, CharaDetailRecord record) => record.skills.length;
 
@@ -202,19 +228,37 @@ int _factorCountOf(WidgetRef ref, CharaDetailRecord record) =>
 
 /// Number of G1 races this record won, resolved through the race-title module so
 /// the grade follows game-data updates (mirrors the G1 winning-count column).
-int _g1WinningCountOf(WidgetRef ref, CharaDetailRecord record) {
+int? _g1WinningCountOf(WidgetRef ref, CharaDetailRecord record) {
   final targets = ref.watch(raceGradeSidProvider("grade_g1"));
-  return record.races.where((race) => race.won && targets.contains(race.title)).length;
+  final native = countNativeRaceWins(record, targets);
+  return isKoreanFactorApp ? ref.watch(_krStatisticsWins).effectiveValue(record, native) as int? : native;
 }
 
 /// Localized chara-rank label for a record's evaluation value, derived from the
 /// rank borders the same way as the chara-detail rank column.
-String _rankLabelOf(WidgetRef ref, CharaDetailRecord record) {
+String _rankLabelOf(WidgetRef ref, int score) {
   final borders = ref.watch(charaRankBorderProvider);
   final labels = ref.watch(labelMapProvider)[LabelKeys.charaRank]!;
-  final index = borders.indexWhere((border) => border > record.evaluationValue);
+  if (isKoreanFactorApp) {
+    final index = rankIndexForScore(score, borders);
+    return labels.getOrNull(index) ?? index.toString();
+  }
+  final index = borders.indexWhere((border) => border > score);
   return labels[index < 0 ? borders.length : index];
 }
+
+Widget _withCoverage(BuildContext context, Widget content, int known, int total) => Column(
+  children: [
+    Expanded(child: Center(child: content)),
+    Text(
+      "$tr_statistics.count_strategy.coverage".tr(
+        namedArgs: {'known': known.toNumberString(), 'unknown': (total - known).toNumberString()},
+      ),
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  ],
+);
 
 /// Trainee-icon side for the top-N ranking rows. Sized to fit five entries in a
 /// single tile.
@@ -307,16 +351,18 @@ class _RankingTable extends StatelessWidget {
 class _RankingStatisticWidget extends ConsumerStatefulWidget {
   final String titleKey;
   final List<_RecordCategory> options;
-  final int Function(WidgetRef, CharaDetailRecord) valueOf;
+  final int? Function(WidgetRef, CharaDetailRecord) valueOf;
 
   /// Optional trailing label per record (e.g. the chara rank for evaluation).
-  final String Function(WidgetRef, CharaDetailRecord)? secondaryLabelOf;
+  final String Function(WidgetRef, int)? secondaryLabelOf;
+  final bool showCoverage;
 
   const _RankingStatisticWidget({
     required this.titleKey,
     required this.options,
     required this.valueOf,
     this.secondaryLabelOf,
+    this.showCoverage = false,
   });
 
   @override
@@ -338,38 +384,42 @@ class _RankingStatisticWidgetState extends ConsumerState<_RankingStatisticWidget
       ),
       builder: () {
         final records = ref.watch(charaDetailRecordStorageProvider).where(category.matches).toList();
-        if (records.isEmpty) {
-          return Text("-", style: theme.textTheme.headlineLarge);
-        }
-        final storage = ref.read(charaDetailRecordStorageLoaderProvider.notifier);
         // Compute each record's value once (it reads providers and scans the
         // record), then sort on the cached key, instead of recomputing it on
         // every comparison.
-        final ranked = [for (final record in records) (record: record, value: widget.valueOf(ref, record))];
+        final ranked = [
+          for (final record in records)
+            if (widget.valueOf(ref, record) case final value?) (record: record, value: value),
+        ];
         ranked.sort((a, b) => b.value.compareTo(a.value));
         final top = ranked.take(5).toList();
-        return _RankingTable([
-          for (final entry in top.indexed)
-            (
-              rank: entry.$1 + 1,
-              content: _RankingIcon(
-                icon: RecordImage(
-                  storage.traineeIconPathOf(entry.$2.record),
-                  height: _rankingIconSize,
-                  // Guard against a missing/corrupt trainee icon so the row shows a placeholder
-                  // instead of a framework error glyph.
-                  errorBuilder: (context, error, stackTrace) => Icon(
-                    Symbols.hide_image_rounded,
-                    size: _rankingIconSize,
-                    color: theme.colorScheme.onSurfaceVariant,
+        Widget body = Text("-", style: theme.textTheme.headlineLarge);
+        if (top.isNotEmpty) {
+          final storage = ref.read(charaDetailRecordStorageLoaderProvider.notifier);
+          body = _RankingTable([
+            for (final entry in top.indexed)
+              (
+                rank: entry.$1 + 1,
+                content: _RankingIcon(
+                  icon: RecordImage(
+                    storage.traineeIconPathOf(entry.$2.record),
+                    height: _rankingIconSize,
+                    // Guard against a missing/corrupt trainee icon so the row shows a placeholder
+                    // instead of a framework error glyph.
+                    errorBuilder: (context, error, stackTrace) => Icon(
+                      Symbols.hide_image_rounded,
+                      size: _rankingIconSize,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
+                  isFriend: entry.$2.record.isFriend,
                 ),
-                isFriend: entry.$2.record.isFriend,
+                value: entry.$2.value.toNumberString(),
+                secondary: widget.secondaryLabelOf?.call(ref, entry.$2.value),
               ),
-              value: entry.$2.value.toNumberString(),
-              secondary: widget.secondaryLabelOf?.call(ref, entry.$2.record),
-            ),
-        ]);
+          ]);
+        }
+        return widget.showCoverage ? _withCoverage(context, body, ranked.length, records.length) : body;
       },
     );
   }
@@ -385,6 +435,7 @@ class EvaluationRankingStatisticWidget {
         options: _RecordCategory.ownerWay,
         valueOf: _evaluationValueOf,
         secondaryLabelOf: _rankLabelOf,
+        showCoverage: isKoreanFactorApp,
       ),
     );
   }
@@ -427,6 +478,7 @@ class G1WinningRankingStatisticWidget {
         titleKey: "$tr_statistics.g1_winning_count.title",
         options: _RecordCategory.ownerWay,
         valueOf: _g1WinningCountOf,
+        showCoverage: isKoreanFactorApp,
       ),
     );
   }
@@ -1098,22 +1150,26 @@ class _CountStrategyStatisticWidgetState extends ConsumerState<CountStrategyStat
                   ),
                 ),
                 const SizedBox(width: 4),
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    for (final i in chart.indices)
-                      Row(
-                        children: [
-                          Container(
-                            width: 12,
-                            height: 12,
-                            decoration: BoxDecoration(shape: BoxShape.circle, color: chart.colors[i]),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(strategyDisplayName(labels, i, korean: korean)),
-                        ],
-                      ),
-                  ],
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.bottomCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final i in chart.indices)
+                        Row(
+                          children: [
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(shape: BoxShape.circle, color: chart.colors[i]),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(strategyDisplayName(labels, i, korean: korean)),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -1235,7 +1291,8 @@ class CountRedFactorStatisticWidget {
 /// All-time scatter of every player (non-friend) record's evaluation value,
 /// the X axis laid out in fractional months from the oldest record.
 class EvaluationScatterChartData {
-  final List<DatedRecord> entries;
+  final List<({DateTime trainedDate, int score})> entries = [];
+  final int eligibleCount;
 
   final noTitle = AxisTitles(sideTitles: SideTitles(showTitles: false));
 
@@ -1244,10 +1301,23 @@ class EvaluationScatterChartData {
   /// readable trained date are excluded by [datedRecords] -- this is the tile
   /// the sentinel date damaged most, since its X axis is derived from the oldest
   /// record rather than from a month the user picked.
-  EvaluationScatterChartData(List<CharaDetailRecord> records)
-    : entries = datedRecords(
-        records.where((record) => (record.metadata.recordType ?? RecordType.standard) == RecordType.standard),
-      );
+  EvaluationScatterChartData(
+    List<CharaDetailRecord> records, {
+    int? Function(CharaDetailRecord)? scoreOf,
+    DateTime? Function(CharaDetailRecord)? dateOf,
+  }) : this._(records.where(_RecordCategory.trained.matches).toList(), scoreOf, dateOf);
+
+  EvaluationScatterChartData._(
+    List<CharaDetailRecord> trained,
+    int? Function(CharaDetailRecord)? scoreOf,
+    DateTime? Function(CharaDetailRecord)? dateOf,
+  ) : eligibleCount = trained.length {
+    for (final record in trained) {
+      final score = scoreOf == null ? record.evaluationValue : scoreOf(record);
+      final date = dateOf == null ? record.trainedDateAsDateTimeOrNull : dateOf(record);
+      if (score != null && date != null) entries.add((trainedDate: date, score: score));
+    }
+  }
 
   double _monthOffset(DateTime date, DateTime start) {
     final months = (date.year - start.year) * 12 + (date.month - start.month);
@@ -1269,7 +1339,7 @@ class EvaluationScatterChartData {
     // Same headroom on the left so the oldest point isn't flush against the edge.
     final minX = -(maxX - latestOffset);
     final monthStep = Math.max(1, (lastMonth / 5).ceil());
-    final maxValue = entries.map((e) => e.record.evaluationValue).max;
+    final maxValue = entries.map((e) => e.score).max;
     // Keep headroom above the highest point, but suppress the top-most axis label
     // (it would sit above the real maximum) so no inflated number is shown.
     final maxY = Math.max(1.0, (maxValue * 1.1).ceilToDouble());
@@ -1281,7 +1351,7 @@ class EvaluationScatterChartData {
           for (final entry in entries)
             ScatterSpot(
               _monthOffset(entry.trainedDate, start),
-              entry.record.evaluationValue.toDouble(),
+              entry.score.toDouble(),
               dotPainter: FlDotCirclePainter(color: theme.chart.series, radius: 3),
             ),
         ],
@@ -1346,11 +1416,11 @@ class EvaluationScatterChartData {
 class EvaluationTrendStatisticWidget extends ConsumerWidget {
   const EvaluationTrendStatisticWidget({super.key});
 
-  static StaggeredGridTile asTile() {
-    return const StaggeredGridTile.count(
-      crossAxisCellCount: 2,
+  static StaggeredGridTile asTile({int columns = 2}) {
+    return StaggeredGridTile.count(
+      crossAxisCellCount: columns,
       mainAxisCellCount: 1,
-      child: EvaluationTrendStatisticWidget(),
+      child: const EvaluationTrendStatisticWidget(),
     );
   }
 
@@ -1361,11 +1431,15 @@ class EvaluationTrendStatisticWidget extends ConsumerWidget {
       title: Text("$tr_statistics.evaluation_trend.title".tr()),
       bottom: const SizedBox.shrink(),
       builder: () {
-        final chart = EvaluationScatterChartData(ref.watch(charaDetailRecordStorageProvider));
-        if (chart.entries.isEmpty) {
-          return Text("-", style: theme.textTheme.headlineLarge);
-        }
-        return Padding(padding: const EdgeInsets.only(top: 16, right: 16, bottom: 8), child: chart.build(theme));
+        final chart = EvaluationScatterChartData(
+          ref.watch(charaDetailRecordStorageProvider),
+          scoreOf: isKoreanFactorApp ? (record) => _evaluationValueOf(ref, record) : null,
+          dateOf: isKoreanFactorApp ? (record) => _trainingDateOf(ref, record) : null,
+        );
+        final body = chart.entries.isEmpty
+            ? Text("-", style: theme.textTheme.headlineLarge)
+            : Padding(padding: const EdgeInsets.only(top: 16, right: 16, bottom: 8), child: chart.build(theme));
+        return isKoreanFactorApp ? _withCoverage(context, body, chart.entries.length, chart.eligibleCount) : body;
       },
     );
   }

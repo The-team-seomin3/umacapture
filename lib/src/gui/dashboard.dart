@@ -23,6 +23,7 @@ import '/src/core/sentry_util.dart';
 import '/src/core/utils.dart';
 import '/src/core/version_check.dart';
 import '/src/core/app_variant.dart';
+import '/src/gui/chara_detail/data_table_widget.dart' show charaDetailInitialDataLoader;
 import '/src/gui/kr_factor_workflow.dart';
 import '/src/gui/common.dart';
 import '/src/gui/module_update_activity.dart';
@@ -501,10 +502,10 @@ class NewsGroup extends ConsumerWidget {
 /// being discovered at all. So the card and its title are unconditional, and an empty store is
 /// answered in place of the grid, by a sentence that says what would fill it.
 ///
-/// Public (like [NewsGroup]) only so a widget test can pump it with a store of its own.
-@visibleForTesting
 class StatisticGroup extends ConsumerWidget {
-  const StatisticGroup({super.key});
+  const StatisticGroup({super.key, this.koreanTiles = false});
+
+  final bool koreanTiles;
 
   /// The body shown when the store has loaded and holds nothing.
   ///
@@ -574,24 +575,42 @@ class StatisticGroup extends ConsumerWidget {
                 children: [
                   NumberOfRecordStatisticWidget.asTile(),
                   CountStrategyStatisticWidget.asTile(),
-                  MonthlyFansStatisticWidget.asTile(),
-                  EvaluationTrendStatisticWidget.asTile(),
+                  if (!koreanTiles) MonthlyFansStatisticWidget.asTile(),
+                  EvaluationTrendStatisticWidget.asTile(columns: koreanTiles && columns == 1 ? 1 : 2),
                   EvaluationRankingStatisticWidget.asTile(),
-                  SkillCountRankingStatisticWidget.asTile(),
-                  FactorCountRankingStatisticWidget.asTile(),
+                  if (!koreanTiles) ...[
+                    SkillCountRankingStatisticWidget.asTile(),
+                    FactorCountRankingStatisticWidget.asTile(),
+                  ],
                   G1WinningRankingStatisticWidget.asTile(),
-                  MostFrequentCharacterStatisticWidget.asTile(),
-                  MostFrequentSkillStatisticWidget.asTile(),
-                  MostFrequentFactorStatisticWidget.asTile(),
-                  CountSRankStatisticWidget.asTile(),
-                  CountBlueFactorStatisticWidget.asTile(),
-                  CountRedFactorStatisticWidget.asTile(),
+                  if (!koreanTiles) ...[
+                    MostFrequentCharacterStatisticWidget.asTile(),
+                    MostFrequentSkillStatisticWidget.asTile(),
+                    MostFrequentFactorStatisticWidget.asTile(),
+                    CountSRankStatisticWidget.asTile(),
+                    CountBlueFactorStatisticWidget.asTile(),
+                    CountRedFactorStatisticWidget.asTile(),
+                  ],
                 ],
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+@RoutePage()
+class StatisticsPage extends ConsumerWidget {
+  const StatisticsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Join the app's startup load before reading the store. An early visit must
+    // not start the record scan ahead of the startup migration.
+    return ListTilePageRootWidget(
+      children: [ref.watch(charaDetailInitialDataLoader).guarded((_) => const StatisticGroup(koreanTiles: true))],
     );
   }
 }

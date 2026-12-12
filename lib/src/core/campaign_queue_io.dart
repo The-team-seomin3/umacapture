@@ -88,14 +88,19 @@ final numericRuntimeFactoryProvider = Provider<NumericRuntime Function(NumericRu
   (ref) =>
       (runtime) => runtime,
 );
-final numericProjectionsProvider = Provider<Map<String, NumericProjection>>((ref) {
+final numericProjectionsForSourceProvider = Provider.family<Map<String, NumericProjection>, RecordSource>((
+  ref,
+  source,
+) {
   if (!isKoreanFactorApp) return const {};
-  final shelf = ref.watch(recordSourceProvider).name;
   return {
     for (final row in ref.watch(campaignQueueProvider).entries.values)
-      if (row.shelf == shelf && row.knownKr) row.id: row.numeric.projection ?? const NumericProjection.pending(),
+      if (row.shelf == source.name && row.knownKr) row.id: row.numeric.projection ?? const NumericProjection.pending(),
   };
 });
+final numericProjectionsProvider = Provider<Map<String, NumericProjection>>(
+  (ref) => ref.watch(numericProjectionsForSourceProvider(ref.watch(recordSourceProvider))),
+);
 final greenSkillRuntimeFactoryProvider = Provider<GreenSkillRuntime Function(GreenSkillRuntime)>(
   (ref) =>
       (runtime) => runtime,
@@ -109,15 +114,20 @@ final greenSkillProjectionsProvider = Provider<Map<String, GreenSkillProjection>
   };
 });
 final campaignQueueProvider = NotifierProvider<CampaignQueue, CampaignQueueState>(CampaignQueue.new);
-final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>((ref) {
+final campaignProjectionsForSourceProvider = Provider.family<Map<String, CampaignProjection>, RecordSource>((
+  ref,
+  source,
+) {
   if (!isKoreanFactorApp) return const {};
-  final shelf = ref.watch(recordSourceProvider).name;
   final rows = ref.watch(campaignQueueProvider).entries.values;
   return {
     for (final row in rows)
-      if (row.shelf == shelf && row.knownKr) row.id: row.projection ?? const CampaignProjection.pending(),
+      if (row.shelf == source.name && row.knownKr) row.id: row.projection ?? const CampaignProjection.pending(),
   };
 });
+final campaignProjectionsProvider = Provider<Map<String, CampaignProjection>>(
+  (ref) => ref.watch(campaignProjectionsForSourceProvider(ref.watch(recordSourceProvider))),
+);
 
 // The queue observes both shelves. Dispatch capture effects through the container
 // lifetime ref, as for recordArrivalEffects, so the store never depends on its observer.
