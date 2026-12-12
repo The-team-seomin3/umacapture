@@ -395,6 +395,51 @@ void main() {
     }
   });
 
+  Future<void> showGreen(WidgetTester tester, KrRawEvidence? green) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: KrRawPreviewList(
+            supported: true,
+            capture: KrRawPreviewCapture(
+              green: green,
+              numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
+              campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
+              numericStatus: 'current',
+              campaignStatus: 'current',
+              greenStatus: 'partial',
+              greenVerified: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('one blank view never conceals or contradicts the other name reading', (tester) async {
+    for (final blankFirst in [true, false]) {
+      await showGreen(
+        tester,
+        krGreenEvidence([
+          {
+            'category': 'green',
+            'name_evidence': {
+              'reason': 'empty',
+              'suffix': null,
+              'readings': [
+                {'role': 'original', 'text': blankFirst ? '  ' : '하나', 'score': blankFirst ? 0 : 0.9},
+                {'role': 'padded', 'text': blankFirst ? '하나' : '  ', 'score': blankFirst ? 0.9 : 0},
+              ],
+            },
+          },
+        ], 'digest'),
+      );
+      expect(find.textContaining('하나 이상이 비어 있습니다'), findsOneWidget);
+      expect(find.text('하나'), findsOneWidget);
+      expect(find.textContaining('점수 0.9'), findsOneWidget);
+    }
+  });
+
   testWidgets('green skill names keep both OCR views and separate tier and category evidence', (tester) async {
     final green = krGreenEvidence([
       {
@@ -417,24 +462,7 @@ void main() {
         'name_evidence': {'reason': 'unknown_category', 'suffix': null, 'readings': []},
       },
     ], 'digest');
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: KrRawPreviewList(
-            supported: true,
-            capture: KrRawPreviewCapture(
-              green: green,
-              numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
-              campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
-              numericStatus: 'current',
-              campaignStatus: 'current',
-              greenStatus: 'partial',
-              greenVerified: true,
-            ),
-          ),
-        ),
-      ),
-    );
+    await showGreen(tester, green);
     expect(find.text('스킬 1번 · KR 판독 실패'), findsOneWidget);
     expect(find.text('오르막'), findsOneWidget);
     expect(find.text('오르멱'), findsOneWidget);
