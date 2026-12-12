@@ -15,6 +15,7 @@ import '/src/core/campaign_runtime_io.dart';
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/kr_correction_paths.dart';
 import '/src/core/kr_correction_runtimes_io.dart';
+import '/src/core/kr_raw_preview_feed.dart';
 import '/src/core/numeric_runtime_io.dart';
 import '/src/core/green_skill_runtime_io.dart';
 import '/src/core/path_entity.dart';
@@ -143,13 +144,18 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
     if (!isKoreanFactorApp) return const CampaignQueueState();
     final paths = ref.watch(pathInfoLoader).unwrapPrevious().asData?.value;
     if (paths == null) return const CampaignQueueState();
-    final work = _Work(
+    final rawFeed = ref.read(krRawPreviewFeedProvider.notifier);
+    late final _Work work;
+    work = _Work(
       paths,
       ref.read(longReadRegistryProvider.notifier),
       ref.watch(campaignRuntimeFactoryProvider),
       ref.watch(numericRuntimeFactoryProvider),
       ref.watch(greenSkillRuntimeFactoryProvider),
-      (next) => state = next,
+      (next) {
+        state = next;
+        rawFeed.publish(work.rawPreview);
+      },
       () => ref.read(krCapturePriorityProvider),
       () => ref.read(krCapturePriorityProvider.notifier).session,
     );
@@ -157,6 +163,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
     ref.onDispose(() {
       work.close();
       _work = null;
+      scheduleMicrotask(() => rawFeed.clear(work.rawPreview));
     });
     void track(String shelf, AsyncValue<List<CharaDetailRecord>>? before, AsyncValue<List<CharaDetailRecord>> after) {
       work.updateShelf(shelf, after.unwrapPrevious().asData?.value ?? const []);
@@ -231,6 +238,21 @@ class _Work {
   }
 
   File get _journal => File(_layout.queuePath);
+  KrRawPreviewCapture? rawPreview(RecordSource source, CharaDetailRecord record, String directory) {
+    final key = '${source.name}/${record.id}';
+    if (_closed || !identical(_rows[key], record) || !p.equals(_capture(key), directory)) return null;
+    final entry = _entries[key];
+    if (entry == null || !entry.knownKr) return null;
+    return KrRawPreviewCapture(
+      numeric: entry.numeric.projection?.raw,
+      campaign: entry.projection?.raw,
+      numericStatus: entry.numeric.status,
+      campaignStatus: entry.status,
+      greenStatus: entry.greenSkill.status,
+      greenVerified: entry.greenSkill.projection != null,
+    );
+  }
+
   KrCorrectionRuntimes get _runtimes => KrCorrectionRuntimes(_layout, _config);
 
   Future<void> _serial(Future<void> Function() action) {

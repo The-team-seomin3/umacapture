@@ -324,6 +324,7 @@ class CampaignRuntime {
       },
       scenarioLabels: (labels['scenario.name'] as List).cast<String>(),
       scenarioAliases: aliases,
+      rawImageDigest: origin['campaign.png'],
     );
     final derivedFile = File(p.join(output, 'record-kr-campaign.json'));
     List<int>? currentDerived;

@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:collection/collection.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -6,12 +9,17 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderOrFamily;
 
+import '/src/chara_detail/chara_detail_record.dart';
+import '/src/chara_detail/kr_raw_evidence.dart';
 import '/src/chara_detail/spec/base.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/path_entity.dart';
+import '/src/core/app_variant.dart';
+import '/src/core/kr_raw_preview_feed.dart';
 import '/src/core/utils.dart';
 import '/src/gui/common.dart';
+import '/src/gui/chara_detail/kr_raw_preview.dart';
 import '/src/gui/record_image.dart';
 
 part 'preview_dialog.mapper.dart';
@@ -236,6 +244,68 @@ final previewImagePathsProvider = FutureProvider.autoDispose.family<PreviewImage
   return PreviewImagePaths.load(DirectoryPath(path));
 });
 
+class _KrPreviewImage {
+  _KrPreviewImage(this.bytes) : digest = sha256.convert(bytes).toString();
+  final Uint8List bytes;
+  final String digest;
+
+  bool matchesSize(int width, int height) {
+    if (bytes.length < 24 ||
+        !const ListEquality<int>().equals(bytes.sublist(0, 8), const [137, 80, 78, 71, 13, 10, 26, 10])) {
+      return false;
+    }
+    final data = ByteData.sublistView(bytes);
+    return data.getUint32(16) == width && data.getUint32(20) == height;
+  }
+}
+
+/// These snapshots replace the corresponding image reads for the KR grid
+/// dialog in every mode. A mode switch never reopens an image or a report.
+final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImage, _KrPreviewImage>, String>((
+  ref,
+  path,
+) async {
+  final paths = await ref.watch(previewImagePathsProvider(path).future);
+  final result = <KrRawImage, _KrPreviewImage>{};
+  await Future.wait([
+    for (final (tab, mode) in [
+      (KrRawImage.skill, CharaDetailRecordImageMode.skillPlain),
+      (KrRawImage.campaign, CharaDetailRecordImageMode.campaignPlain),
+    ])
+      if (paths.forMode(mode) case final file?)
+        () async {
+          try {
+            result[tab] = _KrPreviewImage(await file.readAsBytes());
+          } on Exception {
+            // The viewer uses the ordinary missing-image placeholder.
+          }
+        }(),
+  ]);
+  return result;
+});
+
+KrRawPreviewCapture? _matchRawImages(KrRawPreviewCapture? raw, Map<KrRawImage, _KrPreviewImage>? images) {
+  if (raw == null) return null;
+  (KrRawEvidence?, String) match(KrRawEvidence? evidence, String status) {
+    if (evidence == null) return (null, status);
+    if (images == null) return (null, 'checking');
+    final image = images[evidence.image];
+    if (image == null) return (null, 'image_unavailable');
+    return image.digest == evidence.imageSha256 ? (evidence, status) : (null, 'source_changed');
+  }
+
+  final (numeric, numericStatus) = match(raw.numeric, raw.numericStatus);
+  final (campaign, campaignStatus) = match(raw.campaign, raw.campaignStatus);
+  return KrRawPreviewCapture(
+    numeric: numeric,
+    campaign: campaign,
+    numericStatus: numericStatus,
+    campaignStatus: campaignStatus,
+    greenStatus: raw.greenStatus,
+    greenVerified: raw.greenVerified,
+  );
+}
+
 /// Every provider above that reads a record's files, keyed by the record directory's path.
 ///
 /// **The list a write drops when it replaces a record's files** (`record_write_effects.dart`): each
@@ -247,9 +317,10 @@ final List<({ProviderOrFamily family, ProviderOrFamily Function(String recordDir
   (family: predictionContainerProvider, at: predictionContainerProvider.call),
   (family: predictionAvailableProvider, at: predictionAvailableProvider.call),
   (family: previewImagePathsProvider, at: previewImagePathsProvider.call),
+  (family: _krPreviewImagesProvider, at: _krPreviewImagesProvider.call),
 ];
 
-class ImageViewer extends ConsumerStatefulWidget {
+class _ImageViewer extends ConsumerStatefulWidget {
   final DirectoryPath recordDir;
   final ImageSizeContainer imageSize;
   final PreviewImagePaths imagePaths;
@@ -259,8 +330,10 @@ class ImageViewer extends ConsumerStatefulWidget {
   final double initialScale;
   final double maxScale;
   final PredictionContainer? prediction;
+  final Map<KrRawImage, _KrPreviewImage>? krImages;
+  final KrRawPreviewCapture? krRaw;
 
-  const ImageViewer({
+  const _ImageViewer({
     super.key,
     required this.recordDir,
     required this.imageSize,
@@ -271,15 +344,23 @@ class ImageViewer extends ConsumerStatefulWidget {
     required this.initialScale,
     required this.maxScale,
     required this.prediction,
+    this.krImages,
+    this.krRaw,
   });
 
   @override
-  ConsumerState<ImageViewer> createState() => _ImageViewerState();
+  ConsumerState<_ImageViewer> createState() => _ImageViewerState();
 }
 
-class _ImageViewerState extends ConsumerState<ImageViewer> {
-  Widget predictionTabOverlay(FilePath? imagePath, ImageSizeInfo sizeInfo, List<PredictionData>? predictions) {
-    final labelMap = ref.watch(labelMapProvider);
+class _ImageViewerState extends ConsumerState<_ImageViewer> {
+  Widget predictionTabOverlay(
+    FilePath? imagePath,
+    ImageSizeInfo sizeInfo,
+    List<PredictionData>? predictions, {
+    KrRawImage? tab,
+    KrRawEvidence? raw,
+  }) {
+    final labelMap = predictions == null || predictions.isEmpty ? null : ref.watch(labelMapProvider);
     final cs = Theme.of(context).colorScheme;
     final textStyle = TextStyle(color: cs.onSurface, backgroundColor: cs.surface.withValues(alpha: 0.5), fontSize: 9);
     // Archived records may carry no image for this tab, or the file may be
@@ -295,15 +376,35 @@ class _ImageViewerState extends ConsumerState<ImageViewer> {
     if (imagePath == null) {
       return placeholder();
     }
+    final w = sizeInfo.intersection.width;
+    final h = sizeInfo.intersection.height;
+    final useSnapshot = tab != null && widget.krImages != null;
+    final snapshot = useSnapshot ? widget.krImages![tab] : null;
+    final markers = snapshot != null && snapshot.matchesSize(w, h)
+        ? krRawMarkers(raw, snapshot.digest, w, h)
+        : const <Widget>[];
     return Stack(
       children: [
-        RecordImage(
-          imagePath,
-          width: sizeInfo.intersection.width.toDouble(),
-          height: sizeInfo.intersection.height.toDouble(),
-          fit: BoxFit.none,
-          errorBuilder: (context, error, stackTrace) => placeholder(),
-        ),
+        if (snapshot != null)
+          Image.memory(
+            snapshot.bytes,
+            width: w.toDouble(),
+            height: h.toDouble(),
+            fit: BoxFit.none,
+            errorBuilder: (_, _, _) => placeholder(),
+            frameBuilder: (_, child, frame, _) =>
+                frame == null || markers.isEmpty ? child : Stack(children: [child, ...markers]),
+          )
+        else if (useSnapshot)
+          placeholder()
+        else
+          RecordImage(
+            imagePath,
+            width: sizeInfo.intersection.width.toDouble(),
+            height: sizeInfo.intersection.height.toDouble(),
+            fit: BoxFit.none,
+            errorBuilder: (context, error, stackTrace) => placeholder(),
+          ),
         ...(predictions ?? []).map((PredictionData data) {
           return Positioned(
             left: data.rect.topLeft.x.toDouble(),
@@ -322,7 +423,7 @@ class _ImageViewerState extends ConsumerState<ImageViewer> {
                 ),
                 SizedBox(
                   width: data.rect.width.toDouble() + (sizeInfo.intersection.width * 0.04),
-                  child: Text(data.toFormatString(labelMap), style: textStyle.copyWith(color: data.getColor())),
+                  child: Text(data.toFormatString(labelMap!), style: textStyle.copyWith(color: data.getColor())),
                 ),
               ],
             ),
@@ -350,6 +451,8 @@ class _ImageViewerState extends ConsumerState<ImageViewer> {
             !widget.overlay
                 ? null
                 : [...(widget.prediction?.statusHeader ?? []), ...(widget.prediction?.skillTab ?? [])],
+            tab: KrRawImage.skill,
+            raw: widget.krRaw?.numeric,
           ),
           predictionTabOverlay(
             widget.imagePaths.forMode(CharaDetailRecordImageMode.factorPlain),
@@ -360,6 +463,8 @@ class _ImageViewerState extends ConsumerState<ImageViewer> {
             widget.imagePaths.forMode(CharaDetailRecordImageMode.campaignPlain),
             widget.imageSize.campaign,
             !widget.overlay ? null : widget.prediction?.campaignTab,
+            tab: KrRawImage.campaign,
+            raw: widget.krRaw?.campaign,
           ),
         ],
       ),
@@ -379,6 +484,8 @@ class _PreviewContent extends StatelessWidget {
   final PreviewImagePaths imagePaths;
   final PredictionContainer? prediction;
   final bool overlay;
+  final Map<KrRawImage, _KrPreviewImage>? krImages;
+  final KrRawPreviewCapture? krRaw;
 
   const _PreviewContent({
     required this.recordDir,
@@ -386,6 +493,8 @@ class _PreviewContent extends StatelessWidget {
     required this.imagePaths,
     required this.prediction,
     required this.overlay,
+    this.krImages,
+    this.krRaw,
   });
 
   @override
@@ -417,7 +526,7 @@ class _PreviewContent extends StatelessWidget {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final scale = constraints.maxWidth / imageWidth;
-        return ImageViewer(
+        return _ImageViewer(
           recordDir: recordDir,
           imageSize: imageSize,
           imagePaths: imagePaths,
@@ -427,6 +536,8 @@ class _PreviewContent extends StatelessWidget {
           initialScale: scale,
           maxScale: scale * 3,
           prediction: prediction,
+          krImages: krImages,
+          krRaw: krRaw,
         );
       },
     );
@@ -436,6 +547,8 @@ class _PreviewContent extends StatelessWidget {
 class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
   final List<DirectoryPath> recordDirs;
   final int initialIdx;
+  final List<CharaDetailRecord>? gridRecords;
+  final RecordSource? gridSource;
 
   /// Whether this preview was opened on top of other dialogs rather than in place of them.
   ///
@@ -443,13 +556,33 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
   /// the preview and leaves the dialogs underneath where they were.
   final bool over;
 
-  const CharaDetailPreviewDialog({super.key, required this.recordDirs, required this.initialIdx, this.over = false});
+  const CharaDetailPreviewDialog({
+    super.key,
+    required this.recordDirs,
+    required this.initialIdx,
+    this.over = false,
+    this.gridRecords,
+    this.gridSource,
+  });
 
   /// Shows the preview in place of every open dialog, or, with [over], on top of them.
-  static void show(RefBase ref, List<DirectoryPath> recordDirs, int initialIdx, {bool over = false}) {
+  static void show(
+    RefBase ref,
+    List<DirectoryPath> recordDirs,
+    int initialIdx, {
+    bool over = false,
+    List<CharaDetailRecord>? gridRecords,
+    RecordSource? gridSource,
+  }) {
     CardDialog.show(
       ref,
-      (_) => CharaDetailPreviewDialog(recordDirs: recordDirs, initialIdx: initialIdx, over: over),
+      (_) => CharaDetailPreviewDialog(
+        recordDirs: recordDirs,
+        initialIdx: initialIdx,
+        over: over,
+        gridRecords: gridRecords,
+        gridSource: gridSource,
+      ),
       over: over,
     );
   }
@@ -458,13 +591,23 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
   ConsumerState<ConsumerStatefulWidget> createState() => _CharaDetailPreviewDialogState();
 }
 
+enum _PreviewMode { image, jp, kr }
+
 class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDialog> {
-  bool overlay = false;
+  _PreviewMode mode = _PreviewMode.image;
+  void toggle(_PreviewMode next) => setState(() => mode = mode == next ? _PreviewMode.image : next);
   late int currentIdx = widget.initialIdx;
 
   @override
   Widget build(BuildContext context) {
     final recordDir = widget.recordDirs[currentIdx];
+    final record = widget.gridRecords?.elementAtOrNull(currentIdx);
+    final hasKr = isKoreanFactorApp && widget.gridSource != null && record != null && !record.isFriend;
+    final showKr = hasKr && mode == _PreviewMode.kr;
+    final krImages = hasKr ? ref.watch(_krPreviewImagesProvider(recordDir.path)).unwrapPrevious().asData?.value : null;
+    final raw = showKr
+        ? _matchRawImages(ref.watch(krRawPreviewFeedProvider)(widget.gridSource!, record, recordDir.path), krImages)
+        : null;
     // Watch the memoized disk loads here in the build phase (not inside the
     // LayoutBuilder below, which runs during layout): re-running on resize /
     // overlay toggle reuses the cached value, so only navigating to another record
@@ -478,13 +621,103 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
     // records, but keep the user's `overlay` preference so it re-applies when
     // navigating back to a record that still has predictions.
     final predictionAvailable = ref.watch(predictionAvailableProvider(recordDir.path)).value ?? false;
-    final effectiveOverlay = overlay && predictionAvailable;
+    final effectiveOverlay = mode == _PreviewMode.jp && predictionAvailable;
     final prediction = effectiveOverlay ? ref.watch(predictionContainerProvider(recordDir.path)).value : null;
     // Distinguish "still loading" from "loaded but missing/corrupt": the loaders
     // catch their own errors and resolve to null, so a null value past the load
     // frame is a genuine no-data case handled by _PreviewContent.
     final loading = imageSizeAsync.isLoading || imagePathsAsync.isLoading;
     final imagePaths = imagePathsAsync.value ?? const PreviewImagePaths();
+    final selectedSourceStyle = OutlinedButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+    );
+    final controls = <Widget>[
+      if (predictionAvailable || hasKr)
+        Tooltip(
+          message: "$tr_preview.dialog.visualize_prediction.$effectiveOverlay.tooltip".tr(),
+          child: OutlinedButton.icon(
+            icon: Icon(effectiveOverlay ? Symbols.subtitles_off_rounded : Symbols.subtitles_rounded),
+            label: Text(hasKr ? "JP 인식 결과" : "$tr_preview.dialog.visualize_prediction.$effectiveOverlay.label".tr()),
+            style: hasKr && effectiveOverlay ? selectedSourceStyle : null,
+            onPressed: predictionAvailable ? () => toggle(_PreviewMode.jp) : null,
+          ),
+        ),
+      if (hasKr)
+        OutlinedButton.icon(
+          icon: const Icon(Symbols.subtitles_rounded),
+          label: const Text('KR 인식 결과'),
+          style: showKr ? selectedSourceStyle : null,
+          onPressed: () => toggle(_PreviewMode.kr),
+        ),
+      if (effectiveOverlay) ...[
+        const SizedBox(width: 8),
+        Tooltip(
+          message: "$tr_preview.dialog.report_button.tooltip".tr(),
+          child: OutlinedButton.icon(
+            icon: const Icon(Symbols.report_rounded),
+            label: Text(
+              "$tr_preview.dialog.report_button.label".tr(),
+              style: const TextStyle(decoration: TextDecoration.lineThrough),
+            ),
+            onPressed: null,
+          ),
+        ),
+      ],
+      if (!hasKr) const Spacer(),
+      // A sentence goes to [Disabled] too, not only to the inner [Tooltip]: `Disabled` wraps
+      // its child in an `IgnorePointer`, which refuses hover as well as taps, so a `Tooltip`
+      // inside it says nothing for exactly as long as the button is unavailable. Both are
+      // needed -- `Disabled` mounts its own only while disabled, the inner one covers the
+      // offered state.
+      //
+      // THE TWO SENTENCES ARE DIFFERENT, and that is the point of handing them separately.
+      // The inner one names the action; the outer one names the reason there is no action,
+      // because promising "shows the trainee one row above" to a button that cannot move is
+      // announcing something that will not happen. Same split as
+      // `report_import_dialog._stepButton`'s `tooltip` / `disabled_tooltip`.
+      Disabled(
+        disabled: currentIdx == 0,
+        tooltip: "$tr_preview.dialog.up_button.disabled_tooltip".tr(),
+        child: Tooltip(
+          message: "$tr_preview.dialog.up_button.tooltip".tr(),
+          child: OutlinedButton(
+            child: const Icon(Symbols.arrow_upward_rounded),
+            onPressed: () {
+              setState(() {
+                currentIdx = Math.clamp(0, currentIdx - 1, widget.recordDirs.length - 1);
+              });
+            },
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Disabled(
+        disabled: currentIdx == widget.recordDirs.length - 1,
+        tooltip: "$tr_preview.dialog.down_button.disabled_tooltip".tr(),
+        child: Tooltip(
+          message: "$tr_preview.dialog.down_button.tooltip".tr(),
+          child: OutlinedButton(
+            child: const Icon(Symbols.arrow_downward_rounded),
+            onPressed: () {
+              setState(() {
+                currentIdx = Math.clamp(0, currentIdx + 1, widget.recordDirs.length - 1);
+              });
+            },
+          ),
+        ),
+      ),
+      if (!hasKr) const VerticalDivider(width: 20, indent: 8, endIndent: 8),
+      Tooltip(
+        message: "$tr_preview.dialog.close_button.tooltip".tr(),
+        child: FilledButton.icon(
+          icon: const Icon(Symbols.close_rounded),
+          label: Text("$tr_preview.dialog.close_button.label".tr()),
+          onPressed: () {
+            CardDialog.dismiss(ref.base);
+          },
+        ),
+      ),
+    ];
     return CardDialog(
       dialogTitle: "$tr_preview.dialog.title".tr(),
       closeButtonTooltip: "$tr_preview.dialog.close_button.tooltip".tr(),
@@ -496,106 +729,38 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
           },
           child: Padding(
             padding: const EdgeInsets.all(2),
-            child: loading
-                ? const Center(child: CircularProgressIndicator())
-                : _PreviewContent(
-                    recordDir: recordDir,
-                    imageSize: imageSizeAsync.value,
-                    imagePaths: imagePaths,
-                    prediction: prediction,
-                    overlay: effectiveOverlay,
+            child: Column(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: loading
+                      ? const Center(child: CircularProgressIndicator())
+                      : _PreviewContent(
+                          recordDir: recordDir,
+                          imageSize: imageSizeAsync.value,
+                          imagePaths: imagePaths,
+                          prediction: prediction,
+                          overlay: effectiveOverlay,
+                          krImages: hasKr ? krImages ?? const {} : null,
+                          krRaw: raw,
+                        ),
+                ),
+                if (showKr) ...[
+                  const Divider(height: 8),
+                  Expanded(
+                    child: KrRawPreviewList(capture: raw, supported: !record.isInheritanceOnly),
                   ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
-      bottom: IntrinsicHeight(
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            if (predictionAvailable)
-              Tooltip(
-                message: "$tr_preview.dialog.visualize_prediction.$effectiveOverlay.tooltip".tr(),
-                child: OutlinedButton.icon(
-                  icon: Icon(effectiveOverlay ? Symbols.subtitles_off_rounded : Symbols.subtitles_rounded),
-                  label: Text("$tr_preview.dialog.visualize_prediction.$effectiveOverlay.label".tr()),
-                  onPressed: () {
-                    setState(() {
-                      overlay = !overlay;
-                    });
-                  },
-                ),
-              ),
-            if (effectiveOverlay) ...[
-              const SizedBox(width: 8),
-              Tooltip(
-                message: "$tr_preview.dialog.report_button.tooltip".tr(),
-                child: OutlinedButton.icon(
-                  icon: const Icon(Symbols.report_rounded),
-                  label: Text(
-                    "$tr_preview.dialog.report_button.label".tr(),
-                    style: const TextStyle(decoration: TextDecoration.lineThrough),
-                  ),
-                  onPressed: null,
-                ),
-              ),
-            ],
-            const Spacer(),
-            // A sentence goes to [Disabled] too, not only to the inner [Tooltip]: `Disabled` wraps
-            // its child in an `IgnorePointer`, which refuses hover as well as taps, so a `Tooltip`
-            // inside it says nothing for exactly as long as the button is unavailable. Both are
-            // needed -- `Disabled` mounts its own only while disabled, the inner one covers the
-            // offered state.
-            //
-            // THE TWO SENTENCES ARE DIFFERENT, and that is the point of handing them separately.
-            // The inner one names the action; the outer one names the reason there is no action,
-            // because promising "shows the trainee one row above" to a button that cannot move is
-            // announcing something that will not happen. Same split as
-            // `report_import_dialog._stepButton`'s `tooltip` / `disabled_tooltip`.
-            Disabled(
-              disabled: currentIdx == 0,
-              tooltip: "$tr_preview.dialog.up_button.disabled_tooltip".tr(),
-              child: Tooltip(
-                message: "$tr_preview.dialog.up_button.tooltip".tr(),
-                child: OutlinedButton(
-                  child: const Icon(Symbols.arrow_upward_rounded),
-                  onPressed: () {
-                    setState(() {
-                      currentIdx = Math.clamp(0, currentIdx - 1, widget.recordDirs.length - 1);
-                    });
-                  },
-                ),
-              ),
+      bottom: hasKr
+          ? Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: controls)
+          : IntrinsicHeight(
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: controls),
             ),
-            const SizedBox(width: 8),
-            Disabled(
-              disabled: currentIdx == widget.recordDirs.length - 1,
-              tooltip: "$tr_preview.dialog.down_button.disabled_tooltip".tr(),
-              child: Tooltip(
-                message: "$tr_preview.dialog.down_button.tooltip".tr(),
-                child: OutlinedButton(
-                  child: const Icon(Symbols.arrow_downward_rounded),
-                  onPressed: () {
-                    setState(() {
-                      currentIdx = Math.clamp(0, currentIdx + 1, widget.recordDirs.length - 1);
-                    });
-                  },
-                ),
-              ),
-            ),
-            const VerticalDivider(width: 20, indent: 8, endIndent: 8),
-            Tooltip(
-              message: "$tr_preview.dialog.close_button.tooltip".tr(),
-              child: FilledButton.icon(
-                icon: const Icon(Symbols.close_rounded),
-                label: Text("$tr_preview.dialog.close_button.label".tr()),
-                onPressed: () {
-                  CardDialog.dismiss(ref.base);
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

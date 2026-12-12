@@ -143,6 +143,30 @@ positions does not pass the preset. The all-skills column also displays verified
 green names. Custom native-ID selections and exports use the saved native
 skills. Numeric and campaign correction can finish independently.
 
+## Inspect saved OCR in the Hall of Fame
+
+Double-click an owned trainee in **전당 입성 관리** to open **미리 보기**.
+The dialog opens on the original images. Choose **JP 인식 결과** or the adjacent
+**KR 인식 결과**. Select the active button again to return to the original view.
+The JP view keeps the native labels and confidence. The KR view shows saved raw
+text, including misreads, and labels later readings separately. It places a
+reading on the original image when the report binds that exact image and the
+saved coordinates fit. Use the labeled list for readings without reliable
+placement. Scores appear only beside the reading that has a stored score.
+
+- **KR 미지원** means the reader does not cover the field for this record.
+- **KR 결과 없음** means matching raw evidence is unavailable, for example
+  while a result is being checked, when stored inputs have changed, or when
+  the reader did not save raw text.
+- **KR 판독 실패** means the saved result records an unresolved field. Any
+  retained text is still shown. An unresolved match or validation can have
+  readable text.
+
+Number and race readings currently have no stored per-reading scores.
+Green skill reports retain verified identities without original name readings.
+External factor diagnostics do not have a verified link to this dialog's
+capture. Opening the preview and switching modes only displays existing evidence.
+
 ## Prepare newly captured KR records
 
 1. Complete the usual three-tab capture in the KR app. Wait for the saved

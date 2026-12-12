@@ -1,0 +1,283 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
+import 'package:umacapture/src/chara_detail/kr_raw_evidence.dart';
+import 'package:umacapture/src/chara_detail/spec/loader.dart';
+import 'package:umacapture/src/chara_detail/storage.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/kr_raw_preview_feed.dart';
+import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/path_entity.dart';
+import 'package:umacapture/src/gui/chara_detail/kr_raw_preview.dart';
+import 'package:umacapture/src/gui/chara_detail/preview_dialog.dart' as preview;
+import 'package:umacapture/src/gui/common.dart';
+
+import 'support/localization.dart';
+import 'support/records.dart';
+import 'support/riverpod.dart';
+
+const _png =
+    'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAR0lEQVR4nO3PMQ0AMAzAsPJHNlgFscOqFCNI5h03OuBXA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA9oClD9xWm2fUAYAAAAASUVORK5CYII=';
+
+preview.Rect _rect(int x, int y, int w, int h) {
+  final anchor = preview.Anchor('left', 'top');
+  return preview.Rect(preview.Point(x, y, anchor), preview.Point(x + w, y + h, anchor));
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  // Local image reads complete on the real event loop.
+  for (var i = 0; i < 25; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(initializeMappers);
+  setUp(() => loadAppTranslations(locale: Locale(isKoreanFactorApp ? 'ko' : 'ja')));
+
+  test('saved evidence keeps raw order and exact scores; missing and malformed readings do not supply values', () {
+    final original = {
+      'fields': {
+        for (final key in krCampaignKeys)
+          key: {
+            'status': key == 'trained_date' ? 'unresolved' : 'resolved',
+            'value': 777,
+            'evidence': [
+              {'role': 'label', 'text': 'LAT!'},
+              {
+                'role': 'value',
+                'text': ' 0,잡! ',
+                'score': 0.625,
+                'rect': [2, 4, 12, 18],
+              },
+              {
+                'role': 'value',
+                'text': '',
+                'score': 0.0,
+                'rect': [3, 20, 13, 26],
+              },
+              {
+                'role': 'value',
+                'text': {'bad': 'text'},
+                'score': 1,
+              },
+            ],
+          },
+      },
+      'races': [
+        {
+          'status': 'unresolved',
+          'ocr_title': '벗꽃상?',
+          'ocr_title_retry': '버꽃상',
+          'ocr_badge': 'Gl',
+          'name_ko': 'canonical',
+        },
+      ],
+    };
+    final report = krCampaignEvidence(original, 'campaign-digest');
+    final fans = report.fields.first;
+    expect(fans.readings.map((r) => r.text), ['LAT!', ' 0,잡! ', '']);
+    expect(fans.readings.map((r) => r.score), [null, 0.625, null]);
+    expect(fans.readings[1].rect, (left: 2, top: 4, right: 12, bottom: 18));
+    expect(fans.reason, 'invalid_text');
+    expect(report.fields.singleWhere((f) => f.key == 'trained_date').state, KrRawState.failed);
+    final race = report.fields.singleWhere((f) => f.key == 'race_title');
+    expect(race.state, KrRawState.failed);
+    expect(race.readings.map((r) => r.text), ['벗꽃상?', '버꽃상']);
+    expect(race.readings.last.role, 'retry');
+    expect(race.readings.every((r) => r.rect == null && r.score == null), isTrue);
+
+    final ordered = {
+      'status_header': [
+        for (final (i, _) in krNumericKeys.indexed)
+          {
+            'model': i == 0 ? 'evaluation_value' : 'status_value',
+            'rect': {
+              'top_left': {'x': i, 'y': 2},
+              'bottom_right': {'x': i + 4, 'y': 9},
+            },
+          },
+      ],
+    };
+    final numeric = krNumericEvidence(
+      {
+        for (final key in krNumericKeys)
+          key: {
+            'status': 'unresolved',
+            'value': null,
+            'native': 42,
+            'readings': ['0', ' O,? '],
+          },
+      },
+      'skill-digest',
+      krNumericRects(ordered),
+    );
+    expect(numeric.fields.first.readings.map((r) => r.text), ['0', ' O,? ']);
+    expect(numeric.fields.first.readings.first.rect, (left: 0, top: 2, right: 4, bottom: 9));
+    expect(numeric.fields.first.readings.last.rect, isNull);
+    expect(numeric.fields.first.readings.every((r) => r.score == null), isTrue);
+    expect(krRawMarkers(report, 'wrong-image', 64, 40), isEmpty);
+    expect(krRawMarkers(report, 'campaign-digest', 8, 8), isEmpty);
+    expect(krRawMarkers(report, 'campaign-digest', 64, 40), hasLength(4));
+  });
+
+  testWidgets('preview changes source, shows pending evidence when it arrives, and never carries it to another row', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(Size(isKoreanFactorApp ? 545 : 900, 710));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final dir = Directory.systemTemp.createTempSync('raw-preview-fixture');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final bytes = base64Decode(_png);
+    final path = File('${dir.path}/sample.png')..writeAsBytesSync(bytes);
+    final a = makeRecord(id: 'reused-id', card: 1, evaluationValue: 99999);
+    final b = makeRecord(id: 'reused-id', card: 2);
+    final aDir = DirectoryPath('${dir.path}/active/a');
+    final bDir = DirectoryPath('${dir.path}/archive/b');
+    final size = preview.ImageSizeInfo(_rect(0, 0, 64, 40));
+    final container = ProviderContainer(
+      overrides: [
+        preview.imageSizeContainerProvider.overrideWith(
+          (ref, key) async => preview.ImageSizeContainer(skill: size, factor: size, campaign: size),
+        ),
+        preview.previewImagePathsProvider.overrideWith(
+          (ref, key) async => preview.PreviewImagePaths(skill: FilePath(path.path)),
+        ),
+        preview.predictionAvailableProvider.overrideWith((ref, key) async => key == aDir.path),
+        preview.predictionContainerProvider.overrideWith(
+          (ref, key) async => preview.PredictionContainer(
+            [preview.PredictionData('evaluation_value', _rect(1, 2, 20, 8), preview.Prediction(0.75, 'JP original'))],
+            [],
+            [],
+            [],
+          ),
+        ),
+        labelMapProvider.overrideWithValue({}),
+      ],
+    );
+    await pumpWithContainer(
+      tester,
+      container,
+      MaterialApp(
+        home: Scaffold(
+          body: preview.CharaDetailPreviewDialog(
+            recordDirs: [aDir, bDir],
+            initialIdx: 0,
+            gridSource: RecordSource.active,
+            gridRecords: [a, b],
+          ),
+        ),
+      ),
+    );
+    await _settle(tester);
+    final kr = find.text('KR 인식 결과');
+    final jpTitle = isKoreanFactorApp
+        ? 'JP 인식 결과'
+        : appSentenceAt('pages.chara_detail.preview.dialog.visualize_prediction.false.label');
+    final jp = find.text(jpTitle);
+    expect(jp, findsOneWidget);
+    expect(find.byType(KrRawPreviewList), findsNothing);
+    await tester.tap(jp);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsOneWidget);
+    if (!isKoreanFactorApp) {
+      expect(kr, findsNothing);
+      return;
+    }
+
+    final zoom = tester.state(find.byType(WheelZoomViewer));
+    await tester.tap(kr);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsNothing);
+    expect(find.byType(KrRawPreviewList), findsOneWidget);
+    expect(find.textContaining('KR 결과 없음'), findsWidgets);
+    final check = container.read(krRawPreviewFeedProvider.notifier);
+    check.publish((source, record, directory) {
+      if (source != RecordSource.active || !identical(record, a) || directory != aDir.path) return null;
+      return KrRawPreviewCapture(
+        numeric: KrRawEvidence(KrRawImage.skill, sha256.convert(bytes).toString(), [
+          const KrRawField(
+            'evaluation_value',
+            KrRawState.failed,
+            readings: [
+              KrRawReading('0,오류!', rect: (left: 1, top: 2, right: 22, bottom: 14)),
+              KrRawReading('retry?'),
+            ],
+          ),
+        ]),
+        numericStatus: 'partial',
+        campaignStatus: 'checking',
+        greenStatus: 'current',
+        greenVerified: true,
+      );
+    });
+    await _settle(tester);
+    expect(find.textContaining('KR 판독 실패'), findsOneWidget);
+    expect(find.text('0,오류!'), findsWidgets);
+    expect(find.text('retry?'), findsOneWidget);
+    expect(find.text('99999'), findsNothing);
+    expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
+    expect(find.ancestor(of: find.text('0,오류!'), matching: find.byType(Positioned)), findsWidgets);
+    await tester.tap(find.byIcon(Symbols.arrow_downward_rounded));
+    await _settle(tester);
+    expect(find.text('0,오류!'), findsNothing);
+    expect(find.textContaining('KR 결과 없음'), findsWidgets);
+    expect(
+      tester.widget<OutlinedButton>(find.ancestor(of: jp, matching: find.byType(OutlinedButton))).onPressed,
+      isNull,
+    );
+    await tester.tap(find.byIcon(Symbols.arrow_upward_rounded));
+    await _settle(tester);
+    expect(find.text('0,오류!'), findsWidgets);
+    path.writeAsBytesSync([...bytes, 0]);
+    for (final reader in preview.recordPreviewReaders) {
+      container.invalidate(reader.at(aDir.path));
+    }
+    await _settle(tester);
+    expect(find.text('0,오류!'), findsNothing);
+    expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsWidgets);
+    await tester.tap(kr);
+    await _settle(tester);
+    expect(find.byType(KrRawPreviewList), findsNothing);
+  });
+
+  testWidgets('lists unsupported fields and distinguishes retained scores from empty and missing readings', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: KrRawPreviewList(
+            capture: KrRawPreviewCapture(
+              numeric: KrRawEvidence(KrRawImage.skill, 'digest', [
+                KrRawField(
+                  'evaluation_value',
+                  KrRawState.reading,
+                  readings: [KrRawReading('0', score: 0.0), KrRawReading('')],
+                ),
+              ]),
+              campaign: KrRawEvidence(KrRawImage.campaign, 'digest', []),
+              numericStatus: 'current',
+              campaignStatus: 'current',
+              greenStatus: 'current',
+              greenVerified: true,
+            ),
+            supported: true,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('0'), findsOneWidget);
+    expect(find.textContaining('점수 0.0'), findsOneWidget);
+    expect(find.text('빈 판독'), findsOneWidget);
+    expect(find.text('이 보고서는 OCR 원문을 보존하지 않습니다'), findsOneWidget);
+    expect(find.text('레이스 작전 · KR 미지원'), findsOneWidget);
+  });
+}

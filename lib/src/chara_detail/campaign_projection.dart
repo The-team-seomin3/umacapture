@@ -1,3 +1,5 @@
+import 'kr_raw_evidence.dart';
+
 /// Only the display fields that can be proved by a bound campaign-reader receipt.
 /// An absent projection belongs to the native record; a pending projection has no verified values.
 class CampaignProjection {
@@ -7,6 +9,7 @@ class CampaignProjection {
   final String? scenarioLabel;
   final DateTime? trainedDate;
   final int? g1Wins;
+  final KrRawEvidence? raw;
   final List<int?> _g1WinningTitles;
   final Set<int> _g1Sids;
 
@@ -17,6 +20,7 @@ class CampaignProjection {
       scenarioLabel = null,
       trainedDate = null,
       g1Wins = null,
+      raw = null,
       _g1WinningTitles = const [],
       _g1Sids = const {};
 
@@ -29,6 +33,7 @@ class CampaignProjection {
     this.g1Wins,
     this._g1WinningTitles,
     this._g1Sids,
+    this.raw,
   );
 
   /// The caller verifies file identity/digests and passes references from those same inputs.
@@ -39,6 +44,7 @@ class CampaignProjection {
     required Set<int> g1Sids,
     required List<String> scenarioLabels,
     required Map<String, dynamic> scenarioAliases,
+    String? rawImageDigest,
   }) {
     if (report['schema_version'] is! int ||
         report['schema_version'] != 1 ||
@@ -148,6 +154,7 @@ class CampaignProjection {
       g1Wins,
       List.unmodifiable(winningTitles),
       Set.unmodifiable(g1Sids),
+      rawImageDigest == null ? null : krCampaignEvidence(report, rawImageDigest),
     );
   }
 

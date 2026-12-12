@@ -5,6 +5,7 @@ import 'package:collection/collection.dart';
 import 'package:path/path.dart' as p;
 
 import '/src/chara_detail/green_skill_projection.dart';
+import '/src/chara_detail/kr_raw_evidence.dart';
 import '/src/core/skill_image_runtime_io.dart';
 
 class GreenSkillRuntime extends SkillImageRuntime<GreenSkillProjection> {
@@ -52,7 +53,13 @@ class GreenSkillRuntime extends SkillImageRuntime<GreenSkillProjection> {
   ];
 
   @override
-  GreenSkillProjection parseReport(List<int> bytes, Map native, Map<String, String> binding, Object? exit) {
+  GreenSkillProjection parseReport(
+    List<int> bytes,
+    Map native,
+    Map<String, String> binding,
+    Object? exit, {
+    List<KrRawRect?>? numericRects,
+  }) {
     final report = jsonDecode(utf8.decode(bytes));
     final source = {
       for (final name in ['record.json', 'prediction.json', 'skill.png']) name: binding[name],

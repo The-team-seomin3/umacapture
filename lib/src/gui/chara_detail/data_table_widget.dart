@@ -398,7 +398,13 @@ class _CharaDetailDataTableWidgetState extends ConsumerState<_CharaDetailDataTab
             final records = stateManager.getSortedRecords().toList();
             final index = records.indexOf(record);
             final directories = records.map(dirOf).toList();
-            return CharaDetailPreviewDialog.show(ref.base, directories, index);
+            return CharaDetailPreviewDialog.show(
+              ref.base,
+              directories,
+              index,
+              gridRecords: records,
+              gridSource: source,
+            );
           },
           label: Text("$tr_chara_detail.context_menu.preview".tr(), style: style),
         ),
@@ -1238,7 +1244,13 @@ class _CharaDetailDataTableWidgetState extends ConsumerState<_CharaDetailDataTab
                               return;
                             }
                             final records = sorted.map((e) => recordDirOf(pathInfo, source, e)).toList();
-                            CharaDetailPreviewDialog.show(ref.base, records, index);
+                            CharaDetailPreviewDialog.show(
+                              ref.base,
+                              records,
+                              index,
+                              gridRecords: sorted,
+                              gridSource: source,
+                            );
                           }
                         } catch (error, stackTrace) {
                           logger.e(
