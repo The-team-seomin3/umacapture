@@ -36,6 +36,14 @@ Recognition modules, game names/data supplied by modules, external news/Markdown
 and license originals keep their upstream content. UI translation does not provide
 Korean game recognition or a Windows release package.
 
+## Hall of Fame strategy filters
+
+In KR Hall of Fame management, the metadata filter presets, strategy choices,
+filter summaries and cell text show 도주, 선행, 선입 and 추입 in slot order.
+A missing label outside those slots falls back to its raw
+index. Saved column names, CSV headers and values, sorting keys and script inputs
+retain their existing values.
+
 ## Strategy statistics coverage
 
 The strategy chart ([#23](https://github.com/The-team-seomin3/umacapture/issues/23))
