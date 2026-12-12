@@ -82,6 +82,15 @@ its original values remain visible. Sorting and filters use the same effective v
 as the displayed campaign columns. CSV for these four columns retains the native values,
 and native JSON/ZIP exports continue to use the original data.
 
+The **작전** column, strategy filters and **작전 채택률** use the first displayed race.
+For records in KR correction, the campaign reader compares the race text with the four
+Korean style names on the same image. A verified first race and matching race/win
+coverage are required. An unreadable first race stays **미확인** even if later races
+agree. Title completion and strategy evidence are independent. Before KR correction,
+a native value needs a matching first race. CSV and the derived record keep the saved
+strategy. After a reader update, refresh and process eligible existing captures as
+above. Old campaign receipts do not contain verified strategy evidence.
+
 The KR data root stores the local queue and bound results under `storage/kr_campaign/`.
 The reader keeps the original capture and its native record. A partial diagnostic can supply
 verified display fields; only a complete campaign result can produce a derived record.

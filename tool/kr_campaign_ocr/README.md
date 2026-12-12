@@ -19,3 +19,17 @@ The scenario reader uses versioned Korean titles or unique canonical title lines
 For a failed badge reading, the reader accepts the observed extra stroke on a green G3 badge, orange Pre-OP, or a leading bracket on orange OP only when one exact title entry corroborates the grade category. For a recognized G3 badge with no initial title match, it retries the title once without vertical padding. The diagnostic retains both OCR readings. The retry requires one exact G3 catalog entry. For an observed G1 with no initial match, the two known near-readings of 벚꽃상 can resolve only when the original crop has three separated syllables at the supported capture scale, the first shows the distinguishing cap and split feet of final ㅈ, and the catalog contains one exact G1 identity. The diagnostic retains the original reading and records the pixel evidence.
 
 Run `python -B -m unittest discover -s tool/kr_campaign_ocr` in the KR Python environment for focused regression tests.
+
+### Race strategies
+
+Each race in `campaign-review.json` includes `strategy` (0 도주, 1 선행, 2 선입, 3 추입, or null).
+The reader uses the four fixed style names next to the aptitude grades on the same campaign image.
+It checks the saved race rectangle against its turn, race order and native prediction, fits the two
+syllables to a common size and compares both the full word and its halves within one pixel of alignment.
+A missing reference, ambiguous match or unsupported layout leaves the strategy unknown. The original
+strategy label is used only to verify row binding. An unverified first race cannot be replaced by a
+later race or a majority vote. The KR management and statistics views require verified race coverage
+and the first row. Strategy availability is independent of the exit code and title/grade completion.
+The native-shaped derivative retains the native strategy fields. Use the review report for corrected
+strategies. The retained evidence covers three actual race labels at 656 px. Real 추입 race validation
+is pending. The four header words provide the comparison references even on a single-strategy capture.

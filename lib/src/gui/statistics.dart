@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 
+import '/src/chara_detail/campaign_projection.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
 import '/src/chara_detail/spec/campaign_column.dart';
@@ -1071,20 +1072,21 @@ class CountStrategyChartData {
 
   final List<Color> colors;
 
-  CountStrategyChartData(this.records, this.labels, this.colors) {
-    counts = parse();
+  CountStrategyChartData(
+    this.records,
+    this.labels,
+    this.colors, {
+    Map<String, CampaignProjection> projections = const {},
+  }) {
+    counts = parse(CampaignGridColumn.strategy(projections));
     unknownCount = records.where((record) => record.metadata.stage == RecordStage.active).length - knownCount;
     indices = counts.indexed.sortedBy<num>((e) => -e.$2).map((e) => e.$1).toList();
   }
 
-  List<int> parse() {
+  List<int> parse(CampaignGridColumn<CampaignProjection> column) {
     List<int> d = [0, 0, 0, 0];
     for (final record in records.where((e) => e.metadata.stage == RecordStage.active)) {
-      final strategy = record.metadata.strategy;
-      // The producer uses the first race as representative. Missing, unsupported
-      // or stale/inconsistent metadata is not evidence for a definite category.
-      // This chart does not repair stored metadata; producer refresh is separate.
-      if (record.races.isNotEmpty && strategy >= 0 && strategy < d.length && record.races.first.strategy == strategy) {
+      if (column.effectiveValue(record, record.metadata.strategy) case final int strategy) {
         d[strategy]++;
       }
     }
@@ -1146,7 +1148,14 @@ class _CountStrategyStatisticWidgetState extends ConsumerState<CountStrategyStat
         final records = ref.watch(charaDetailRecordStorageProvider).where(category.matches).toList();
         final labels = ref.watch(labelMapProvider)[LabelKeys.raceStrategy] ?? const <String>[];
         final korean = ref.watch(krDisplayEnabledProvider);
-        final chart = CountStrategyChartData(records, labels, theme.chart.categories);
+        final chart = CountStrategyChartData(
+          records,
+          labels,
+          theme.chart.categories,
+          projections: isKoreanFactorApp
+              ? ref.watch(campaignProjectionsForSourceProvider(RecordSource.active))
+              : const {},
+        );
         // An all-unknown set still needs its coverage explanation. Never build
         // the percentage chart with a zero denominator.
         Widget chartWidget = Text("-", style: theme.textTheme.headlineLarge);

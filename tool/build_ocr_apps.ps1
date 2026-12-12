@@ -58,7 +58,7 @@ try {
 
     $campaignTools = Join-Path $package 'tool/kr_campaign_ocr'
     New-Item -ItemType Directory -Path $campaignTools -Force | Out-Null
-    foreach ($name in @('kr_campaign.py', 'fields.py', 'races.py', 'scenario_aliases.v1.json', 'README.md')) {
+    foreach ($name in @('kr_campaign.py', 'fields.py', 'races.py', 'strategy.py', 'scenario_aliases.v1.json', 'README.md')) {
         Copy-Item -LiteralPath (Join-Path $repoRoot "tool/kr_campaign_ocr/$name") -Destination $campaignTools -ErrorAction Stop
     }
 

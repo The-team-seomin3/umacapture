@@ -64,6 +64,7 @@ void main() {
         'tool/kr_campaign_ocr/kr_campaign.py',
         'tool/kr_campaign_ocr/fields.py',
         'tool/kr_campaign_ocr/races.py',
+        'tool/kr_campaign_ocr/strategy.py',
         'tool/kr_campaign_ocr/scenario_aliases.v1.json',
         'tool/kr_factor_ocr/kr_factor_ocr.py',
         'tool/kr_numeric_ocr/kr_numeric.py',

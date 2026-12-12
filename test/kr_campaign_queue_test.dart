@@ -426,7 +426,7 @@ void main() {
         write(locations.toolScript(reader), 'fixture');
       }
       final campaignTool = p.dirname(locations.toolScript(KrCorrectionReader.campaign));
-      for (final name in ['fields.py', 'races.py', 'scenario_aliases.v1.json']) {
+      for (final name in ['fields.py', 'races.py', 'strategy.py', 'scenario_aliases.v1.json']) {
         write(p.join(campaignTool, name), '{}');
       }
       write(p.join(locations.executableDirectory, 'tool', 'kr_factor_ocr', 'kr_factor_ocr.py'), 'fixture');

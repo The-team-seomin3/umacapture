@@ -40,17 +40,20 @@ Korean game recognition or a Windows release package.
 
 In KR Hall of Fame management, the metadata filter presets, strategy choices,
 filter summaries and cell text show 도주, 선행, 선입 and 추입 in slot order.
-A missing label outside those slots falls back to its raw
-index. Saved column names, CSV headers and values, sorting keys and script inputs
-retain their existing values.
+Sorting and filtering use the projected strategy. Unconfirmed entries display
+미확인 and cannot match a restricted strategy filter. Saved column names,
+CSV headers and values and script inputs retain their existing values.
 
 ## Strategy statistics coverage
 
 The strategy chart ([#23](https://github.com/The-team-seomin3/umacapture/issues/23))
-counts active records in the selected record category only when the first race
-has a supported strategy index (0–3) matching `metadata.strategy`. A genuine
+counts active records in the selected record category. The KR app uses the same
+[bound campaign projection](kr-factor-app.md#hall-of-fame-campaign-correction)
+as the management grid. A pending or unreadable first race stays unknown.
+Outside KR correction, the first race must have a supported strategy index
+(0–3) matching `metadata.strategy`. A genuine
 strategy 0 remains a definite vote. Missing races, unsupported values and
-inconsistent metadata are excluded as unconfirmed; the chart shows both its
+inconsistent native-only evidence are excluded as unconfirmed; the chart shows both its
 counted denominator and the excluded count, even when every record is excluded.
 Percentages use the counted records only. Empty/all-unconfirmed sets display
 the placeholder instead of a percentage chart.
