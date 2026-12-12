@@ -1,7 +1,9 @@
 /// Raw-only evidence from a report admitted by the existing receipt validator.
 typedef KrRawRect = ({int left, int top, int right, int bottom});
 
-enum KrRawImage { skill, campaign }
+typedef KrFactorLookup = ({KrRawEvidence? evidence, String status});
+
+enum KrRawImage { skill, campaign, factor }
 
 enum KrRawState { reading, missing, unsupported, failed }
 

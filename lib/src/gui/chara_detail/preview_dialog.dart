@@ -16,6 +16,7 @@ import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/app_variant.dart';
+import '/src/core/kr_factor_preview_io.dart' if (dart.library.js_interop) '/src/core/kr_factor_preview_web.dart';
 import '/src/core/kr_raw_preview_feed.dart';
 import '/src/core/utils.dart';
 import '/src/gui/common.dart';
@@ -259,8 +260,13 @@ class _KrPreviewImage {
   }
 }
 
+final krFactorPreviewProvider = FutureProvider.autoDispose
+    .family<KrFactorLookup, (String, String, String, CharaDetailRecord)>(
+      (ref, key) => readFactorPreview(key.$1, key.$2, key.$3, key.$4),
+    );
+
 /// These snapshots replace the corresponding image reads for the KR grid
-/// dialog in every mode. A mode switch never reopens an image or a report.
+/// dialog in every mode. The factor link is verified on entering KR mode.
 final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImage, _KrPreviewImage>, String>((
   ref,
   path,
@@ -270,6 +276,7 @@ final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImag
   await Future.wait([
     for (final (tab, mode) in [
       (KrRawImage.skill, CharaDetailRecordImageMode.skillPlain),
+      (KrRawImage.factor, CharaDetailRecordImageMode.factorPlain),
       (KrRawImage.campaign, CharaDetailRecordImageMode.campaignPlain),
     ])
       if (paths.forMode(mode) case final file?)
@@ -284,8 +291,18 @@ final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImag
   return result;
 });
 
-KrRawPreviewCapture? _matchRawImages(KrRawPreviewCapture? raw, Map<KrRawImage, _KrPreviewImage>? images) {
-  if (raw == null) return null;
+KrRawPreviewCapture? _matchRawImages(
+  KrRawPreviewCapture? raw,
+  Map<KrRawImage, _KrPreviewImage>? images,
+  AsyncValue<KrFactorLookup>? factor,
+) {
+  if (raw == null && factor == null) return null;
+  raw ??= const KrRawPreviewCapture(
+    numericStatus: 'missing',
+    campaignStatus: 'missing',
+    greenStatus: 'missing',
+    greenVerified: false,
+  );
   (KrRawEvidence?, String) match(KrRawEvidence? evidence, String status) {
     if (evidence == null) return (null, status);
     if (images == null) return (null, 'checking');
@@ -297,7 +314,13 @@ KrRawPreviewCapture? _matchRawImages(KrRawPreviewCapture? raw, Map<KrRawImage, _
   final (numeric, numericStatus) = match(raw.numeric, raw.numericStatus);
   final (campaign, campaignStatus) = match(raw.campaign, raw.campaignStatus);
   final (green, greenStatus) = match(raw.green, raw.greenStatus);
+  final (verifiedFactor, factorStatus) = match(
+    factor?.asData?.value.evidence,
+    factor == null ? 'unlinked' : factor.asData?.value.status ?? (factor.hasError ? 'incompatible' : 'checking'),
+  );
   return KrRawPreviewCapture(
+    factor: verifiedFactor,
+    factorStatus: factorStatus,
     green: green,
     numeric: numeric,
     campaign: campaign,
@@ -459,6 +482,8 @@ class _ImageViewerState extends ConsumerState<_ImageViewer> {
             widget.imagePaths.forMode(CharaDetailRecordImageMode.factorPlain),
             widget.imageSize.factor,
             !widget.overlay ? null : widget.prediction?.factorTab,
+            tab: KrRawImage.factor,
+            raw: widget.krRaw?.factor,
           ),
           predictionTabOverlay(
             widget.imagePaths.forMode(CharaDetailRecordImageMode.campaignPlain),
@@ -550,6 +575,7 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
   final int initialIdx;
   final List<CharaDetailRecord>? gridRecords;
   final RecordSource? gridSource;
+  final String? gridRoot;
 
   /// Whether this preview was opened on top of other dialogs rather than in place of them.
   ///
@@ -564,6 +590,7 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
     this.over = false,
     this.gridRecords,
     this.gridSource,
+    this.gridRoot,
   });
 
   /// Shows the preview in place of every open dialog, or, with [over], on top of them.
@@ -574,6 +601,7 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
     bool over = false,
     List<CharaDetailRecord>? gridRecords,
     RecordSource? gridSource,
+    String? gridRoot,
   }) {
     CardDialog.show(
       ref,
@@ -583,6 +611,7 @@ class CharaDetailPreviewDialog extends ConsumerStatefulWidget {
         over: over,
         gridRecords: gridRecords,
         gridSource: gridSource,
+        gridRoot: gridRoot,
       ),
       over: over,
     );
@@ -606,8 +635,16 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
     final hasKr = isKoreanFactorApp && widget.gridSource != null && record != null && !record.isFriend;
     final showKr = hasKr && mode == _PreviewMode.kr;
     final krImages = hasKr ? ref.watch(_krPreviewImagesProvider(recordDir.path)).unwrapPrevious().asData?.value : null;
+    final root = widget.gridRoot;
+    final factor = showKr && root != null && !record.isInheritanceOnly
+        ? ref.watch(krFactorPreviewProvider((root, recordDir.path, widget.gridSource!.name, record))).unwrapPrevious()
+        : null;
     final raw = showKr
-        ? _matchRawImages(ref.watch(krRawPreviewFeedProvider)(widget.gridSource!, record, recordDir.path), krImages)
+        ? _matchRawImages(
+            ref.watch(krRawPreviewFeedProvider)(widget.gridSource!, record, recordDir.path),
+            krImages,
+            factor,
+          )
         : null;
     // Watch the memoized disk loads here in the build phase (not inside the
     // LayoutBuilder below, which runs during layout): re-running on resize /

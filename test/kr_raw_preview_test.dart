@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -197,13 +198,22 @@ void main() {
     final aDir = DirectoryPath('${dir.path}/active/a');
     final bDir = DirectoryPath('${dir.path}/archive/b');
     final size = preview.ImageSizeInfo(_rect(0, 0, 64, 40));
+    final pendingFactor = Completer<KrFactorLookup>();
     final container = ProviderContainer(
       overrides: [
+        preview.krFactorPreviewProvider.overrideWith((ref, key) async {
+          if (key.$2 == aDir.path) return pendingFactor.future;
+          return (evidence: null, status: 'unlinked');
+        }),
         preview.imageSizeContainerProvider.overrideWith(
           (ref, key) async => preview.ImageSizeContainer(skill: size, factor: size, campaign: size),
         ),
         preview.previewImagePathsProvider.overrideWith(
-          (ref, key) async => preview.PreviewImagePaths(skill: FilePath(path.path)),
+          (ref, key) async => preview.PreviewImagePaths(
+            skill: FilePath(path.path),
+            factor: FilePath(path.path),
+            campaign: FilePath(path.path),
+          ),
         ),
         preview.predictionAvailableProvider.overrideWith((ref, key) async => key == aDir.path),
         preview.predictionContainerProvider.overrideWith(
@@ -227,6 +237,7 @@ void main() {
             initialIdx: 0,
             gridSource: RecordSource.active,
             gridRecords: [a, b],
+            gridRoot: dir.path,
           ),
         ),
       ),
@@ -254,6 +265,31 @@ void main() {
     expect(find.byType(KrRawPreviewList), findsOneWidget);
     expect(find.textContaining('KR 결과 없음'), findsWidgets);
     final check = container.read(krRawPreviewFeedProvider.notifier);
+    final digest = sha256.convert(bytes).toString();
+    check.publish(
+      (_, _, _) => KrRawPreviewCapture(
+        numeric: KrRawEvidence(KrRawImage.skill, digest, const []),
+        campaign: KrRawEvidence(KrRawImage.campaign, digest, const []),
+        green: KrRawEvidence(KrRawImage.skill, digest, const []),
+        numericStatus: 'current',
+        campaignStatus: 'current',
+        greenStatus: 'current',
+        greenVerified: true,
+      ),
+    );
+    await _settle(tester);
+    expect(find.text('저장 결과 확인 대기'), findsOneWidget);
+    expect(find.text('현재 캡처와 연결된 원문이 없습니다'), findsNothing);
+    pendingFactor.complete((
+      status: 'current',
+      evidence: const KrRawEvidence(KrRawImage.factor, 'wrong', [
+        KrRawField('self', KrRawState.reading, readings: [KrRawReading('오래된 인자')]),
+      ]),
+    ));
+    await _settle(tester);
+    expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsOneWidget);
+    expect(find.text('오래된 인자'), findsNothing);
+    expect(find.text('현재 캡처와 연결된 원문이 없습니다'), findsNothing);
     check.publish((source, record, directory) {
       if (source != RecordSource.active || !identical(record, a) || directory != aDir.path) return null;
       return KrRawPreviewCapture(

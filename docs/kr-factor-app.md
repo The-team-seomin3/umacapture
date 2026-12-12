@@ -186,8 +186,29 @@ skill position, with the icon classification and detected circle shown separatel
 The position number starts at one and follows the capture order. A missing name
 does not negate a green icon. Older reports cannot supply discarded readings.
 Race strategy stores a class without raw OCR text, so its raw result is unavailable.
-External factor diagnostics do not have a verified link to this dialog's
-capture. Opening the preview and switching modes only displays existing evidence.
+Opening the preview and switching modes only displays existing evidence.
+
+### Factor readings from the local workflow
+
+Use **한국어 OCR 실행** on an owned three-tab record in the active KR library.
+An adapter run that reaches review can supply raw factor readings even at exit
+2. Inspect **KR 인식 결과** for the initial text and score by self, parent 1
+and parent 2, with any saved retry listed separately. The name rectangle uses
+the original reading. A candidate or an agent's answer is never substituted.
+The preview grants no confirmation, export or statistics eligibility.
+
+A successful association writes a small `kr-runs/preview-<key>.json` pointer
+for that shelf and record ID. The next verified explicit run for that record
+replaces the pointer, preserving previous run directories. The pointer uses a
+relative run UUID and the adapter's original bindings. Keep the whole KR root
+together when moving it. The app checks the capture files, diagnostic, row
+positions and both sets of crops on read. Missing or mismatched evidence
+withholds factor text. Changes to the editable review do not replace raw text.
+
+Older runs, separate CLI directories and captures outside the app's library
+are not linked automatically. Opening an owner question never registers a run.
+If linking fails, the review session remains available. The preview does not
+search other folders or rerun OCR.
 
 ## Prepare newly captured KR records
 

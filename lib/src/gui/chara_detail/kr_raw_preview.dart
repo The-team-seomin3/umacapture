@@ -20,6 +20,9 @@ const _names = {
   'races': '레이스명·등급 표기',
   'green': '녹색 스킬 이름',
   'factors': '인자 원문',
+  'self': '본인 인자',
+  'parent1': '부모 1 인자',
+  'parent2': '부모 2 인자',
   'strategy': '레이스 작전',
   'aptitude': '적성·기타 스킬',
   'inheritance': '계승 전용 기록',
@@ -50,6 +53,7 @@ String _reason(String? reason) => switch (reason) {
   'matched' => '녹색 아이콘 · 이름 대조 완료',
   'not_retained' => '이 보고서는 OCR 원문을 보존하지 않습니다',
   'strategy_class' => '작전 판독기는 분류값만 저장하고 원문은 저장하지 않습니다',
+  'retry_failed' => '인자 재판독 실패 · 최초 판독만 표시합니다',
   'unlinked' => '현재 캡처와 연결된 원문이 없습니다',
   'summary_mismatch' => '전적과 개별 레이스의 경기 수 또는 승수가 일치하지 않습니다',
   'missing_label' => '저장 결과에서 항목을 찾지 못했습니다',
@@ -87,7 +91,8 @@ class KrRawPreviewList extends StatelessWidget {
                     reason: capture?.greenVerified == true ? 'not_retained' : capture?.greenStatus,
                   ),
                 ],
-            const KrRawField('factors', KrRawState.missing, reason: 'unlinked'),
+            ...capture?.factor?.fields ??
+                [KrRawField('factors', KrRawState.missing, reason: capture?.factorStatus ?? 'unlinked')],
             const KrRawField('strategy', KrRawState.missing, reason: 'strategy_class'),
             const KrRawField('aptitude', KrRawState.unsupported),
           ]
