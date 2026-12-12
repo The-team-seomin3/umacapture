@@ -43,6 +43,60 @@ void main() {
   setUpAll(initializeMappers);
   setUp(() => loadAppTranslations(locale: Locale(isKoreanFactorApp ? 'ko' : 'ja')));
 
+  test('numeric scores require exact text and role order, and race scores stay on their row', () {
+    final views = [
+      for (final (i, role) in ['original', 'padded', 'digit', 'digit_shifted'].indexed)
+        {'role': role, 'text': i < 2 ? '0l' : '0', 'score': i / 4},
+    ];
+    List<KrRawReading> numeric() => krNumericEvidence(
+      {
+        for (final key in krNumericKeys)
+          key: {
+            'status': 'resolved',
+            'readings': ['0l', '0l', '0', '0'],
+            'reading_evidence': views,
+          },
+      },
+      'digest',
+      null,
+    ).fields.first.readings;
+    expect(numeric().map((r) => r.score), [0, 0.25, 0.5, 0.75]);
+    expect(numeric().last.role, 'digit_shifted');
+    views.last['text'] = '1';
+    expect(numeric().every((r) => r.score == null), isTrue);
+    views.last['text'] = '0';
+    views.last['role'] = 'digit';
+    expect(numeric().every((r) => r.score == null), isTrue);
+    expect(numeric().last.text, '0');
+    final report = krCampaignEvidence({
+      'fields': {
+        for (final k in krCampaignKeys) k: {'status': 'unresolved'},
+      },
+      'races': [
+        {
+          'ocr_title': '동일',
+          'ocr_badge': '',
+          'ocr_title_retry': '재시도',
+          'ocr_scores': {'ocr_title': 0.5, 'ocr_badge': null, 'ocr_title_retry': 0.9},
+        },
+        {
+          'ocr_title': '동일',
+          'ocr_badge': 'G1',
+          'ocr_course': '서울',
+          'ocr_scores': {'ocr_title': 0.2, 'ocr_badge': 2, 'ocr_course': 0},
+        },
+      ],
+    }, 'campaign');
+    expect(report.fields.where((f) => f.row != null).expand((f) => f.readings).map((r) => r.score), [
+      0.5,
+      0.9,
+      null,
+      0.2,
+      null,
+      0,
+    ]);
+  });
+
   test('saved evidence keeps raw order and exact scores; missing and malformed readings do not supply values', () {
     final original = {
       'fields': {

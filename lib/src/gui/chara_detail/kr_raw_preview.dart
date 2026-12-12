@@ -44,6 +44,10 @@ String _reason(String? reason) => switch (reason) {
   _ => '',
 };
 
+// Visual emphasis only. Selection thresholds remain reader-specific.
+Color? _scoreColor(ColorScheme colors, num? score) =>
+    score == null ? null : Color.lerp(colors.error, colors.onSurface, ((score.toDouble() - 0.8) / 0.2).clamp(0.0, 1.0));
+
 class KrRawPreviewList extends StatelessWidget {
   const KrRawPreviewList({super.key, required this.capture, required this.supported});
   final KrRawPreviewCapture? capture;
@@ -99,6 +103,12 @@ class KrRawPreviewList extends StatelessWidget {
                 Text(
                   [
                     switch (reading.role) {
+                      'original' => '최초 판독',
+                      'padded' => '여백 추가',
+                      'wider' => '세로 확장',
+                      'horizontal' => '가로 확장',
+                      'digit' => '숫자 재판독',
+                      'digit_shifted' => '숫자 위치 이동',
                       'label' => '항목명',
                       'value' => '값',
                       'retry' => '재판독',
@@ -107,7 +117,7 @@ class KrRawPreviewList extends StatelessWidget {
                     '${index + 1}',
                     if (reading.score case final score?) '점수 $score',
                   ].join(' · '),
-                  style: style.labelSmall,
+                  style: style.labelSmall?.copyWith(color: _scoreColor(Theme.of(context).colorScheme, reading.score)),
                 ),
                 if (reading.text.isNotEmpty) SelectableText(reading.text) else Text('빈 판독', style: style.bodySmall),
               ],
@@ -149,7 +159,11 @@ class _KrRawMarker extends StatelessWidget {
         color: colors.surface.withValues(alpha: 0.85),
         border: Border.all(color: colors.primary),
       ),
-      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(reading.text)),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(reading.text, style: TextStyle(color: _scoreColor(colors, reading.score))),
+      ),
     );
   }
 }

@@ -19,6 +19,10 @@ def reading_value(text, confidence):
     return int(text.replace(",", ""))
 
 
+def observation(role, text, score):
+    return {"role": role, "text": text, "score": score if 0 <= score <= 1 else None}
+
+
 def read_fields(record, predictions, image, recognize):
     numeric = [p for p in predictions["status_header"] if p["model"] in ("evaluation_value", "status_value")]
     if [p["model"] for p in numeric] != ["evaluation_value"] + ["status_value"] * 5:
@@ -73,28 +77,33 @@ def read_fields(record, predictions, image, recognize):
             if all(crop.size for crop in digit_crops[i]):
                 digit_retry.append((field, digit_crops[i]))
         fields[field] = {"status": "resolved" if value is not None else "unresolved", "value": value,
-                         "native": native_values[i], "readings": [text for text, _ in pair]}
+                         "native": native_values[i],
+                         "reading_evidence": [observation("original", *pair[0]), observation("padded", *pair[1])]}
     if retry:
         checks = recognize([crop for _, crop, _, _ in retry])
         for (field, wider, expected, horizontal), (text, confidence) in zip(retry, checks, strict=True):
-            fields[field]["readings"].append(text)
+            fields[field]["reading_evidence"].append(observation("wider", text, confidence))
             if reading_value(text, confidence) == expected:
                 fields[field].update(status="resolved", value=expected)
-            elif text == fields[field]["readings"][0] and horizontal.shape[1] > wider.shape[1]:
+            elif text == fields[field]["reading_evidence"][0]["text"] and horizontal.shape[1] > wider.shape[1]:
                 horizontal_retry.append((field, horizontal, expected))
     if horizontal_retry:
         checks = recognize([crop for _, crop, _ in horizontal_retry])
         for (field, _, expected), (text, confidence) in zip(horizontal_retry, checks, strict=True):
-            fields[field]["readings"].append(text)
+            fields[field]["reading_evidence"].append(observation("horizontal", text, confidence))
             if reading_value(text, confidence) == expected:
                 fields[field].update(status="resolved", value=expected)
     if digit_retry:
         checks = recognize([crop for _, pair in digit_retry for crop in pair])
         for (field, _), first, second in zip(digit_retry, checks[::2], checks[1::2], strict=True):
-            fields[field]["readings"].extend((first[0], second[0]))
+            fields[field]["reading_evidence"].extend((
+                observation("digit", *first), observation("digit_shifted", *second)
+            ))
             value = reading_value(*first)
             if value is not None and value == reading_value(*second):
                 fields[field].update(status="resolved", value=value)
+    for row in fields.values():
+        row["readings"] = [item["text"] for item in row["reading_evidence"]]
     return fields
 
 

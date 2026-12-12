@@ -71,13 +71,41 @@ KrRawEvidence krNumericEvidence(Map fields, String imageDigest, List<KrRawRect?>
   );
 }
 
+num? _score(Object? value) => value is num && value.isFinite && value >= 0 && value <= 1 ? value : null;
+
+// Older reports have only text. Never infer a retry's role from its index
+// or attach measurements after a missing or reordered view.
+bool _alignedViews(List texts, List views) {
+  if (views.length != texts.length) return false;
+  final roles = <String>[];
+  for (final (index, entry) in views.indexed) {
+    if (entry is! Map || entry['text'] != texts[index] || entry['role'] is! String) return false;
+    roles.add(entry['role'] as String);
+  }
+  return switch (roles) {
+    ['original', 'padded'] ||
+    ['original', 'padded', 'wider'] ||
+    ['original', 'padded', 'wider', 'horizontal'] ||
+    ['original', 'padded', 'digit', 'digit_shifted'] => true,
+    _ => false,
+  };
+}
+
 KrRawField _numericField(String key, Map field, KrRawRect? rect) {
   final readings = field['readings'] as List;
+  final evidence = field['reading_evidence'];
+  final views = evidence is List && _alignedViews(readings, evidence) ? evidence : null;
   return KrRawField(
     key,
     field['status'] == 'unresolved' ? KrRawState.failed : KrRawState.reading,
     readings: List.unmodifiable([
-      for (final (index, text) in readings.indexed) KrRawReading(text as String, rect: index == 0 ? rect : null),
+      for (final (index, text) in readings.indexed)
+        KrRawReading(
+          text as String,
+          rect: index == 0 ? rect : null,
+          role: views?[index]['role'] as String?,
+          score: _score(views?[index]['score']),
+        ),
     ]),
   );
 }
@@ -141,9 +169,15 @@ KrRawField _campaignField(String key, Map field, {required bool summaryMismatch}
 }
 
 KrRawField _raceField(String key, int row, Map saved, List<String> keys, {bool failed = false}) {
+  final scores = saved['ocr_scores'];
   final readings = [
     for (final name in keys)
-      if (saved[name] case final String text) KrRawReading(text, role: name == 'ocr_title_retry' ? 'retry' : null),
+      if (saved[name] case final String text)
+        KrRawReading(
+          text,
+          score: scores is Map ? _score(scores[name]) : null,
+          role: name == 'ocr_title_retry' ? 'retry' : null,
+        ),
   ];
   return KrRawField(
     key,

@@ -3,6 +3,7 @@ from unittest import TestCase, mock
 
 import numpy as np
 
+from kr_campaign import make_result
 from races import badge_grade, cherry_title_pixels, read_races
 
 
@@ -32,6 +33,34 @@ class RaceTests(TestCase):
     def test_unknown_venue_preserves_observed_grade_but_no_identity(self):
         row = self.read("기타 잔디")
         self.assertEqual((row["title_sid"], row["grade"], row["status"]), (None, "G1", "unresolved"))
+
+    def test_scores_follow_repeated_titles_missing_badge_and_sparse_course_reads(self):
+        frame = np.tile(self.frame, (3, 1, 1))
+        predictions = []
+        for i in range(3):
+            y = i * 200
+            predictions.extend([prediction("race_title", y + 36, y + 56),
+                                prediction("race_place", y + 73, y + 93),
+                                prediction("race_position", y + 42, y + 134, i)])
+        batches = iter([[("같은이름", .80), ("미등록", .15), ("같은이름", .91),
+                         ("GI", .59), ("", None), ("G1", 0)],
+                        [("서울", .34), ("기타", .81)]])
+        with mock.patch("races.race_catalog", return_value=(self.entries, {"같은이름": {8, 9}})):
+            rows = read_races(frame, predictions, [], "", lambda _: next(batches))
+        self.assertEqual([r["ocr_scores"] for r in rows], [
+            {"ocr_title": .80, "ocr_badge": .59, "ocr_course": .34},
+            {"ocr_title": .15, "ocr_badge": None},
+            {"ocr_title": .91, "ocr_badge": 0, "ocr_course": .81},
+        ])
+        for row in rows:
+            self.assertEqual(set(row["ocr_scores"]), {k for k in row if k.startswith("ocr_") and k != "ocr_scores"})
+        self.assertEqual([(r["grade"], r["title_sid"], r["title_gid"], r["position"]) for r in rows],
+                         [("G1", 9, 126, 1), (None, None, None, 2), ("G1", None, None, 3)])
+        record = {"races": [{"position": n} for n in (1, 2, 3)]}
+        fields = {"race_summary": {"status": "resolved", "value": {"races": 3, "wins": 1}}}
+        report, derived = make_result(record, fields, rows)
+        self.assertIsNone(derived)
+        self.assertEqual(report["g1_wins"], 1)
 
     def test_unreadable_grade_does_not_become_g1(self):
         self.assertIsNone(badge_grade(np.zeros((20, 50, 3), dtype=np.uint8), "GI"))
@@ -64,8 +93,9 @@ class RaceTests(TestCase):
             with self.subTest(tags=tags):
                 entries = {s: (s + 1, "경주", tag, None) for s, tag in enumerate(tags)}
                 with mock.patch("races.race_catalog", return_value=(entries, {"경주": set(entries)})):
-                    batches = [[("경쥬", 1), ("G3", 1)], [("경주", 1)]]
+                    batches = [[("경쥬", .31), ("G3", .99)], [("경주", .76)]]
                     row = read_races(self.frame, self.rows, [], "", lambda crops: batches.pop(0))[0]
+                self.assertEqual(row["ocr_scores"], {"ocr_title": .31, "ocr_badge": .99, "ocr_title_retry": .76})
                 self.assertEqual((row["ocr_title"], row["ocr_title_retry"], row["title_sid"]), ("경쥬", "경주", expected))
 
     def test_cherry_title_requires_cap_neck_and_separate_feet(self):

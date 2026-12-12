@@ -78,6 +78,41 @@ class NumericHeaderTests(unittest.TestCase):
                 self.assertEqual(result["value"], expected)
                 self.assertEqual(result["readings"], ["111l", "111l"] + [text for text, _ in pair])
 
+    def test_per_view_evidence_preserves_text_order_zero_and_gate_for_mixed_retries(self):
+        initial = [("1,000", .90), ("1,000", .91), ("777", .89), ("777", .90),
+                   ("111l", .62), ("111l", .72), ("0", 1), ("0", .94),
+                   ("1,00", .98), ("", 0), ("702", .97), ("702", .88)]
+        batches = iter([initial, [("777", .87), ("702", .91)], [("777", .90)], [("1111", .93), ("1111", .90)]])
+
+        def recognize(crops):
+            batch = next(batches)
+            self.assertEqual(len(crops), len(batch))
+            return batch
+
+        fields = self.read(recognize)
+        self.assertEqual(list(batches), [])
+        retries = {"speed": [("wider", "777", .87), ("horizontal", "777", .90)],
+                   "stamina": [("digit", "1111", .93), ("digit_shifted", "1111", .90)],
+                   "intelligence": [("wider", "702", .91)]}
+        for i, (field, value) in enumerate(zip(FIELDS, (1000, 777, 1111, 0, None, 702), strict=True)):
+            expected = [("original", *initial[2 * i]), ("padded", *initial[2 * i + 1]), *retries.get(field, [])]
+            self.assertEqual(fields[field], {
+                "native": 1234 if i else 1000, "status": "unresolved" if value is None else "resolved",
+                "value": value, "readings": [text for _, text, _ in expected],
+                "reading_evidence": [{"role": role, "text": text, "score": score}
+                                     for role, text, score in expected],
+            })
+
+    def test_disagreement_and_nonfinite_measurement_do_not_invent_a_score(self):
+        pair = [("0", .98), ("1", .99), ("2", float("nan")), ("3", .95)]
+        fields = self.read(lambda _: pair + [("123", 1)] * 8)
+        self.assertEqual(fields["evaluation_value"]["status"], "unresolved")
+        self.assertEqual(fields["evaluation_value"]["reading_evidence"], [
+            {"role": "original", "text": "0", "score": .98}, {"role": "padded", "text": "1", "score": .99},
+        ])
+        self.assertIsNone(fields["speed"]["reading_evidence"][0]["score"])
+        self.assertIsNone(fields["speed"]["value"])
+
     def test_numeric_format_does_not_discard_extraneous_characters(self):
         for text in ("1,00", "12pt", "-1", "", "01", "1.2", "1234,567"):
             self.assertIsNone(reading_value(text, 1))
