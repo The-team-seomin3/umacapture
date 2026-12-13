@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 import sqlite3
@@ -195,6 +196,45 @@ def status(directory, args):
         require(events(directory, digest) == stage, "Ledger readback failed")
     return dict(batch=directory.name, stage=stage, archive=str(target), sha256=digest)
 
+def verify_runtime(plan, requests):
+    """Additional local gate. Never treat a receipt as permission to skip installation evidence."""
+    if "runtime_receipts" not in plan:
+        return {}
+    check = plan["runtime_receipts"]
+    proof = plan["provenance"]
+    require(proof["mode"] == "installation", "Runtime evidence requires the registered installation")
+    root = Path(check["root"])
+    pins = check["pins"]
+    require(root.is_absolute() and isinstance(pins, dict) and set(pins) == set(requests),
+            "Expected exact runtime receipt coverage")
+    for source, request in requests.items():
+        folder = Path(request["capture"])
+        meta = read(folder / "record.json")["metadata"]
+        record_id = meta["record_id"]["self"]
+        require(folder.name == record_id, "Unexpected original capture directory")
+        directory = root / record_id
+        path = directory / "recognition-provenance.json"
+        app.no_links(path)
+        require(directory.is_dir() and set(directory.iterdir()) == {path} and path.is_file(),
+                "Missing, interrupted or regenerated evidence")
+        pin = pins[source]
+        require(app.kr.digest(path) == pin["sha256"], "Receipt digest mismatch")
+        receipt = read(path)
+        generation = pin["generation"]
+        require(isinstance(generation, str) and re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", generation),
+            "Invalid recognition generation")
+        expected = dict(schema_version=1, generation=generation, region=meta["region"],
+                        recognizer_version=meta["recognizer_version"], record_id=record_id,
+                        character_onnx_sha256=proof["baseline_model"], ordered_mapping_sha256=proof["baseline_list"],
+                        record_sha256=app.kr.digest(folder / "record.json"),
+                        prediction_sha256=app.kr.digest(folder / "prediction.json"),
+                        factor_png_sha256=app.kr.digest(folder / "factor.png"))
+        require(encode(receipt) == encode(expected) and app.kr.digest(path) == pin["sha256"],
+                "Runtime evidence conflicts with original capture or registered pair")
+    return {"runtime_receipts_verified": len(requests)}
+
+
 def execute(args):
     plan = read(args.plan)
     state = Path(plan["state"])
@@ -272,13 +312,15 @@ def execute(args):
         require(snapshot(Path(request["capture"]))[0] == k and
                 app.kr.digest(Path(request["working_dir"]) / "review.json") == sessions[k]["review_sha256"],
                 "Capture or review changed")
+    runtime = verify_runtime(plan, requests)
     if target.exists():
         require(target.read_bytes() == data, "Existing package differs, preserve it")
     if command == "verify":
-        return dict(result, stage="verified", sha256=sha256(data))
+        return dict(result, stage="verified", sha256=sha256(data), **runtime)
     # One writer across batches. A concurrent delivery cannot reuse a selected source.
     with exporter.output_lock(state / "publish"):
         require(existing(state) == previous, "Ledger changed, reload")
+        verify_runtime(plan, requests)
         if not target.exists():
             staging = state / (batch + ".partial")
             staging.mkdir()
@@ -289,7 +331,7 @@ def execute(args):
             temp.with_suffix(".sha256").write_text(sha256(data), encoding="ascii")
             staging.rename(directory)
         require(target.read_bytes() == data, "Package readback failed")
-    return status(directory, args)
+    return dict(status(directory, args), **runtime)
 
 
 def main(argv=None):

@@ -163,3 +163,54 @@ of external services. Do not include credentials. In order:
 
 Run synthetic tests from the repository root with
 `python -B -m unittest discover -s tool/kr_factor_ocr -p test_kr_capture_handoff.py`.
+
+## Representative load receipts
+
+For new live KR Windows captures only, the representative factor-tab character
+session takes an in-memory ONNX buffer. Each successful load gets a generation
+ID. Its version comes from the load snapshot. The ordered card file is a
+separate mapping snapshot parsed at that time. The receipt does not describe
+the Flutter label cache, the campaign family-tree session or other models.
+Replacing files on disk cannot update a running session's receipt. Register
+a changed pair and restart before relying on a new generation.
+
+Keep `storage/kr_recognition/<record ID>/recognition-provenance.json`
+private. Preserve the directory including any interruption or regeneration
+markers. Keep it separate from the ordinary record and ZIP. Record the SHA-256
+of the complete receipt and its generation at intake against the matching
+discovered source. In the existing installation plan, add this top-level
+object with exactly one pin per selected original.
+
+```json
+{
+  "runtime_receipts": {
+    "root": "R:/private/kr/storage/kr_recognition",
+    "pins": {
+      "<discovered source digest>": {
+        "generation": "<load UUID>",
+        "sha256": "<lowercase receipt SHA-256>"
+      }
+    }
+  }
+}
+```
+
+Use the same plan for `verify` and `package` or `run`. Check
+`runtime_receipts_verified` in the successful local result against the
+selected count. Discovery, review and ledger status do not verify receipts.
+Missing, extra, interrupted, stale or regenerated evidence blocks this check.
+The recognizer reserves the directory once. Regeneration marks it before
+writing and retains the first receipt. Even an inheritance edit to the original
+record invalidates its exact byte binding. An ordinary capture can still
+succeed without a receipt. Never synthesize one or remove a failed check to
+claim verification. For eligible legacy inputs keep using the independently
+authorized procedure without this option.
+
+This checks consistency under private local custody. It cannot detect a
+coordinated rewrite of evidence and trusted pins. Require the independently
+registered version, ordered list and model together, including for same-version
+replacements. Keep [#63](https://github.com/The-team-seomin3/umacapture/issues/63#issuecomment-7674990213)
+effective-time, fresh process and continuity checks, visible header review,
+KR lookup, bridge and actual Evaluator checks. Neither the private receipt
+nor its pins are added to the handoff ZIP. Source keys, reviewed record bytes
+and prior packages retain their existing semantics.

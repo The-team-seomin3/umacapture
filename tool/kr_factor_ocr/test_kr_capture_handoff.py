@@ -158,6 +158,55 @@ class Handoff(unittest.TestCase):
         proof["continuous_fresh_process"] = False
         self.call("verify", 1)
 
+    def test_runtime_is_additional_and_private(self):
+        meta = self.adapter.fixture.record["metadata"]
+        self.source = self.source.rename(self.active / meta["record_id"]["self"])
+        self.review()
+        proof = self.plan["provenance"]
+        model = self.root / "model"
+        model.write_bytes(b"approved model")
+        self.plan["character_model"] = str(model)
+        proof.update(mode="installation", baseline_list=self.plan["card_list_sha256"],
+                     baseline_model=cli.sha256(model.read_bytes()), continuous_fresh_process=True)
+        legacy = self.call("verify")
+        root = self.root / "kr_recognition"
+        directory = root / self.source.name
+        path = directory / "recognition-provenance.json"
+        receipt = dict(schema_version=1, generation="11111111-1111-4111-8111-111111111111",
+                       record_id=self.source.name, region=meta["region"], recognizer_version=meta["recognizer_version"],
+                       ordered_mapping_sha256=proof["baseline_list"], character_onnx_sha256=proof["baseline_model"],
+                       record_sha256=cli.app.kr.digest(self.source / "record.json"),
+                       prediction_sha256=cli.app.kr.digest(self.source / "prediction.json"),
+                       factor_png_sha256=cli.app.kr.digest(self.source / "factor.png"))
+        pin = dict(generation=receipt["generation"])
+        self.plan["runtime_receipts"] = dict(root=str(root), pins={self.source_key: pin})
+        self.call("verify", 1)
+        directory.mkdir(parents=True)
+
+        def write(data):
+            path.write_bytes(data)
+            pin["sha256"] = cli.sha256(data)
+
+        for key in receipt:
+            with self.subTest(key=key):
+                write(cli.encode({**receipt, key: True if key == "schema_version" else "other"}))
+                self.call("verify", 1)
+        write(b'{"schema_version":1,')
+        self.call("verify", 1)
+        write(cli.encode(receipt))
+        proof["continuous_fresh_process"] = False
+        self.call("verify", 1)
+        proof["continuous_fresh_process"] = True
+        result = self.call("package")
+        self.assertEqual(result["runtime_receipts_verified"], 1)
+        self.assertEqual(result["sha256"], legacy["sha256"])
+        path.write_bytes(path.read_bytes() + b" ")
+        self.call("verify", 1)
+        write(cli.encode(receipt))
+        (directory / "regenerated").mkdir()
+        self.call("verify", 1)
+        self.assertEqual(cli.read(path), receipt)
+
     def test_pinned_numeric_and_tamper(self):
         self.review()
         report = self.root / "numeric.json"
