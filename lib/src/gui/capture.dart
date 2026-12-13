@@ -1837,6 +1837,31 @@ class _CaptureButtonLabel extends StatelessWidget {
   }
 }
 
+String _krBusyReason(String action, LongReadKind? holder) {
+  if (holder == null) return '다른 작업이 끝난 뒤 $action 버튼을 사용할 수 있습니다.';
+  final job = switch (holder) {
+    LongReadKind.startupRestore => '저장된 보정 결과 확인',
+    LongReadKind.campaign => '전당 기록 보정',
+    LongReadKind.moduleInstall => '인식 모듈 설치',
+    LongReadKind.zip => '저장소 압축',
+    LongReadKind.archive => '기록 이동',
+    LongReadKind.export => '기록 내보내기',
+    LongReadKind.import => '기록 가져오기',
+    LongReadKind.relocate => '데이터 폴더 이동',
+    LongReadKind.regeneration => '재인식',
+    LongReadKind.videoImport => '동영상 가져오기',
+    LongReadKind.captureStarting => '화면 캡처 시작',
+    LongReadKind.liveCapture => '화면 캡처',
+    LongReadKind.delete => '데이터 삭제',
+    LongReadKind.scan => '저장소 검사',
+    LongReadKind.repair => '저장소 복구',
+    LongReadKind.recover => '데이터 복구',
+    LongReadKind.inherit => '계승 정보 처리',
+    LongReadKind.merge => '기록 병합',
+  };
+  return '$job 작업이 끝난 뒤 $action 버튼을 사용할 수 있습니다.';
+}
+
 class CaptureControlGroup extends ConsumerWidget {
   /// The import facade's front-end values, injected for the same reason [VideoImportGateNotice]'s
   /// are: under `flutter test` the `video_import.dart` facade resolves to
@@ -1849,6 +1874,9 @@ class CaptureControlGroup extends ConsumerWidget {
 
   @visibleForTesting
   final bool? importAvailable;
+
+  @visibleForTesting
+  final bool? importSupported;
 
   /// Whether this front end can pull a frame out of a clip, passed straight through to the
   /// import-report link. Injected for the same reason [importAvailable] is.
@@ -1869,6 +1897,7 @@ class CaptureControlGroup extends ConsumerWidget {
     super.key,
     this.importState,
     this.importAvailable,
+    this.importSupported,
     this.frameGrabAvailable,
     this.captureSupported,
   });
@@ -1913,6 +1942,19 @@ class CaptureControlGroup extends ConsumerWidget {
     // over the same folders.
     final claims = ref.watch(longReadRegistryProvider).values;
     final layout = ref.watch(pathLayoutProvider);
+    const krDesktop = isKoreanFactorApp && !kIsWeb;
+    final holder = layout == null ? null : liveCaptureBlockedBy(layout, _captureStartBlockers(claims));
+    final importHolder = krDesktop && layout != null ? videoImportBlockedBy(layout, claims) : null;
+    final priority = krDesktop ? ref.watch(krCapturePriorityProvider) : KrCapturePriority.idle;
+    final blocker = resolveCaptureToggleBlocker(
+      controllerUnavailable: controllerUnavailable,
+      captureUnsupported: captureUnsupported,
+      activity: activity,
+      heldByLongRead: holder != null,
+    );
+    final captureNotice = krDesktop && priority == KrCapturePriority.idle && blocker == CaptureToggleBlocker.longRead
+        ? _krBusyReason('화면 캡처', holder)
+        : null;
     return ListCard(
       title: "$tr_capture.capture_control.title".tr(),
       children: [
@@ -1955,26 +1997,21 @@ class CaptureControlGroup extends ConsumerWidget {
               _buildCaptureToggle(
                 context,
                 ref,
-                controllerUnavailable: controllerUnavailable,
-                captureUnsupported: captureUnsupported,
+                priority: priority,
                 activity: activity,
-                // Watched, not read, for the reason the import control beside it states about its
-                // own gate: the claim this control has to respect is normally taken long after it
-                // was built -- a zip, an archive move, a relocation started from the storage dialog
-                // -- and is released again while this card is still up.
-                //
-                // Asked over `liveCaptureLongReadPaths`, the same derivation the session claims, so
-                // the control withheld here is withheld for exactly the trees the session goes on
-                // to hold. The layout and not `pathInfoProvider`, for the reason `video_import.dart`
-                // states: this control needs to know where the store is, not that it was
-                // successfully prepared, and the second throws while it has not been.
-                heldByLongRead: layout != null && liveCaptureBlockedBy(layout, _captureStartBlockers(claims)) != null,
+                blocker: blocker,
+                captureNotice: captureNotice,
               ),
               // Guarded here as well as inside the button: an unavailable import renders a zero-sized
               // child, and a zero-sized child still takes a Wrap gap -- which would push the capture
               // button off centre on every desktop build.
               if (importAvailable ?? videoImportAvailable)
-                VideoImportButton(available: importAvailable, importState: importState),
+                VideoImportButton(
+                  available: importAvailable,
+                  supported: importSupported,
+                  importState: importState,
+                  longReadTooltip: importHolder == null ? null : _krBusyReason('동영상 가져오기', importHolder),
+                ),
             ],
           ),
         ),
@@ -1989,7 +2026,14 @@ class CaptureControlGroup extends ConsumerWidget {
         const WebCaptureNotice(),
         // The gates, under the controls they disable — the one place on this card where a line
         // explains a control rather than reporting on the pipeline.
-        VideoImportGateNotice(importState: importState, available: importAvailable),
+        if (captureNotice != null)
+          CaptureMessageTile(icon: Symbols.info_rounded, tone: CaptureStatusTone.info, text: captureNotice),
+        VideoImportGateNotice(
+          importState: importState,
+          available: importAvailable,
+          supported: importSupported,
+          showLongRead: !krDesktop,
+        ),
         const Divider(),
         _CapturingPlatformInfoWidget(),
         const Divider(),
@@ -2010,13 +2054,12 @@ class CaptureControlGroup extends ConsumerWidget {
   Widget _buildCaptureToggle(
     BuildContext context,
     WidgetRef ref, {
-    required bool controllerUnavailable,
-    required bool captureUnsupported,
+    required KrCapturePriority priority,
     required CaptureActivity activity,
-    required bool heldByLongRead,
+    required CaptureToggleBlocker? blocker,
+    required String? captureNotice,
   }) {
     if (isKoreanFactorApp && !kIsWeb) {
-      final priority = ref.watch(krCapturePriorityProvider);
       if (priority == KrCapturePriority.waiting) {
         return OutlinedButton(
           key: const ValueKey('capture_waiting_cancel'),
@@ -2035,17 +2078,9 @@ class CaptureControlGroup extends ConsumerWidget {
         );
       }
     }
-    // One expression decides both halves. `disabled` used to be a disjunction and the sentence a
-    // nested ternary over the same three booleans, which is two places that had to agree by hand.
-    final blocker = resolveCaptureToggleBlocker(
-      controllerUnavailable: controllerUnavailable,
-      captureUnsupported: captureUnsupported,
-      activity: activity,
-      heldByLongRead: heldByLongRead,
-    );
     return Disabled(
       disabled: blocker != null,
-      tooltip: blocker == null ? null : captureToggleBlockerKey(blocker).tr(),
+      tooltip: blocker == null ? null : captureNotice ?? captureToggleBlockerKey(blocker).tr(),
       child: TwoStateButton(
         // Stable identities for automated driving. Without them the control is only
         // reachable through its localized label, which changes with the translations. The
