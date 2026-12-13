@@ -18,6 +18,8 @@ The built-in game recognizer remains Japanese. The optional
 OCR, explicit pixel review and safe export after the ordinary three-tab capture.
 The [offline OCR and reviewed JSON export](tool/kr_factor_ocr/README.md) verifies
 factors. Copied non-factor values remain unverified.
+The [private Python handoff](tool/kr_capture_handoff/README.md) resumes reviewed KR batches
+and packages representative evidence for Evaluator.
 Automatic Korean factor OCR currently has low recognition accuracy. AI models are
 being used to supplement recognition while this workflow is being refined.
 The automatic OCR diagnostic pass covered **14 captures** and **1,234 factor rows**,

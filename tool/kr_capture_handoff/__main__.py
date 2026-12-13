@@ -1,0 +1,286 @@
+"""Explicit local KR handoff. External operations are recorded, never dispatched."""
+import argparse
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import zipfile
+
+from .identity import encode, nonempty, package, require, sha256
+
+# The existing adapter and its sibling imports are script modules.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kr_factor_ocr"))
+import kr_factor_app as app
+import kr_factor_export as exporter
+
+
+FILES = ("record.json", "prediction.json", "factor.json", "factor.png", "skill.json",
+         "skill.png", "campaign.json", "campaign.png", "trainee.jpg")
+STAGES = ("packaged", "upload_pending", "uploaded", "delivery_pending", "delivered",
+          "evaluator_verified", "inventory_published", "completed")
+
+
+def read(path):
+    return exporter.read_json(path)
+
+
+def snapshot(folder):
+    app.no_links(folder)
+    hashes = {}
+    for name in FILES:
+        path = folder / name
+        app.no_links(path)
+        require(path.is_file() and path.stat().st_size, "Incomplete capture")
+        hashes[name] = app.kr.digest(path)
+    record = read(folder / "record.json")
+    exporter.full_record(record)
+    require(record["metadata"].get("record_type", "Standard") == "Standard", "Expected owned Standard")
+    require(record["metadata"]["format_version"] == "2.0.0", "Unsupported Scout record format")
+    return sha256(encode(hashes)), record
+
+
+def pinned(target):
+    pin = target.with_suffix(".sha256")
+    app.no_links(target)
+    app.no_links(pin)
+    raw = target.read_bytes()
+    require(sha256(raw) == pin.read_text(encoding="ascii").strip(), "Stored package digest mismatch")
+    return raw
+
+
+def existing(state):
+    """Read immutable packages, including those awaiting delivery."""
+    previous = {}
+    for directory in state.iterdir():
+        if len(directory.name) != 64:
+            continue
+        path = directory / "handoff.zip"
+        data = pinned(path)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            receipt = json.loads(z.read("owner-identity-receipt.json"))
+            require(receipt["batch"] == path.parent.name, "Misplaced package")
+            records = z.read("records.zip")
+            require(sha256(records) == receipt["records_sha256"], "Damaged package")
+            with zipfile.ZipFile(io.BytesIO(records)) as inner:
+                for i, item in enumerate(receipt["entries"], 1):
+                    raw = inner.read(f"capture-{i:02}/record-kr.json")
+                    require(item["capture_key"] == "sha256:" + sha256(raw), "Invalid record pin")
+                    source = item["source_sha256"]
+                    require(source not in previous, "Source already packaged twice")
+                    previous[source] = path.parent.name, raw
+    return previous
+
+
+def discover(active, previous):
+    found, skipped = {}, []
+    for path in sorted(active.iterdir()):
+        if not path.is_dir():
+            continue
+        try:
+            source, record = snapshot(path)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            skipped.append(dict(capture=str(path), reason=str(exc)))
+            continue
+        require(source not in found, "Duplicate source folders")
+        found[source] = dict(capture=str(path), captured_date=record["metadata"]["captured_date"],
+                             packaged_in=previous[source][0] if source in previous else None)
+    return found, skipped
+
+
+def session(source, folder, work, config, prepare):
+    app.no_links(work)
+    command = "run" if prepare and not work.exists() else "load"
+    request = app.cli.build_request(config, dict(capture=str(folder), working_dir=str(work)), command)
+    if command == "run":
+        check = app.cli.preflight(app, request, command, config)
+        require(check["status"] == "ok", check["message"])
+    with redirect_stdout(sys.stderr):
+        result = app.dispatch(command, request)
+    require(snapshot(folder)[0] == source, "Source changed during review")
+    return request, dict(working_dir=str(work), ready=result["ready_to_export"],
+                         review_sha256=result["review_sha256"], issues=result["review_issues"])
+
+
+def export(request, review_hash):
+    """Use the adapter's validator and exporter. Keep the verified bytes in memory."""
+    validated = app.dispatch("validate-review", request)
+    require(validated["ready_to_export"] and validated["review_sha256"] == review_hash, "Stale review")
+    args, _ = app.common_args(request)
+    ctx = exporter.load_context(args)
+    accepted, _ = exporter.verify_review(ctx, validated["review"])
+    raw = exporter.encoded(exporter.derived_record(ctx, accepted))
+    ctx.unchanged()
+    require(app.kr.digest(args.review) == review_hash, "Review changed")
+    return raw
+
+
+def compare(exports, history, numeric):
+    # Never coalesce a repeat on a heuristic. Keep exact file duplicates out.
+    seen, identities, factors, scores = set(), set(), set(), set()
+    potential = []
+    for source, raw in [(None, raw) for raw in history] + sorted(exports.items()):
+        record = json.loads(raw)
+        meta = record["metadata"]
+        identity = meta["record_id"]["self"], meta["captured_date"]
+        digest = sha256(raw)
+        if source:
+            require(digest not in seen and identity not in identities, "Previously exported record or identity")
+        seen.add(digest)
+        identities.add(identity)
+        signature = sha256(encode(record["factors"]))
+        numbers = numeric.get(digest)
+        if numbers is None:
+            stats = record["status"]
+            numbers = [record["evaluation_value"], *(stats[k] for k in
+                       ("speed", "stamina", "power", "guts", "intelligence"))]
+        require(isinstance(numbers, list) and len(numbers) == 6 and all(type(n) is int for n in numbers),
+                "Invalid comparison values")
+        if source and (signature in factors or tuple(numbers) in scores):
+            potential.append(source)
+        factors.add(signature)
+        scores.add(tuple(numbers))
+    return potential
+
+
+def events(directory, digest):
+    current = "packaged"
+    for expected in STAGES[1:]:
+        path = directory / (expected + ".json")
+        app.no_links(path)
+        if path.exists():
+            event = read(path)
+            require(STAGES.index(expected) == STAGES.index(current) + 1 and event["sha256"] == digest
+                    and event["stage"] == expected and nonempty(event["evidence"]), "Broken ledger")
+            current = expected
+    return current
+
+
+def status(directory, args):
+    target = directory / "handoff.zip"
+    app.no_links(target)
+    digest = sha256(pinned(target))
+    stage = events(directory, digest)
+    if args.command == "record":
+        require(args.sha256 == digest and nonempty(args.evidence), "Need matching ZIP hash and evidence")
+        require(STAGES.index(args.stage) == STAGES.index(stage) + 1, "Unexpected milestone")
+        stage = args.stage
+        with (directory / (stage + ".json")).open("xb") as stream:
+            stream.write(encode(dict(stage=stage, sha256=digest, evidence=args.evidence)))
+        require(events(directory, digest) == stage, "Ledger readback failed")
+    return dict(batch=directory.name, stage=stage, archive=str(target), sha256=digest)
+
+def execute(args):
+    plan = read(args.plan)
+    state = Path(plan["state"])
+    require(state.is_absolute() and state.is_dir(), "Create a private state directory first")
+    app.no_links(state)
+    state = state.resolve()
+    active = Path(plan["active"]).resolve(strict=True)
+    require(active != state and not active.is_relative_to(state) and not state.is_relative_to(active),
+            "Keep state outside active storage")
+    command = args.command
+    sources = plan.get("sources", [])
+    require(isinstance(sources, list) and len(sources) == len(set(sources)), "Duplicate sources")
+    batch = sha256(encode(sorted(sources)))
+    directory = state / batch
+    target = directory / "handoff.zip"
+    app.no_links(target)
+    if command in ("record", "status"):
+        return status(directory, args)
+    previous = existing(state)
+    found, skipped = discover(active, previous)
+    if command == "discover":
+        return dict(captures=found, skipped=skipped)
+    require(1 <= len(sources) <= 128 and set(sources) <= found.keys(), "Missing or changed selection")
+    require(all(found[k]["packaged_in"] in (None, batch) for k in sources), "Already packaged elsewhere")
+    config = read(Path(plan["config"]))
+    sessions, requests = {}, {}
+    adopted = plan.get("existing_reviews", {})
+    for source in sorted(sources):
+        folder = Path(found[source]["capture"])
+        work = state / ("review-" + source)
+        if source in adopted:
+            work = Path(adopted[source])
+            require(work.is_absolute() and work.is_dir(), "Existing review missing")
+        start = command in ("run", "prepare") and not target.exists() and source not in adopted
+        requests[source], sessions[source] = session(source, folder, work, config, start)
+    result = dict(batch=batch, sessions=sessions)
+    if not all(s["ready"] for s in sessions.values()):
+        return dict(result, stage="review_pending")
+    if command in ("review-status", "prepare"):
+        return dict(result, stage="reviewed")
+    exports = {k: export(req, sessions[k]["review_sha256"]) for k, req in requests.items()}
+    result["record_sha256"] = {k: sha256(raw) for k, raw in exports.items()}
+    if "observations" not in plan:
+        return dict(result, stage="identity_pending")
+    history = [raw for prior, raw in previous.values() if prior != batch]
+    history.extend(Path(p).read_bytes() for p in plan.get("prior_exports", []))
+    numeric = dict(plan.get("verified_numbers", {}))
+    for source, report in plan.get("numeric_reports", {}).items():
+        folder = Path(found[source]["capture"])
+        raw = Path(report["path"]).read_bytes()
+        require(sha256(raw) == report["sha256"], "Numeric report digest mismatch")
+        review = json.loads(raw)
+        require(review["complete"] is True and all(
+            review["inputs_sha256"][name] == app.kr.digest(folder / name)
+            for name in ("record.json", "prediction.json", "skill.png")), "Unbound numeric report")
+        fields = [review["fields"][n] for n in
+                  ("evaluation_value", "speed", "stamina", "power", "guts", "intelligence")]
+        require(all(f["status"] == "resolved" for f in fields), "Incomplete numeric fields")
+        numeric[sha256(exports[source])] = [f["value"] for f in fields]
+    suspects = compare(exports, history, numeric)
+    decisions = plan.get("repeat_review", {})
+    if any(not nonempty(decisions.get(k)) for k in suspects):
+        return dict(result, stage="repeat_review_pending", possible_repeats=suspects)
+    comparison = dict(repeat_review={k: decisions[k] for k in suspects}, verified_numbers={
+        digest: numeric[digest] for digest in result["record_sha256"].values() if digest in numeric})
+    comparison["review_sha256"] = {k: v["review_sha256"] for k, v in sessions.items()}
+    data = package(plan, batch, exports, comparison)
+    for k, request in requests.items():
+        require(snapshot(Path(request["capture"]))[0] == k and
+                app.kr.digest(Path(request["working_dir"]) / "review.json") == sessions[k]["review_sha256"],
+                "Capture or review changed")
+    if target.exists():
+        require(target.read_bytes() == data, "Existing package differs, preserve it")
+    if command == "verify":
+        return dict(result, stage="verified", sha256=sha256(data))
+    # One writer across batches. A concurrent delivery cannot reuse a selected source.
+    with exporter.output_lock(state / "publish"):
+        require(existing(state) == previous, "Ledger changed, reload")
+        if not target.exists():
+            staging = state / (batch + ".partial")
+            staging.mkdir()
+            temp = staging / "handoff.zip"
+            with temp.open("xb") as stream:
+                stream.write(data)
+            require(temp.read_bytes() == data, "Staging failed")
+            temp.with_suffix(".sha256").write_text(sha256(data), encoding="ascii")
+            staging.rename(directory)
+        require(target.read_bytes() == data, "Package readback failed")
+    return status(directory, args)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("discover", "prepare", "review-status", "verify",
+                                            "package", "run", "status", "record"))
+    parser.add_argument("--plan", required=True, type=Path)
+    parser.add_argument("--stage", choices=STAGES[1:])
+    parser.add_argument("--sha256")
+    parser.add_argument("--evidence")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "record":
+            require(args.stage is not None, "Missing stage")
+        result = execute(args)
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, AttributeError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        print(json.dumps(dict(stage="error", reason=str(exc))))
+        return 1
+    print(json.dumps(result))
+    return 2 if result.get("stage", "").endswith("_pending") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
