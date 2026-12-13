@@ -156,3 +156,27 @@ requires reading the entire issue. Read applicable repository instructions first
   access/write rights. Keep private paths, folder IDs and raw account data out of
   public text. Preserve original evidence and distinguish receipt from acceptance.
   This procedure requires no Drive mirror, automatic upload or status registry.
+
+## Issue and PR templates
+
+Use the following common forms for new agent-authored GitHub posts.
+Start each body with Agent, Role and Activity on consecutive lines, then a
+blank line. Identify the actual writing team and follow local rules.
+
+Use the implementation issue and PR forms by default.
+Design and investigation forms are recommended for decisions and factual
+questions respectively.
+
+- Implementation issues cover the owner goal and scope, implementation and
+  validation plan, acceptance criteria, review focus and remaining work.
+- Design issues compare options and tradeoffs and record the decision.
+  Investigations capture the question, method, evidence and limits.
+- PRs use **Owner goal and approved delivery**, **Changes and requirement
+  traceability**, **Revision and validation**, and **Review focus and limits**.
+  Link the issue or identify the direct request. Include the full HEAD and
+  base SHAs, checks and results, unverified behavior and review authority.
+
+For work spanning PRs, prefer the owning issue for overall progress and
+each PR for its own revision-specific evidence. A short list is enough for
+a simple change. Keep private evidence out of public posts and distinguish
+source checks from actual capture and runtime results.
