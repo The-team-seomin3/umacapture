@@ -794,6 +794,7 @@ void main() {
       write('elsewhere/$krWorkflowSettingsFileName');
       write('elsewhere/$krWorkflowRunsDirName/retained-review.json');
       write('elsewhere/$krWorkflowResultsDirName/record-kr.json');
+      write('elsewhere/storage/kr_recognition/id/recognition-provenance.json');
       write('elsewhere/storage/kr_campaign/queue.json');
       write('elsewhere/storage/kr_campaign/results/retained-review.json');
       write('elsewhere/storage/kr_campaign/numeric-results/attempt-a/output/numeric-review.json');

@@ -1522,6 +1522,8 @@ final platformConfigLoader = FutureProvider<JsonMap>((ref) async {
     "chara_detail": {},
     "directory": {},
     "video_mode": false,
+    if (isKoreanFactorApp && !kIsWeb && defaultTargetPlatform == TargetPlatform.windows)
+      "kr_recognition_provenance": true,
     // Written here, in the platform-agnostic config, precisely so web and Windows cannot drift apart.
     "frame_stall_timeout_ms": _frameStallTimeoutMs,
     "trainer_id": ref.watch(trainerIdProvider),

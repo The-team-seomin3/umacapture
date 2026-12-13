@@ -66,6 +66,9 @@ void main() {
       '${recordDir.path}/record.json',
     ).writeAsStringSync(const JsonEncoder.withIndent('    ').convert(record.toMap()));
     File('${recordDir.path}/trainee.jpg').writeAsBytesSync([9, 8, 7]);
+    final receipt = File('${info.storageDir.path}/kr_recognition/record-1/recognition-provenance.json');
+    receipt.createSync(recursive: true);
+    receipt.writeAsStringSync('private');
     final labels = File((info.modulesDir.filePath('labels.json')).path)..createSync(recursive: true);
     labels.writeAsStringSync(jsonEncode({'character': <String>[]}));
     final output = File('${tempRoot.path}/export.zip');
