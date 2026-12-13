@@ -1,0 +1,165 @@
+# Private KR capture handoff
+
+Use this offline Python 3.12+ module from the repository root with the
+[pinned factor environment](../kr_factor_ocr/README.md). No app launch,
+game automation, Drive API, scheduler or credentials. Use one trusted
+operator and a dedicated, access-controlled local state directory outside
+Git, installed modules, source and model trees. Keep every path, JSON
+response, draft, ZIP and ledger private. No automatic deletion or reset.
+
+## Select once, resume by source
+
+Use absolute paths in a private UTF-8 plan. Start with these fields,
+substituting the actual authorized paths.
+
+```json
+{
+  "active": "R:/private/kr/storage/chara_detail/active",
+  "state": "R:/private/handoff",
+  "config": "R:/private/factor-settings.json",
+  "sources": []
+}
+```
+
+Create the empty state directory once and reuse it across batches.
+Use the adapter's [flat settings](../kr_factor_ocr/APP_PROTOCOL.md)
+with pinned model, master, factor module and version. If configured,
+interpreter and adapter must point at the running Python and this
+checkout's factor adapter. Use a private settings copy. Never change the
+installed configuration just to pass preflight.
+
+```sh
+python -B -m tool.kr_capture_handoff discover --plan plan.json
+python -B -m tool.kr_capture_handoff prepare --plan plan.json
+python -B -m tool.kr_capture_handoff review-status --plan plan.json
+python -B -m tool.kr_capture_handoff run --plan plan.json
+```
+
+1. Inspect discovery output and skipped folders. Confirm KR origin and ownership
+   independently. The native region can be Japanese. Copy only authorized
+   source keys to `sources` (1 to 128). Each key covers eight required original
+   files across the three tabs and the optional trainee thumbnail when present. A change produces a new key. Discovery
+   covers every date and reports the packaging batch when known. Before
+   first use supply previous reviewed record file paths in `prior_exports`.
+   Discovery cannot know unregistered history. Never select all by default.
+2. Prepare preflights fresh OCR and loads existing work instead of rerunning
+   it. To adopt an existing session supply `existing_reviews` mapping the
+   source key to its absolute working directory. An incomplete session fails
+   closed. Preserve it and investigate before explicitly selecting other work.
+3. Use the returned working directory and discovered capture path with
+   the existing adapter's load and save-review operations. Inspect the entire
+   factor image, boundaries, every name and star crop and resolve owner
+   questions per the [review guide](../../docs/kr-factor-app.md#ocr-review-and-export).
+   Keep SID 0. No suggested row is auto-confirmed. Review-status loads
+   drafts without OCR. Run resumes through validation and returns the
+   batch digest and each reviewed record digest before identity input.
+4. Verify headers and supply observations as below. Verify and package
+   require existing work and use the same review validator, derived-record
+   projection and byte encoding as factor export. The export stays in
+   memory until packaging. Run combines preparation and packaging.
+   A verified record hash is a digest of the exact exported bytes,
+   distinct from the source key and batch digest.
+
+Exit 0 means the requested step succeeded, 2 means a pending stage
+(including a recorded send intent), 1 means an operational error.
+Invalid command syntax uses argparse's exit 2 with no JSON result.
+
+## Identity and duplicate evidence
+
+Add these fields to the plan, replacing all examples. Use the exact shared
+KR schema-2 snapshot and its independently obtained digest. Only standard
+format 2.0.0 active records are eligible. Confirm the visible name and
+outfit from the original header, including punctuation.
+
+```json
+{
+  "lookup": "R:/private/shared.sqlite3",
+  "lookup_sha256": "<lookup SHA-256>",
+  "card_list": "R:/private/character_card_info.json",
+  "card_list_sha256": "<reviewed ordered list SHA-256>",
+  "provenance": {
+    "batch": "<batch digest>",
+    "mode": "session",
+    "recognizer_version": "<exact version>",
+    "basis": "<reviewer and capture continuity evidence>",
+    "before": "<pre-session list digest>",
+    "after": "<post-session list digest>"
+  },
+  "observations": {
+    "<source key>": {
+      "record_sha256": "<reviewed record digest>",
+      "position": 1,
+      "character_name_ko": "<reviewed character>",
+      "outfit_name_ko": "<reviewed outfit>",
+      "basis": "<reviewer and header check>"
+    }
+  }
+}
+```
+
+For position zero include the [representative prediction](../kr_representative_identity/README.md)
+in the observation. The operator attests historical measurements and approval.
+The program checks bindings, not whether the operator actually observed them.
+Under [#63](https://github.com/The-team-seomin3/umacapture/issues/63),
+an installation route replaces before/after with mode `installation`,
+`baseline_list`, `baseline_model`, `continuous_fresh_process: true` and
+a top-level `character_model` path. Check version continuity at installation
+and handoff. Only with explicit approval for this batch may mode `owner`
+and a nonempty `approval` reference replace the historical digests. Keep
+the batch, recognizer version and basis in all modes. Without sufficient
+evidence keep the batch pending or use the separate authorized factor-only flow.
+
+Supply optional `numeric_reports` keyed by source with `path` and `sha256`
+of the verified complete numeric review. For historical comparisons,
+`verified_numbers` maps exported record digests to six reviewed integers
+(score, speed, stamina, power, guts, intelligence). Otherwise native values
+are comparison hints only. Numeric evidence never edits exported stats.
+Exact record and capture-identity matches block duplicate export. Ordered
+factor matches or equal six-number tuples require `repeat_review` mapping
+each flagged source to an object with a nonempty `basis` and `comparison`.
+Copy the complete corresponding `possible_repeats` value into `comparison`
+only after checking the listed peer digests, reasons and incoming export.
+Changed matches require fresh review. Previously packaged verified numbers
+are reused by export digest. Preserve distinct observations.
+Only Linux inventory review can link repeats. Absence of a flag is not proof
+of uniqueness.
+
+## Package and delivery
+
+```sh
+python -B -m tool.kr_capture_handoff verify --plan plan.json
+python -B -m tool.kr_capture_handoff package --plan plan.json
+python -B -m tool.kr_capture_handoff status --plan plan.json
+python -B -m tool.kr_capture_handoff record --plan plan.json --stage upload_pending --sha256 DIGEST --evidence LOCAL_REFERENCE
+```
+
+Verify builds and checks the ZIP in memory. Package stages it under the
+batch digest and checks readback. Repeated identical publication preserves
+the archive. Keep locks and partial output after an interruption for diagnosis.
+Use status for a previously packaged batch. Keep its original source selection.
+Never modify a published package. The private ZIP contains `records.zip`,
+`character_card_info.json`, `bridge.json`, `observations.json` and
+`owner-identity-receipt.json`. The inner digest binds observations and
+the exact record bytes provide Scout capture keys.
+
+Record each milestone once with the outer digest and a private evidence
+reference. Use a local filesystem (hard links required on POSIX). An interrupted
+write can leave a private temporary file. Only published events count.
+The ledger records operator attestations, not independent checks
+of external services. Do not include credentials. In order:
+
+1. Record `upload_pending` before upload. With authorization verify the
+   destination and permissions, upload privately and read back the hash
+   before recording `uploaded`.
+2. Record `delivery_pending` before sending the private link and digest
+   to the verified Evaluator chat. Record `delivered` after confirmation.
+   For either pending state reconcile the remote outcome before any retry.
+3. Record `evaluator_verified` only after Linux Scout import, factor baseline,
+   identity producer and actual CLI readback with row and identity counts.
+4. Record `inventory_published` after the verified inventory and receipt
+   are registered and current. Record `completed` after successful Parent
+   Advisory delivery per the [intake guide](https://github.com/The-team-seomin3/uma-parent-evaluator/blob/master/docs/owned-parent-factors.md#completing-a-new-owned-capture-intake).
+   Keep acceptance separate from subsequent scoring.
+
+Run synthetic tests from the repository root with
+`python -B -m unittest discover -s tool/kr_factor_ocr -p test_kr_capture_handoff.py`.
