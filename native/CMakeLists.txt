@@ -179,6 +179,7 @@ set(
         test/chara_detail/test_campaign_recognizer.cpp
         test/chara_detail/test_factor_recognizer.cpp
         test/chara_detail/test_recognizer_wiring.cpp
+        test/chara_detail/test_recognition_provenance.cpp
         test/chara_detail/test_status_header_recognizer.cpp
         test/chara_detail/test_skill_tab_recognizer.cpp
         test/chara_detail/test_support_card_recognizer.cpp
