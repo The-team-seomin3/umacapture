@@ -21,6 +21,7 @@ import '/src/core/fs/record_recovery_gate.dart';
 import '/src/core/fs/record_loader.dart' as record_loader;
 import '/src/core/fs/record_scan_claim.dart';
 import '/src/core/fs/record_store_unavailable.dart';
+import '/src/core/kr_recognition_admission.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/platform_controller.dart';
 import '/src/core/providers.dart';
@@ -1500,7 +1501,10 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
   /// attempt the record belongs to; see [_reportRejectedDuplicate]).
   ///
   /// Defaulted to true, so every caller that does not know about imports keeps a live capture's cue.
-  bool add(CharaDetailRecord record, {bool notifyDuplicate = true}) {
+  bool add(CharaDetailRecord record, {bool notifyDuplicate = true}) =>
+      _add(record, notifyDuplicate: notifyDuplicate, initialCapture: false);
+
+  bool _add(CharaDetailRecord record, {required bool notifyDuplicate, required bool initialCapture}) {
     final plan = _resolveAddition(record);
     if (plan.duplicatedId != null) {
       // A directory named by an id the store already holds is that stored
@@ -1514,7 +1518,17 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
     }
 
     for (final updated in plan.activePersists) {
+      // Only the incoming record can acquire initial evidence. Linking an
+      // existing child during a later capture must never refresh its binding.
+      final confirm = initialCapture && updated.id == record.id
+          ? beginKrAdmission(
+              _pathInfo.storageDir / krRecognitionDirectoryName / record.id,
+              recordPathOf(record).filePath('record.json'),
+              updated.toRecordJsonBytes(),
+            )
+          : null;
       _persist(updated);
+      confirm?.call();
     }
     ref.read(charaDetailArchiveStorageLoaderProvider.notifier).applyInheritanceUpdates(plan.archiveUpdates);
     _updateRecordInfo(plan.resolvedRecord!);
@@ -1954,7 +1968,11 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
     final result = CharaDetailRecord.load(rootDirectory / id);
     switch (result) {
       case RecordLoaded(:final record):
-        final admitted = add(record, notifyDuplicate: notifyDuplicate);
+        final admitted = _add(
+          record,
+          notifyDuplicate: notifyDuplicate,
+          initialCapture: liveCapture && isKoreanFactorApp && !record.isInheritanceOnly && getBy(id: id) == null,
+        );
         if (admitted && liveCapture && isKoreanFactorApp && !record.isInheritanceOnly) {
           admitCampaignCapture(ref, record.id, record.metadata.capturedDate, captureSession);
         }

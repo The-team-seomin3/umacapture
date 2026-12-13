@@ -195,13 +195,30 @@ object with exactly one pin per selected original.
 }
 ```
 
+If the live KR desktop app found a unique parent on **initial admission**,
+keep both additional private files in that directory. The app saves the
+exact original as `native-record.json` before persistence. After reading back
+the intended bytes it creates `admission.json` once, binding the native
+receipt digest to the exact persisted record digest. Add
+`"admission_sha256": "<lowercase SHA-256 of admission.json>"` alongside
+`generation` and `sha256` in that source pin. The source key still comes
+from discovery on the persisted record. Without an admission write, leave
+the pin unchanged and retain just the native receipt.
+
+The verifier checks both ends of the transition. Only the first assignment of
+`metadata.record_id.parent1` or `parent2` and its optional
+`metadata.relation_bonus` can differ in the JSON content. Never refresh
+the admission proof for a later parent match, a manual resolution or a
+regeneration. A partial pair blocks verification. Neither private file
+belongs in an ordinary export or the handoff package.
+
 Use the same plan for `verify` and `package` or `run`. Check
 `runtime_receipts_verified` in the successful local result against the
 selected count. Discovery, review and ledger status do not verify receipts.
 Missing, extra, interrupted, stale or regenerated evidence blocks this check.
 The recognizer reserves the directory once. Regeneration marks it before
-writing and retains the first receipt. Even an inheritance edit to the original
-record invalidates its exact byte binding. An ordinary capture can still
+writing and retains the first receipt. Any later edit, including inheritance
+changes, invalidates the bound persisted bytes. An ordinary capture can still
 succeed without a receipt. Never synthesize one or remove a failed check to
 claim verification. For eligible legacy inputs keep using the independently
 authorized procedure without this option.
@@ -214,3 +231,13 @@ effective-time, fresh process and continuity checks, visible header review,
 KR lookup, bridge and actual Evaluator checks. Neither the private receipt
 nor its pins are added to the handoff ZIP. Source keys, reviewed record bytes
 and prior packages retain their existing semantics.
+
+
+For the synthetic cross-runtime regression on Linux with the pinned Flutter
+SDK already prepared, run from the repository root in the Python environment
+used for the handoff tests. The test runs the actual completion listener and
+feeds its output into the synthetic handoff CLI fixture.
+
+```sh
+PYTHONPATH=tool/kr_factor_ocr KR_ADMISSION_FLUTTER=1 python -B -m unittest test_kr_capture_handoff.Handoff.test_initial_admission
+```

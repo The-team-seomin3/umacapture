@@ -196,6 +196,44 @@ def status(directory, args):
         require(events(directory, digest) == stage, "Ledger readback failed")
     return dict(batch=directory.name, stage=stage, archive=str(target), sha256=digest)
 
+def native_record_digest(directory, pin, current):
+    """Validate the one allowed transition, never normalize later edits to the admitted file."""
+    receipt = directory / "recognition-provenance.json"
+    members = set(directory.iterdir())
+    if "admission_sha256" not in pin:
+        require(members == {receipt}, "Unexpected or interrupted recognition evidence")
+        return app.kr.digest(current)
+
+    original = directory / "native-record.json"
+    admission = directory / "admission.json"
+    require(members == {receipt, original, admission}, "Incomplete or regenerated admission evidence")
+    for path in (original, admission):
+        app.no_links(path)
+        require(path.is_file(), "Missing admission evidence")
+    expected = dict(schema_version=1, receipt_sha256=pin["sha256"], admitted_sha256=app.kr.digest(current))
+    require(app.kr.digest(admission) == pin["admission_sha256"] and encode(read(admission)) == encode(expected),
+            "Admission pin or persisted record mismatch")
+
+    native_hash = app.kr.digest(original)
+    before, after = read(original), read(current)
+    exporter.full_record(before)
+    exporter.full_record(after)
+    old, new = before["metadata"], after["metadata"]
+    parents = ("parent1", "parent2")
+    require(all(old["record_id"].get(k) is None for k in parents)
+            and old.get("relation_bonus") is None
+            and any(nonempty(new["record_id"].get(k)) for k in parents),
+            "Expected initial parent assignment")
+    for metadata in (old, new):
+        for key in parents:
+            metadata["record_id"].pop(key, None)
+        metadata.pop("relation_bonus", None)
+    require(encode(before) == encode(after) and native_hash == app.kr.digest(original)
+            and app.kr.digest(current) == expected["admitted_sha256"],
+            "Admission changed non-inheritance data")
+    return native_hash
+
+
 def verify_runtime(plan, requests):
     """Additional local gate. Never treat a receipt as permission to skip installation evidence."""
     if "runtime_receipts" not in plan:
@@ -215,8 +253,7 @@ def verify_runtime(plan, requests):
         directory = root / record_id
         path = directory / "recognition-provenance.json"
         app.no_links(path)
-        require(directory.is_dir() and set(directory.iterdir()) == {path} and path.is_file(),
-                "Missing, interrupted or regenerated evidence")
+        require(path.is_file(), "Missing recognition evidence")
         pin = pins[source]
         require(app.kr.digest(path) == pin["sha256"], "Receipt digest mismatch")
         receipt = read(path)
@@ -227,7 +264,7 @@ def verify_runtime(plan, requests):
         expected = dict(schema_version=1, generation=generation, region=meta["region"],
                         recognizer_version=meta["recognizer_version"], record_id=record_id,
                         character_onnx_sha256=proof["baseline_model"], ordered_mapping_sha256=proof["baseline_list"],
-                        record_sha256=app.kr.digest(folder / "record.json"),
+                        record_sha256=native_record_digest(directory, pin, folder / "record.json"),
                         prediction_sha256=app.kr.digest(folder / "prediction.json"),
                         factor_png_sha256=app.kr.digest(folder / "factor.png"))
         require(encode(receipt) == encode(expected) and app.kr.digest(path) == pin["sha256"],

@@ -2,6 +2,8 @@
 from contextlib import closing, redirect_stdout
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import sqlite3
 import unittest
@@ -206,6 +208,88 @@ class Handoff(unittest.TestCase):
         (directory / "regenerated").mkdir()
         self.call("verify", 1)
         self.assertEqual(cli.read(path), receipt)
+
+    def test_initial_admission(self):
+        record = self.adapter.fixture.record
+        record.pop("future_extension")
+        meta = record["metadata"]
+        self.source = self.source.rename(self.active / meta["record_id"]["self"])
+        current = self.source / "record.json"
+        current.write_bytes(cli.encode(record))
+        root = self.root / "kr_recognition"
+        directory = root / self.source.name
+        directory.mkdir(parents=True)
+        receipt = directory / "recognition-provenance.json"
+        original = directory / "native-record.json"
+        admission = directory / "admission.json"
+        model = self.root / "character.onnx"
+        model.write_bytes(b"registered model")
+        ordered = cli.encode([{"gid": 10}] * (record["trainee"]["card"] + 1))
+        generation = "11111111-1111-4111-8111-111111111111"
+        receipt.write_bytes(cli.encode(dict(schema_version=1, generation=generation, record_id=self.source.name,
+            region=meta["region"], recognizer_version=meta["recognizer_version"],
+            ordered_mapping_sha256=cli.sha256(ordered), character_onnx_sha256=cli.app.kr.digest(model),
+            record_sha256=cli.app.kr.digest(current), prediction_sha256=cli.app.kr.digest(self.source / "prediction.json"),
+            factor_png_sha256=cli.app.kr.digest(self.source / "factor.png"))))
+        pin = dict(generation=generation, sha256=cli.app.kr.digest(receipt))
+
+        def confirm():
+            admission.write_bytes(cli.encode(dict(schema_version=1, receipt_sha256=pin["sha256"],
+                                                   admitted_sha256=cli.app.kr.digest(current))))
+            pin["admission_sha256"] = cli.app.kr.digest(admission)
+
+        if os.environ.get("KR_ADMISSION_FLUTTER") == "1":
+            # Optional cross-runtime test. Consume exactly what the desktop completion listener persisted.
+            (directory / "record.json").write_bytes(current.read_bytes())
+            subprocess.run([".fvm/flutter_sdk/bin/flutter", "test", "--no-pub", "--reporter", "expanded",
+                            "--dart-define=UMACAPTURE_VARIANT=kr", f"--dart-define=KR_ADMISSION_FIXTURE={directory}",
+                            "test/capture_merge_synchrony_test.dart", "--plain-name", "initial KR parent admission"],
+                           check=True)
+            (directory / "record.json").unlink()
+            current.write_bytes((directory / "admitted.json").read_bytes())
+            (directory / "admitted.json").unlink()
+            pin["admission_sha256"] = cli.app.kr.digest(admission)
+        else:
+            original.write_bytes(current.read_bytes())
+            linked = cli.read(current)
+            linked["metadata"]["record_id"]["parent1"] = "stored"
+            linked["metadata"]["relation_bonus"] = 0
+            current.write_bytes(cli.encode(linked))
+            confirm()
+
+        self.source_key, = self.call("discover")["captures"]
+        self.plan["sources"] = [self.source_key]
+        self.review()
+        self.plan["character_model"] = str(model)
+        self.plan["provenance"].update(mode="installation", baseline_list=cli.sha256(ordered),
+                                       baseline_model=cli.app.kr.digest(model), continuous_fresh_process=True)
+        legacy = self.call("verify")
+        self.plan["runtime_receipts"] = dict(root=str(root), pins={self.source_key: pin})
+        result = self.call("package")
+        self.assertEqual(result["sha256"], legacy["sha256"])
+        self.assertEqual(result["runtime_receipts_verified"], 1)
+        requests = {self.source_key: {"capture": str(self.source)}}
+        admitted = current.read_bytes()
+        for bad in (admitted + b" ", admitted.replace(b"stored", b"other"), original.read_bytes()):
+            current.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                cli.verify_runtime(self.plan, requests)
+        current.write_bytes(admitted)
+        saved = admission.read_bytes()
+        admission.write_bytes(b"{")
+        self.call("verify", 1)
+        admission.write_bytes(saved)
+        tampered = cli.read(current)
+        tampered["evaluation_value"] += 1
+        current.write_bytes(cli.encode(tampered))
+        confirm()
+        with self.assertRaisesRegex(ValueError, "non-inheritance"):
+            cli.verify_runtime(self.plan, requests)
+        current.write_bytes(admitted)
+        admission.write_bytes(saved)
+        pin["admission_sha256"] = cli.app.kr.digest(admission)
+        (directory / "regenerated").mkdir()
+        self.call("verify", 1)
 
     def test_pinned_numeric_and_tamper(self):
         self.review()

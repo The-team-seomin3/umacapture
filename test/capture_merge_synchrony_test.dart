@@ -25,6 +25,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:umacapture/src/core/app_variant.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
@@ -91,10 +93,12 @@ void main() {
   String started(String id) => jsonEncode({'type': 'onCharaDetailStarted', 'record_id': id});
 
   /// Boots the real store and the real controller over a temp store holding one record (card 1).
-  Future<({ProviderContainer container, PlatformController controller, DirectoryPath activeDir})> boot() async {
+  Future<({ProviderContainer container, PlatformController controller, DirectoryPath activeDir})> boot({
+    CharaDetailRecord? parent,
+  }) async {
     final root = DirectoryPath(tempRoot.path);
     final activeDir = pathInfoFor(root).charaDetailActiveDir;
-    writeRecord(activeDir, makeRecord(id: 'stored', card: 1));
+    writeRecord(activeDir, parent ?? makeRecord(id: 'stored', card: 1));
 
     final container = ProviderContainer(
       overrides: [
@@ -125,6 +129,57 @@ void main() {
     body();
     return fence.future;
   }
+
+  test('initial KR parent admission binds the exact persisted bytes', () async {
+    const fixture = String.fromEnvironment('KR_ADMISSION_FIXTURE');
+    final original = File(fixture.isEmpty ? 'test/fixtures/chara_detail_record.json' : '$fixture/record.json');
+    final child = CharaDetailRecord.fromRecordJson(original.readAsStringSync());
+    final parent = makeRecord(id: 'stored', card: child.family.parent1.self.card, self: child.factors.parent1);
+    final env = await boot(parent: parent);
+    final active = env.activeDir / child.id;
+    final destination = File(active.filePath('record.json').path)..createSync(recursive: true);
+    destination.writeAsBytesSync(original.readAsBytesSync());
+    final evidence = pathInfoFor(DirectoryPath(tempRoot.path)).storageDir / 'kr_recognition' / child.id;
+    final receipt = evidence.filePath('recognition-provenance.json').toFile()..createSync(recursive: true);
+    if (fixture.isEmpty) {
+      receipt.writeAsStringSync(
+        jsonEncode({
+          'schema_version': 1,
+          'record_id': child.id,
+          'record_sha256': sha256.convert(original.readAsBytesSync()).toString(),
+        }),
+      );
+    } else {
+      File('$fixture/recognition-provenance.json').copySync(receipt.path);
+    }
+    final receiptBytes = receipt.readAsBytesSync();
+    final persisted = await atNextEventLoopTask(
+      () => env.controller.handleNativeMessage(finished(child.id)),
+      () => destination.readAsBytesSync(),
+    );
+    expect(CharaDetailRecord.fromRecordJson(utf8.decode(persisted)).metadata.recordId.parent1, 'stored');
+    expect(receipt.readAsBytesSync(), receiptBytes);
+    final proof = evidence.filePath('admission.json').toFile();
+    expect(proof.existsSync(), isKoreanFactorApp);
+    if (!isKoreanFactorApp) return;
+    final saved = evidence.filePath('native-record.json').toFile();
+    expect(saved.readAsBytesSync(), original.readAsBytesSync());
+    final confirmation = proof.readAsBytesSync();
+    expect(jsonDecode(utf8.decode(confirmation)), {
+      'schema_version': 1,
+      'receipt_sha256': sha256.convert(receiptBytes).toString(),
+      'admitted_sha256': sha256.convert(persisted).toString(),
+    });
+    if (fixture.isNotEmpty) {
+      saved.copySync('$fixture/native-record.json');
+      proof.copySync('$fixture/admission.json');
+      destination.copySync('$fixture/admitted.json');
+    }
+    destination.writeAsBytesSync(original.readAsBytesSync());
+    await atNextEventLoopTask(() => env.controller.handleNativeMessage(finished(child.id)), () => true);
+    expect(proof.readAsBytesSync(), confirmation);
+    expect(saved.readAsBytesSync(), original.readAsBytesSync());
+  });
 
   test('a captured record is in the store before the event loop turns', () async {
     final env = await boot();
