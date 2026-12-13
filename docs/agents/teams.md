@@ -28,7 +28,7 @@ records Capture Data Team's placement under Recognition. The
 [#74 owner decision](https://github.com/The-team-seomin3/umacapture/issues/74)
 transfers Windows desktop delivery from General to the existing Windows Build Team.
 
-## Team labels for new issues and PRs
+### Team labels for new issues and PRs
 
 Choose an existing label by the main deliverable and confirmed responsibility
 in the [map above](#responsibility-map). The author, requester or a component
@@ -52,7 +52,7 @@ A Windows evidence transfer alone, including work by Capture Data or Collabo,
 does not establish a build, reader or UI deliverable. Labels help people find
 work. They do not assign work, route requests or authorize implementation.
 
-## Local evidence by task stage
+### Local evidence by task stage
 
 Use the applicable global entry's `docs/development-workflow.md#task-stages` with these local references.
 At intake, check [issue context](../../AGENTS.md#issue-context-and-decision-continuity)
