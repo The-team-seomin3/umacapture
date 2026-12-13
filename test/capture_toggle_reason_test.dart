@@ -52,6 +52,7 @@ import 'package:umacapture/src/gui/theme_extensions.dart';
 import 'package:umacapture/src/preference/notifier.dart';
 
 import 'support/hive.dart';
+import 'support/keyboard_activation.dart';
 import 'support/localization.dart';
 
 const _toggleKey = ValueKey("capture_control_button");
@@ -238,6 +239,17 @@ void main() {
     const restoreReason = '저장된 보정 결과 확인 작업이 끝난 뒤 동영상 가져오기 버튼을 사용할 수 있습니다.';
     expectImport(reason: restoreReason);
     expect(find.text(restoreReason), findsNothing);
+    final help = find.byKey(const ValueKey('video_import_help'));
+    expect(await tabTo(tester, help), isTrue);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text(restoreReason), findsOneWidget);
+    expect(focusIsWithin(pick), isFalse);
+    await activateFocused(tester);
+    expectImport(reason: restoreReason);
+    expect(starts, 0);
+    expect(await tabTo(tester, find.byKey(_toggleKey)), isTrue);
+    await tester.pump();
+    expect(find.text(restoreReason), findsNothing);
     await tester.tap(find.byKey(_toggleKey));
     await tester.pump();
     final cancel = find.byKey(const ValueKey('capture_waiting_cancel'));
@@ -253,6 +265,7 @@ void main() {
     expect(starts, 0);
 
     expectImport();
+    expect(help, findsNothing);
     final next = registry.claimUntilReleased(kind: LongReadKind.startupRestore, paths: paths);
     await tester.pump();
     await tester.tap(find.byKey(_toggleKey));

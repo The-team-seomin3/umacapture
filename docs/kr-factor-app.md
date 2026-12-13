@@ -45,7 +45,9 @@ During automatic restoration, a start can wait for the current reader to finish.
 Select **취소** on the waiting control to cancel the request. A conflicting
 storage or module operation displays a reason below the controls when it
 blocks screen capture. If only **동영상 가져오기** is blocked by a busy folder,
-hover over that disabled button for the reason.
+hover over the disabled button or press **Tab** to focus the help icon beside
+it. Both show the reason. **Enter** and **Space** on the help icon show help
+without opening the video picker.
 
 A fresh KR root
 needs its existing capture module installed using the settings screen's local

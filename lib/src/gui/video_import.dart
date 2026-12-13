@@ -212,7 +212,7 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
     // dialog closes, which can be minutes later and after this page has been disposed. The container
     // is the app's and outlives it, so the gate stays answerable for as long as the import can start.
     final container = ProviderScope.containerOf(context, listen: false);
-    return Disabled(
+    final control = Disabled(
       disabled: blocker != null,
       tooltip: switch (blocker) {
         null => null,
@@ -255,6 +255,8 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
               ),
       ),
     );
+    if (blocker != VideoImportBlocker.longRead || longReadTooltip == null) return control;
+    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [control, _ImportHelp(longReadTooltip!)]);
   }
 
   Widget _cancelButton(VideoImportState state) {
@@ -304,6 +306,42 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
       // cover. The regeneration gate above is re-asked precisely because it has no such window --
       // a batch can auto-start while the dialog is open and nothing below the front end can see it.
       heldByLongRead: false,
+    );
+  }
+}
+
+/// The disabled picker is excluded from Tab traversal. Give its explanation
+/// a separate focus target without granting it the picker's action.
+class _ImportHelp extends StatefulWidget {
+  const _ImportHelp(this.reason);
+  final String reason;
+
+  @override
+  State<_ImportHelp> createState() => _ImportHelpState();
+}
+
+class _ImportHelpState extends State<_ImportHelp> {
+  var _tooltip = GlobalKey<TooltipState>();
+
+  void _showReason() => _tooltip.currentState?.ensureTooltipVisible();
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        if (focused) {
+          _showReason();
+        } else if (mounted) {
+          // Remove only this tooltip when Tab moves on.
+          setState(() => _tooltip = GlobalKey<TooltipState>());
+        }
+      },
+      child: IconButton(
+        key: const ValueKey('video_import_help'),
+        onPressed: _showReason,
+        icon: Tooltip(key: _tooltip, message: widget.reason, child: const Icon(Symbols.help_rounded)),
+      ),
     );
   }
 }
