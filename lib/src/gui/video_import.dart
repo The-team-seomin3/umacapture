@@ -188,7 +188,9 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
   @override
   final bool? supported;
 
-  const VideoImportButton({super.key, this.importState, this.available, this.supported});
+  final String? longReadTooltip;
+
+  const VideoImportButton({super.key, this.importState, this.available, this.supported, this.longReadTooltip});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -212,7 +214,11 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
     final container = ProviderScope.containerOf(context, listen: false);
     return Disabled(
       disabled: blocker != null,
-      tooltip: blocker == null ? null : videoImportBlockerText(blocker),
+      tooltip: switch (blocker) {
+        null => null,
+        VideoImportBlocker.longRead => longReadTooltip ?? videoImportBlockerText(blocker),
+        _ => videoImportBlockerText(blocker),
+      },
       // The same 100 ms cross-fade the capture toggle swaps its own two labels with, so the two
       // controls in this row change state the same way.
       child: AnimatedSwitcher(
@@ -322,7 +328,11 @@ class VideoImportGateNotice extends ConsumerWidget with _VideoImportFacade {
   @override
   final bool? supported;
 
-  const VideoImportGateNotice({super.key, this.importState, this.available, this.supported});
+  // The KR desktop card explains screen contention separately and keeps
+  // import-only storage contention on the disabled button.
+  final bool showLongRead;
+
+  const VideoImportGateNotice({super.key, this.importState, this.available, this.supported, this.showLongRead = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -343,6 +353,7 @@ class VideoImportGateNotice extends ConsumerWidget with _VideoImportFacade {
     // three would state a fact the user is already looking at, in smaller type, a few rows apart.
     // None is lost: the control's tooltip still names the gate that disabled it.
     if (blocker == null ||
+        (!showLongRead && blocker == VideoImportBlocker.longRead) ||
         blocker == VideoImportBlocker.importing ||
         blocker == VideoImportBlocker.capturing ||
         blocker == VideoImportBlocker.picking) {

@@ -89,11 +89,12 @@ Future<void> _pumpCard(
   bool captureSupported = true,
   bool controllerAvailable = true,
   bool heldByLongRead = false,
+  bool nativeEvents = false,
   PathInfo? layout,
 }) async {
   final container = ProviderContainer(
     overrides: [
-      capturingStateProvider.overrideWith((ref) => false),
+      if (!nativeEvents) capturingStateProvider.overrideWith((ref) => false),
       // Null unless a case asks for a holder, which is the state the loader leaves it in here.
       pathLayoutProvider.overrideWith((ref) => heldByLongRead ? _layout : layout),
       platformControllerProvider.overrideWith((ref) {
@@ -129,6 +130,7 @@ Future<void> _pumpCard(
             child: CaptureControlGroup(
               importState: notifier,
               importAvailable: true,
+              importSupported: true,
               frameGrabAvailable: true,
               captureSupported: captureSupported,
             ),
@@ -185,32 +187,64 @@ void main() {
 
   testWidgets('KR capture waits for restore, cancels, and dispatches once on release', (tester) async {
     var starts = 0;
+    var stops = 0;
+    final pick = find.byKey(const ValueKey('video_import_pick_button'));
+    void expectImport({String? reason}) {
+      final gate = tester.widget<Disabled>(find.ancestor(of: pick, matching: find.byType(Disabled)).first);
+      expect(gate.disabled, reason != null);
+      expect(gate.tooltip, reason);
+      expect(tester.widget<FilledButton>(pick).onPressed == null, reason != null);
+      expect(find.text(longReadBusyMessage()), findsNothing);
+    }
+
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       PlatformChannel.channel,
       (call) async {
         if (call.method == 'startCapture') {
           starts++;
+        } else if (call.method == 'stopCapture') {
+          stops++;
         }
         return null;
       },
     );
-    await _pumpCard(tester, layout: _layout);
+    await _pumpCard(tester, layout: _layout, nativeEvents: true);
     final container = ProviderScope.containerOf(tester.element(find.byType(CaptureControlGroup)), listen: false);
     final registry = container.read(longReadRegistryProvider.notifier);
     final paths = liveCaptureLongReadPaths(_layout);
+    expectImport();
+    final module = registry.claimUntilReleased(kind: LongReadKind.moduleInstall, paths: [_layout.modulesDir]);
+    await tester.pump();
+    const moduleNotice = '인식 모듈 설치 작업이 끝난 뒤 화면 캡처 버튼을 사용할 수 있습니다.';
+    expect(find.text(moduleNotice), findsOneWidget);
+    expect(_gate(tester).tooltip, moduleNotice);
+    expect(tester.widget<TwoStateButton>(find.byKey(_toggleKey)).enabled, isFalse);
+    expectImport(reason: '인식 모듈 설치 작업이 끝난 뒤 동영상 가져오기 버튼을 사용할 수 있습니다.');
+    registry.release(module);
+    await tester.pump();
+    expect(find.text(moduleNotice), findsNothing);
+    expectImport();
     final first = registry.claimUntilReleased(kind: LongReadKind.startupRestore, paths: paths);
     final zip = registry.claimUntilReleased(kind: LongReadKind.zip, paths: paths);
     await tester.pump();
     expect(_gate(tester).disabled, isTrue);
+    expect(find.text(_gate(tester).tooltip!), findsOneWidget);
+    expect(_gate(tester).tooltip, contains('저장소 압축'));
     registry.release(zip);
     await tester.pump();
     expect(_gate(tester).disabled, isFalse);
+    expect(_gate(tester).tooltip, isNull);
+    expect(find.textContaining('저장소 압축'), findsNothing);
+    const restoreReason = '저장된 보정 결과 확인 작업이 끝난 뒤 동영상 가져오기 버튼을 사용할 수 있습니다.';
+    expectImport(reason: restoreReason);
+    expect(find.text(restoreReason), findsNothing);
     await tester.tap(find.byKey(_toggleKey));
     await tester.pump();
     final cancel = find.byKey(const ValueKey('capture_waiting_cancel'));
     expect(cancel, findsOneWidget);
     expect(container.read(krCapturePriorityProvider), KrCapturePriority.waiting);
     expect(starts, 0);
+    expectImport(reason: restoreReason);
     await tester.tap(cancel);
     await tester.pump();
     registry.release(first);
@@ -218,6 +252,7 @@ void main() {
     expect(container.read(krCapturePriorityProvider), KrCapturePriority.idle);
     expect(starts, 0);
 
+    expectImport();
     final next = registry.claimUntilReleased(kind: LongReadKind.startupRestore, paths: paths);
     await tester.pump();
     await tester.tap(find.byKey(_toggleKey));
@@ -237,7 +272,16 @@ void main() {
     final controller = container.read(platformControllerProvider)!;
     controller.handleNativeMessage('{"type":"onCaptureStarted"}');
     expect(container.read(krCapturePriorityProvider), KrCapturePriority.capturing);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(_gate(tester).disabled, isFalse);
+    expect(find.byKey(const ValueKey('capture_stop_label')), findsOneWidget);
+    expectImport(reason: appSentenceAt(videoImportBlockerKey(VideoImportBlocker.capturing)));
+    await tester.tap(find.byKey(_toggleKey));
+    await tester.pump();
+    expect(stops, 1);
     controller.handleNativeMessage('{"type":"onCaptureStopped"}');
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.pump();
     expect(container.read(krCapturePriorityProvider), KrCapturePriority.idle);
   }, skip: !isKoreanFactorApp);
@@ -314,6 +358,7 @@ void main() {
       bool supported = true,
       CaptureActivity activity = CaptureActivity.idle,
       bool heldByLongRead = false,
+      bool nativeEvents = false,
     }) => resolveCaptureToggleBlocker(
       controllerUnavailable: !controller,
       captureUnsupported: !supported,
@@ -416,7 +461,10 @@ void main() {
       await _pumpFor(tester, blocker);
       final gate = _gate(tester);
       expect(gate.disabled, isTrue, reason: '$blocker');
-      expect(gate.tooltip, appSentenceAt(captureToggleBlockerKey(blocker)), reason: '$blocker');
+      final expected = isKoreanFactorApp && blocker == CaptureToggleBlocker.longRead
+          ? '저장소 압축 작업이 끝난 뒤 화면 캡처 버튼을 사용할 수 있습니다.'
+          : appSentenceAt(captureToggleBlockerKey(blocker));
+      expect(gate.tooltip, expected, reason: '$blocker');
       // Stated as its own expectation so a regression names itself: the old else-arm handed
       // `controllerUnavailable`'s sentence to anything that fell through to it.
       for (final other in CaptureToggleBlocker.values.where((b) => b != blocker)) {

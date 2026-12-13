@@ -20,25 +20,20 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
-  testWidgets('workflow explains actual OCR ownership and retains the capture entry', (tester) async {
-    var captureOpened = false;
+  testWidgets('workflow explains actual OCR ownership and retains three-tab guidance without a duplicate shortcut', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          home: Scaffold(
-            body: KrFactorWorkflowPanel(
-              dataRoot: root.path,
-              loadSettings: false,
-              onOpenCapture: () => captureOpened = true,
-            ),
-          ),
+          home: Scaffold(body: KrFactorWorkflowPanel(dataRoot: root.path, loadSettings: false)),
         ),
       ),
     );
     expect(find.text('한국어 인자 OCR · Phase 1'), findsOneWidget);
     expect(find.textContaining('비인자 항목은 JP'), findsOneWidget);
-    await tester.tap(find.text('기존 3탭 캡처 화면'));
-    expect(captureOpened, isTrue);
+    expect(find.text('기존 3탭 캡처 화면'), findsNothing);
+    expect(find.textContaining('기존 3탭 수집'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

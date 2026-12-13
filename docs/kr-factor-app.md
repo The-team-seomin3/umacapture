@@ -40,7 +40,14 @@ No runtime, Korean model or master is automatically installed or downloaded.
 See the [producer manual](../tool/kr_factor_ocr/README.md) for exact pins and
 input/namespace contracts.
 
-**기존 3탭 캡처 화면** retains ordinary owner-operated capture. A fresh KR root
+Open **캡처** from the navigation rail or drawer and select **화면 캡처**.
+During automatic restoration, a start can wait for the current reader to finish.
+Select **취소** on the waiting control to cancel the request. A conflicting
+storage or module operation displays a reason below the controls when it
+blocks screen capture. If only **동영상 가져오기** is blocked by a busy folder,
+hover over that disabled button for the reason.
+
+A fresh KR root
 needs its existing capture module installed using the settings screen's local
 module-ZIP import. KR reads its local capture module and does not automatically
 update it; this keeps review/module byte bindings stable. Capturing still creates

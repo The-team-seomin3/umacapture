@@ -137,7 +137,12 @@ Future<_Card> _pumpCard(
         theme: _theme(),
         home: Scaffold(
           body: SingleChildScrollView(
-            child: CaptureControlGroup(importState: notifier, importAvailable: true, frameGrabAvailable: true),
+            child: CaptureControlGroup(
+              importState: notifier,
+              importAvailable: true,
+              importSupported: true,
+              frameGrabAvailable: true,
+            ),
           ),
         ),
       ),
