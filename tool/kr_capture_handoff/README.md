@@ -37,8 +37,8 @@ python -B -m tool.kr_capture_handoff run --plan plan.json
 
 1. Inspect discovery output and skipped folders. Confirm KR origin and ownership
    independently. The native region can be Japanese. Copy only authorized
-   source keys to `sources` (1 to 128). Each key covers the nine original
-   files, including all three tabs. A change produces a new key. Discovery
+   source keys to `sources` (1 to 128). Each key covers eight required original
+   files across the three tabs and the optional trainee thumbnail when present. A change produces a new key. Discovery
    covers every date and reports the packaging batch when known. Before
    first use supply previous reviewed record file paths in `prior_exports`.
    Discovery cannot know unregistered history. Never select all by default.
@@ -58,7 +58,7 @@ python -B -m tool.kr_capture_handoff run --plan plan.json
    projection and byte encoding as factor export. The export stays in
    memory until packaging. Run combines preparation and packaging.
    A verified record hash is a digest of the exact exported bytes,
-   distinct from the nine-file source key and batch digest.
+   distinct from the source key and batch digest.
 
 Exit 0 means the requested step succeeded, 2 means a pending stage
 (including a recorded send intent), 1 means an operational error.
@@ -116,7 +116,11 @@ of the verified complete numeric review. For historical comparisons,
 are comparison hints only. Numeric evidence never edits exported stats.
 Exact record and capture-identity matches block duplicate export. Ordered
 factor matches or equal six-number tuples require `repeat_review` mapping
-each flagged source to a review explanation. Preserve distinct observations.
+each flagged source to an object with a nonempty `basis` and `comparison`.
+Copy the complete corresponding `possible_repeats` value into `comparison`
+only after checking the listed peer digests, reasons and incoming export.
+Changed matches require fresh review. Previously packaged verified numbers
+are reused by export digest. Preserve distinct observations.
 Only Linux inventory review can link repeats. Absence of a flag is not proof
 of uniqueness.
 
@@ -139,7 +143,9 @@ Never modify a published package. The private ZIP contains `records.zip`,
 the exact record bytes provide Scout capture keys.
 
 Record each milestone once with the outer digest and a private evidence
-reference. The ledger records operator attestations, not independent checks
+reference. Use a local filesystem (hard links required on POSIX). An interrupted
+write can leave a private temporary file. Only published events count.
+The ledger records operator attestations, not independent checks
 of external services. Do not include credentials. In order:
 
 1. Record `upload_pending` before upload. With authorization verify the

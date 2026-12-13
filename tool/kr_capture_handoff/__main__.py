@@ -3,6 +3,8 @@ import argparse
 from contextlib import redirect_stdout
 import io
 import json
+import os
+import tempfile
 from pathlib import Path
 import sqlite3
 import sys
@@ -32,6 +34,8 @@ def snapshot(folder):
     for name in FILES:
         path = folder / name
         app.no_links(path)
+        if name == "trainee.jpg" and not path.exists():
+            continue
         require(path.is_file() and path.stat().st_size, "Incomplete capture")
         hashes[name] = app.kr.digest(path)
     record = read(folder / "record.json")
@@ -69,7 +73,8 @@ def existing(state):
                     require(item["capture_key"] == "sha256:" + sha256(raw), "Invalid record pin")
                     source = item["source_sha256"]
                     require(source not in previous, "Source already packaged twice")
-                    previous[source] = path.parent.name, raw
+                    numbers = receipt["comparison"]["verified_numbers"].get(sha256(raw))
+                    previous[source] = path.parent.name, raw, numbers
     return previous
 
 
@@ -118,8 +123,8 @@ def export(request, review_hash):
 
 def compare(exports, history, numeric):
     # Never coalesce a repeat on a heuristic. Keep exact file duplicates out.
-    seen, identities, factors, scores = set(), set(), set(), set()
-    potential = []
+    seen, identities, factors, scores = set(), set(), {}, {}
+    potential = {}
     for source, raw in [(None, raw) for raw in history] + sorted(exports.items()):
         record = json.loads(raw)
         meta = record["metadata"]
@@ -137,10 +142,16 @@ def compare(exports, history, numeric):
                        ("speed", "stamina", "power", "guts", "intelligence"))]
         require(isinstance(numbers, list) and len(numbers) == 6 and all(type(n) is int for n in numbers),
                 "Invalid comparison values")
-        if source and (signature in factors or tuple(numbers) in scores):
-            potential.append(source)
-        factors.add(signature)
-        scores.add(tuple(numbers))
+        peers = {}
+        for index, value, reason in ((factors, signature, "ordered_factors"),
+                                     (scores, tuple(numbers), "score_and_stats")):
+            matches = index.setdefault(value, set())
+            if source:
+                for peer in matches:
+                    peers.setdefault(peer, []).append(reason)
+            matches.add(digest)
+        if peers:
+            potential[source] = dict(record_sha256=digest, matches=peers, numbers=numbers)
     return potential
 
 
@@ -166,8 +177,21 @@ def status(directory, args):
         require(args.sha256 == digest and nonempty(args.evidence), "Need matching ZIP hash and evidence")
         require(STAGES.index(args.stage) == STAGES.index(stage) + 1, "Unexpected milestone")
         stage = args.stage
-        with (directory / (stage + ".json")).open("xb") as stream:
-            stream.write(encode(dict(stage=stage, sha256=digest, evidence=args.evidence)))
+        event = encode(dict(stage=stage, sha256=digest, evidence=args.evidence))
+        # Never expose a partial event. Publish only if no other writer won.
+        with tempfile.NamedTemporaryFile(dir=directory, suffix=".partial", delete=False) as stream:
+            stream.write(event)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged = Path(stream.name)
+        require(staged.read_bytes() == event, "Incomplete event")
+        destination = directory / (stage + ".json")
+        if os.name == "nt":
+            # Windows rename fails when the destination exists. POSIX rename overwrites.
+            staged.rename(destination)
+        else:
+            os.link(staged, destination)
+            staged.unlink()
         require(events(directory, digest) == stage, "Ledger readback failed")
     return dict(batch=directory.name, stage=stage, archive=str(target), sha256=digest)
 
@@ -215,9 +239,14 @@ def execute(args):
     result["record_sha256"] = {k: sha256(raw) for k, raw in exports.items()}
     if "observations" not in plan:
         return dict(result, stage="identity_pending")
-    history = [raw for prior, raw in previous.values() if prior != batch]
-    history.extend(Path(p).read_bytes() for p in plan.get("prior_exports", []))
+    history = [Path(p).read_bytes() for p in plan.get("prior_exports", [])]
     numeric = dict(plan.get("verified_numbers", {}))
+    for prior, raw, numbers in previous.values():
+        if prior != batch:
+            history.append(raw)
+            if numbers is not None:
+                digest = sha256(raw)
+                require(numeric.setdefault(digest, numbers) == numbers, "Conflicting historical numbers")
     for source, report in plan.get("numeric_reports", {}).items():
         folder = Path(found[source]["capture"])
         raw = Path(report["path"]).read_bytes()
@@ -232,7 +261,8 @@ def execute(args):
         numeric[sha256(exports[source])] = [f["value"] for f in fields]
     suspects = compare(exports, history, numeric)
     decisions = plan.get("repeat_review", {})
-    if any(not nonempty(decisions.get(k)) for k in suspects):
+    if any(not isinstance(decisions.get(k), dict) or not nonempty(decisions[k].get("basis"))
+           or encode(decisions[k].get("comparison")) != encode(match) for k, match in suspects.items()):
         return dict(result, stage="repeat_review_pending", possible_repeats=suspects)
     comparison = dict(repeat_review={k: decisions[k] for k in suspects}, verified_numbers={
         digest: numeric[digest] for digest in result["record_sha256"].values() if digest in numeric})

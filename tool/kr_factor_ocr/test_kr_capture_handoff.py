@@ -64,7 +64,7 @@ class Handoff(unittest.TestCase):
         pos = record["trainee"]["card"]
         cards = self.root / "cards.json"
         cards.write_bytes(cli.encode([{"gid": 10}] * (pos + 1)))
-        db = self.root / "shared.db"
+        db = self.root / (self.source_key + ".db")
         with closing(sqlite3.connect(db)) as conn:
             conn.executescript("""
                 CREATE TABLE master_snapshot(sqlite_schema_version,source_region);
@@ -138,7 +138,7 @@ class Handoff(unittest.TestCase):
             cli.compare({"new": raw}, [raw], {})
         repeat = json.loads(raw)
         repeat["metadata"]["record_id"]["self"] = "other"
-        self.assertEqual(cli.compare({"new": cli.encode(repeat)}, [raw], {}), ["new"])
+        self.assertIn("new", cli.compare({"new": cli.encode(repeat)}, [raw], {}))
 
     def test_session_and_installation(self):
         self.review()
@@ -177,3 +177,62 @@ class Handoff(unittest.TestCase):
         path.write_bytes(b"changed")
         self.call("status", 1)
         self.call("run", 1)
+
+    def test_optional_thumbnail(self):
+        (self.source / "trainee.jpg").unlink()
+        source, = self.call("discover")["captures"]
+        self.plan["sources"] = [source]
+        self.assertEqual(self.call("prepare", 2)["stage"], "review_pending")
+
+    def test_repeat_decision_requires_current_peers(self):
+        self.review()
+        for i in range(2):
+            other = cli.read(self.source / "record.json")
+            other["metadata"]["record_id"]["self"] = str(i)
+            path = self.root / f"prior-{i}.json"
+            path.write_bytes(cli.encode(other))
+            self.plan.setdefault("prior_exports", []).append(str(path))
+            pending = self.call("package", 2)
+            match = pending["possible_repeats"][self.source_key]
+            self.assertEqual(len(match["matches"]), i + 1)
+            self.plan["repeat_review"] = {self.source_key: dict(comparison=match, basis="checked")}
+            self.call("verify")
+        self.plan["repeat_review"][self.source_key]["comparison"]["record_sha256"] = "stale"
+        self.call("package", 2)
+
+    def test_previous_receipt_supplies_numbers(self):
+        self.review()
+        record = cli.read(self.source / "record.json")
+        stats = record["status"]
+        record["evaluation_value"] += 10
+        numbers = [record["evaluation_value"], *(stats[k] for k in
+                   ("speed", "stamina", "power", "guts", "intelligence"))]
+        first = self.row["record_sha256"]
+        self.plan["verified_numbers"] = {first: numbers}
+        self.call("package")
+        record["metadata"]["record_id"]["self"] = "second"
+        (self.source / "record.json").write_bytes(cli.encode(record))
+        self.source_key, = self.call("discover")["captures"]
+        self.plan = dict(state=str(self.state), config=self.plan["config"],
+                         active=str(self.active), sources=[self.source_key])
+        self.review()
+        result = self.call("package", 2)
+        match = result["possible_repeats"][self.source_key]
+        self.assertIn("score_and_stats", match["matches"][first])
+        self.plan["verified_numbers"] = {first: [0] * 6}
+        self.call("package", 1)
+
+    def test_interrupted_event(self):
+        self.review()
+        digest = self.call("package")["sha256"]
+        flags = ["--sha256", digest, "--evidence", "private evidence", "--stage"]
+        self.call("record", 2, *flags, "upload_pending")
+        def interrupt(fd):
+            cli.os.ftruncate(fd, 3)
+            raise OSError("interrupted")
+
+        with patch.object(cli.os, "fsync", side_effect=interrupt) as write:
+            self.call("record", 1, *flags, "uploaded")
+        write.assert_called_once()
+        self.assertEqual(self.call("status", 2)["stage"], "upload_pending")
+        self.assertEqual(self.call("record", 0, *flags, "uploaded")["stage"], "uploaded")
