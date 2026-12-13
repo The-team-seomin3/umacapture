@@ -28,6 +28,44 @@ records Capture Data Team's placement under Recognition. The
 [#74 owner decision](https://github.com/The-team-seomin3/umacapture/issues/74)
 transfers Windows desktop delivery from General to the existing Windows Build Team.
 
+### Team labels for new issues and PRs
+
+Choose an existing label by the main deliverable and confirmed responsibility
+in the [map above](#responsibility-map). The author, requester or a component
+mentioned in passing does not establish ownership.
+
+| Deliverable | Label |
+| --- | --- |
+| Shared guidance, repository integration or hosted CI | `General` |
+| Capture, OCR or factor correctness, native record production | `Recognition` |
+| Flutter UI, local storage, statistics or export | `App` |
+| Windows desktop build, packaging, package verification or delivery | `Windows Build` |
+
+For example, an OCR accuracy issue gets `Recognition`. A PR packaging and
+verifying a desktop build gets `Windows Build` even when General coordinates it.
+Keep one primary team. Add another label only for a distinct implementation
+contribution, such as a new OCR field (`Recognition`) and its display (`App`).
+Consultation alone does not qualify.
+
+Leave team labels empty if responsibility is unclear or no label fits.
+A Windows evidence transfer alone, including work by Capture Data or Collabo,
+does not establish a build, reader or UI deliverable. Labels help people find
+work. They do not assign work, route requests or authorize implementation.
+
+### Local evidence by task stage
+
+Use the applicable global entry's `docs/development-workflow.md#task-stages` with these local references.
+At intake, check [issue context](../../AGENTS.md#issue-context-and-decision-continuity)
+and identify the team responsible for [validation](#validation-and-staffing).
+Before opening or materially updating a PR, follow the evidence for the changed behavior:
+
+- For KR OCR changes, Recognition checks [source evidence](contracts.md#research-handoffs)
+  and [targeted tests](testing.md#find-and-run-the-relevant-checks). Compare the
+  change with the affected [operator guide](../kr-factor-app.md).
+- For packaging, use the [Windows build handoff](#windows-desktop-build-handoff).
+  Linux checks cannot verify a Windows package. Delivery, activation and owner
+  acceptance remain separate.
+
 ## General Team manager
 
 - Identify the primary team and affected interfaces for approved work, reconcile
