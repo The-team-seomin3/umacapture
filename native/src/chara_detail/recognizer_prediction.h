@@ -62,6 +62,11 @@ template<typename Decoder>
 [[nodiscard]] PredictorFor<Decoder> makePredictor(
     const std::filesystem::path &module_root_dir, const std::string &module_path, const std::string &name);
 
+#ifdef UMACAPTURE_KR_VARIANT
+PredictorFor<CharaDecoder> loadRepresentative(
+    const std::filesystem::path &modules, const std::string &path, provenance::Generation &generation);
+#endif
+
 // The decoders makePredictor is defined for. Every platform definition explicitly instantiates exactly these
 // (native/wasm/check_sources.py compares the lists), so a decoder missing on one platform fails that link.
 extern template PredictorFor<IndexDecoder> makePredictor<IndexDecoder>(

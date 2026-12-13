@@ -74,13 +74,18 @@ class Model : public Predictor<typename Decoder::Result> {
 public:
     using Result = typename Decoder::Result;
 
-    [[maybe_unused]] Model(const std::filesystem::path &path, const std::string &name)
+    [[maybe_unused]] Model(const std::filesystem::path &path, const std::string &name, std::string *buffer = nullptr)
         : model_name(name)
         , input_size(-1, -1) {
         log_debug("Load model from {}", std::filesystem::absolute(path).string());
         std::filesystem::path::string_type path_str = path;
-        prediction =
-            std::make_unique<Ort::Experimental::Session>(recognizer_impl::shared_env(), path_str, session_options);
+        if (buffer) {
+            prediction = std::make_unique<Ort::Experimental::Session>(
+                recognizer_impl::shared_env(), buffer->data(), buffer->size(), session_options);
+        } else {
+            prediction =
+                std::make_unique<Ort::Experimental::Session>(recognizer_impl::shared_env(), path_str, session_options);
+        }
         const auto input_shapes = prediction->GetInputShapes();
         if (input_shapes.empty() || input_shapes[0].size() < 3) {
             throw std::runtime_error("Model " + name + ": unexpected input shape rank");

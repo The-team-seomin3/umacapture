@@ -618,7 +618,10 @@ void NativeApi::startPipeline(const std::string &native_config, const std::optio
         factor_probe_ready_connection,
         factor_probe_completed_connection,
         recognize_failed_connection,
-        recognizer_config);
+        recognizer_config,
+        !video_mode && config_json.value("kr_recognition_provenance", false)
+            ? json_util::decodePath(config_json["directory"]["storage_dir"]) / "kr_recognition"
+            : std::filesystem::path{});
 
     event_runners->start();
 

@@ -17,6 +17,7 @@
 #include "chara_detail/chara_detail_record.h"
 #include "chara_detail/chara_detail_scene_context.h"
 #include "chara_detail/record_info.h"
+#include "chara_detail/recognition_provenance.h"
 #include "cv/frame.h"
 #include "cv/predictor.h"
 #include "util/event_util.h"
@@ -457,7 +458,8 @@ public:
     [[maybe_unused]] FactorTabRecognizer(
         const std::filesystem::path &module_root_dir,
         const recognizer_config::FactorTabConfig &config,
-        std::shared_ptr<const FactorRowReader> rows);
+        std::shared_ptr<const FactorRowReader> rows,
+        provenance::Generation *generation = nullptr);
 
     // Injection ctor: takes pre-built predictors instead of building them through makePredictor
     // (recognizer_prediction.h), which loads the platform's models, so the scan logic can be unit-tested
@@ -711,7 +713,8 @@ public:
         const event_util::Listener<Frame, RecordInfo, recognizer_impl::SelfFactorWindow, bool> &on_factor_probe_ready,
         const event_util::Sender<std::vector<record::Factor>, std::size_t, bool, RecordInfo> &on_factor_probe_completed,
         const event_util::Sender<std::string> &on_error,
-        const recognizer_config::CharaDetailRecognizerConfig &config);
+        const recognizer_config::CharaDetailRecognizerConfig &config,
+        const std::filesystem::path &receipt_root = {});
 
     // Recognizes only the trainee's own factors visible on a single, non-stitched factor-tab frame -- the frame
     // the factor tab latched as its fragment #0, which is at the head of the list but not necessarily settled
@@ -748,6 +751,7 @@ private:
 
     const recognizer_impl::StatusHeaderRecognizer status_header_recognizer;
     const recognizer_impl::SkillTabRecognizer skill_tab_recognizer;
+    provenance::Generation generation;
     const recognizer_impl::FactorTabRecognizer factor_tab_recognizer;
     const recognizer_impl::CampaignTabRecognizer campaign_tab_recognizer;
 

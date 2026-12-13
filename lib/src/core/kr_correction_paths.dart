@@ -8,6 +8,7 @@ const recordsSegment = 'chara_detail';
 const activeShelf = 'active';
 const archiveShelf = 'archive';
 const krCampaignDirectoryName = 'kr_campaign';
+const krRecognitionDirectoryName = 'kr_recognition';
 const krQueueFilename = 'queue.json';
 
 enum KrCorrectionReader {

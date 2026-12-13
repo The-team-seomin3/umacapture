@@ -34,6 +34,7 @@ List<PathEntity> krWorkflowPaths(PathInfo info, {required bool useKrDataRoot}) {
       root.filePath(krWorkflowSettingsFileName),
       root / krWorkflowRunsDirName,
       root / krWorkflowResultsDirName,
+      info.storageDir / krRecognitionDirectoryName,
       campaign,
       campaign.filePath('queue.json'),
       campaign / 'results',

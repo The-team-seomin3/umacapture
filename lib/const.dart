@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-export '/src/core/kr_correction_paths.dart' show krCampaignDirectoryName;
+export '/src/core/kr_correction_paths.dart' show krCampaignDirectoryName, krRecognitionDirectoryName;
 
 export '/src/core/kr_root_selection_io.dart' show koreanBootstrapFileName, koreanDefaultDataDirName;
 

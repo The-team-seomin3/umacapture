@@ -212,10 +212,15 @@ FactorRowReader::FactorRowReader(
 FactorTabRecognizer::FactorTabRecognizer(
     const std::filesystem::path &module_root_dir,
     const recognizer_config::FactorTabConfig &config,
-    std::shared_ptr<const FactorRowReader> rows)
+    std::shared_ptr<const FactorRowReader> rows,
+    [[maybe_unused]] provenance::Generation *generation)
     : config(config)
     , rows(requireFactorRows(std::move(rows)))
-    , character_model(makePredictor<CharaDecoder>(module_root_dir, config.trainee_icon.icon.module_path, "character"))
+    , character_model(
+#ifdef UMACAPTURE_KR_VARIANT
+          generation ? loadRepresentative(module_root_dir, config.trainee_icon.icon.module_path, *generation) :
+#endif
+          makePredictor<CharaDecoder>(module_root_dir, config.trainee_icon.icon.module_path, "character"))
     , character_rank_model(
           makePredictor<IndexDecoder>(module_root_dir, config.trainee_icon.rank.module_path, "character_rank")) {
 }
@@ -1000,7 +1005,8 @@ CharaDetailRecognizer::CharaDetailRecognizer(
     const event_util::Listener<Frame, RecordInfo, recognizer_impl::SelfFactorWindow, bool> &on_factor_probe_ready,
     const event_util::Sender<std::vector<record::Factor>, std::size_t, bool, RecordInfo> &on_factor_probe_completed,
     const event_util::Sender<std::string> &on_error,
-    const recognizer_config::CharaDetailRecognizerConfig &config)
+    const recognizer_config::CharaDetailRecognizerConfig &config,
+    const std::filesystem::path &receipt_root)
     : trainer_id(trainer_id)
     , record_root_dir(record_root_dir)
     , module_root_dir(module_root_dir)
@@ -1008,7 +1014,8 @@ CharaDetailRecognizer::CharaDetailRecognizer(
     , factor_rows(factor_rows)
     , status_header_recognizer(module_root_dir, config.status_header)
     , skill_tab_recognizer(module_root_dir, config.skill_tab)
-    , factor_tab_recognizer(module_root_dir, config.factor_tab, factor_rows)
+    , generation{receipt_root, nullptr, {}}
+    , factor_tab_recognizer(module_root_dir, config.factor_tab, factor_rows, receipt_root.empty() ? nullptr : &generation)
     , campaign_tab_recognizer(module_root_dir, config.campaign_tab)
     , on_recognize_ready(on_recognize_ready)
     , on_recognize_completed(on_recognize_completed)
@@ -1096,6 +1103,16 @@ void CharaDetailRecognizer::recognize(const RecordInfo &raw_info, bool isUpdateM
             record_info.record_type = loadOldRecord().metadata.record_type.value_or(record::RecordType::Standard);
         }
 
+        std::string factor_hash;
+        if (isUpdateMode) {
+            provenance::invalidate(generation.root, record_dir);
+        } else if (generation.digest && !std::filesystem::exists(record_path)) {
+            try {
+                factor_hash = generation.digest(io_util::read(record_dir / "factor.png"));
+            } catch (...) {
+                log_warning("Representative input evidence unavailable");
+            }
+        }
         const auto &skill_frame = Frame::open(record_dir / "skill.png");
         const auto &factor_frame = Frame::open(record_dir / "factor.png");
         const auto &campaign_frame = Frame::open(record_dir / "campaign.png");
@@ -1134,8 +1151,9 @@ void CharaDetailRecognizer::recognize(const RecordInfo &raw_info, bool isUpdateM
         factor_tab_recognizer.recognize(factor_frame, record_info, record, crop_info, factor_tab_history);
         campaign_tab_recognizer.recognize(campaign_frame, record, campaign_tab_history);
 
-        const auto version_info =
-            json_util::read(module_root_dir / "version_info.json").get<recognizer_impl::VersionInfo>();
+        const auto version_info = generation.digest
+            ? generation.fields.get<recognizer_impl::VersionInfo>()
+            : json_util::read(module_root_dir / "version_info.json").get<recognizer_impl::VersionInfo>();
 
         if (isUpdateMode) {
             record.metadata = loadOldRecord().metadata;
@@ -1169,19 +1187,17 @@ void CharaDetailRecognizer::recognize(const RecordInfo &raw_info, bool isUpdateM
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
         vlog_debug(elapsed);
 
-        json_util::write(
-            record_dir / "prediction.json",
-            {
-                {"status_header", status_header_history.toJson()},
-                {"skill_tab", skill_tab_history.toJson()},
-                {"factor_tab", factor_tab_history.toJson()},
-                {"campaign_tab", campaign_tab_history.toJson()},
-                {"frame_resize", frame_resize},
-                {"factor_tab_alignment",
-                 crop_info.factor_list_alignment.has_value() ? json_util::Json(crop_info.factor_list_alignment.value())
-                                                             : json_util::Json(nullptr)},
-            },
-            4);
+        const json_util::Json prediction{
+            {"status_header", status_header_history.toJson()},
+            {"skill_tab", skill_tab_history.toJson()},
+            {"factor_tab", factor_tab_history.toJson()},
+            {"campaign_tab", campaign_tab_history.toJson()},
+            {"frame_resize", frame_resize},
+            {"factor_tab_alignment",
+             crop_info.factor_list_alignment.has_value() ? json_util::Json(crop_info.factor_list_alignment.value())
+                                                         : json_util::Json(nullptr)},
+        };
+        json_util::write(record_dir / "prediction.json", prediction, 4);
 
         // recognizeTrainee leaves crop_info.trainee_icon empty when the reference point is not found; a
         // degenerate rect would make view() throw OOB and drop the whole (otherwise valid) record below.
@@ -1196,7 +1212,15 @@ void CharaDetailRecognizer::recognize(const RecordInfo &raw_info, bool isUpdateM
         // already on disk; a throw in between leaves no new record.json behind. Replaced rather than
         // overwritten: in update mode the file is a listed record's, and the app quarantines a record.json it
         // cannot decode, so a crash mid-write would take the record off the list.
-        json_util::replace(record_path, record, 4);
+        const auto record_bytes = json_util::Json(record).dump(4);
+        io_util::replace(record_path, record_bytes);
+        if (!factor_hash.empty()) {
+            try {
+                generation.publish(record_dir, record_bytes, prediction.dump(4), factor_hash);
+            } catch (...) {
+                log_warning("Representative receipt unavailable");
+            }
+        }
 
         if (isUpdateMode) {
             on_update_completed->send(record_info);

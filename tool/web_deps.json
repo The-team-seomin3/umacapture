@@ -270,18 +270,18 @@
       }
     },
     "wasm/umacapture_core.js": {
-      "sha256": "dba6a8f369a1c45e0336504e6ab3b25e0a15ad4978a4a026cf4157ff79edf202",
-      "bytes": 127015,
+      "sha256": "2623201647353de6ea6bebb009017858d7cc77670fd968b1f3177c96253dbb61",
+      "bytes": 127307,
       "origin": "in-tree",
       "build": {
         "script": "native/wasm/build.sh",
-        "git_commit": null,
-        "git_commit_note": "git_commit is null because a commit cannot contain its own SHA. The bytes pinned above were built by native/wasm/build.sh, on 2026-11-20 with its default EMSDK_DIR and OPENCV_DIR and two independent worktree-local BUILD_DIR values (byte-identical outputs), from the sources whose digest is build.sources.digest; a checkout of those sources prints that value from 'dart run tool/check_web_pins.dart --source-digest'. The verifier compares an artifact present under web/ with the pinned bytes and sha256; nothing checks that those bytes were built from the sources the digest names, so a repin without a rebuild passes. build.sh passes absolute source paths to em++, and spdlog's __FILE__ embeds them in the module, so reproducing the bytes also needs the checkout at the same absolute path, besides the same toolchain.",
+        "git_commit": "984403d27ffecff2ff3348c07c976c7aafdbe2be",
+        "git_commit_note": "Built on Linux from the referenced commit with native/wasm/build.sh and Node 26.5.0. OpenCV used docs/wasm-toolchain/configure.sh flags with CMake 3.31.6, Ninja 1.13.2 and -O1 for imgwarp.cpp and color_lab.cpp (LLVM 23 instruction selection crash). EMCC_CFLAGS mapped the repository and temporary toolchain roots to /umacapture and /wasm-toolchain via -ffile-prefix-map. The source digest checks drift independently of local artifact byte verification.",
         "emscripten": "6.0.3",
-        "emsdk_release": "1b8b2456bf3f54fd6e47d55a82dde7752978a40f",
+        "emsdk_release": "9074aa513b501925adb1361e208932ad32a29a5f",
         "opencv_wasm": "4.13.0",
         "sources": {
-          "digest": "a5645cf71182c0e96f72846bdda02334b60c2a68385d59fed7b58ce72523e828",
+          "digest": "60af0adc14ffd4706796a03bb46e05d23b7dd584827ff303ba912bdc97ce5e30",
           "roots": ["native/src", "native/vendor", "native/wasm"],
           "extensions": [".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".sh"],
           "exclude": [
@@ -303,18 +303,18 @@
       }
     },
     "wasm/umacapture_core.wasm": {
-      "sha256": "8107f6513dfb2ca4512172c4f1f413d88a3d9c569e96c81270dd637f72b99448",
-      "bytes": 3779224,
+      "sha256": "c991fac422bf4f64967aa45ffde7201fb753cdfb9a4e0c633f69f602ab833aa2",
+      "bytes": 3764945,
       "origin": "in-tree",
       "build": {
         "script": "native/wasm/build.sh",
-        "git_commit": null,
-        "git_commit_note": "git_commit is null because a commit cannot contain its own SHA. The bytes pinned above were built by native/wasm/build.sh, on 2026-11-20 with its default EMSDK_DIR and OPENCV_DIR and two independent worktree-local BUILD_DIR values (byte-identical outputs), from the sources whose digest is build.sources.digest; a checkout of those sources prints that value from 'dart run tool/check_web_pins.dart --source-digest'. The verifier compares an artifact present under web/ with the pinned bytes and sha256; nothing checks that those bytes were built from the sources the digest names, so a repin without a rebuild passes. build.sh passes absolute source paths to em++, and spdlog's __FILE__ embeds them in the module, so reproducing the bytes also needs the checkout at the same absolute path, besides the same toolchain.",
+        "git_commit": "984403d27ffecff2ff3348c07c976c7aafdbe2be",
+        "git_commit_note": "Built on Linux from the referenced commit with native/wasm/build.sh and Node 26.5.0. OpenCV used docs/wasm-toolchain/configure.sh flags with CMake 3.31.6, Ninja 1.13.2 and -O1 for imgwarp.cpp and color_lab.cpp (LLVM 23 instruction selection crash). EMCC_CFLAGS mapped the repository and temporary toolchain roots to /umacapture and /wasm-toolchain via -ffile-prefix-map. The source digest checks drift independently of local artifact byte verification.",
         "emscripten": "6.0.3",
-        "emsdk_release": "1b8b2456bf3f54fd6e47d55a82dde7752978a40f",
+        "emsdk_release": "9074aa513b501925adb1361e208932ad32a29a5f",
         "opencv_wasm": "4.13.0",
         "sources": {
-          "digest": "a5645cf71182c0e96f72846bdda02334b60c2a68385d59fed7b58ce72523e828",
+          "digest": "60af0adc14ffd4706796a03bb46e05d23b7dd584827ff303ba912bdc97ce5e30",
           "roots": ["native/src", "native/vendor", "native/wasm"],
           "extensions": [".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".sh"],
           "exclude": [
