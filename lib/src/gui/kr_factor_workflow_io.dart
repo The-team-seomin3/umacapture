@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:auto_route/auto_route.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,18 +21,14 @@ class KoreanFactorWorkflowPage extends ConsumerWidget {
       .when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(child: SelectableText('KR 경로 확인 실패: $error')),
-        data: (paths) => KrFactorWorkflowPanel(
-          dataRoot: paths.dataRoot!.path,
-          onOpenCapture: () => AutoTabsRouter.of(context).setActiveIndex(1),
-        ),
+        data: (paths) => KrFactorWorkflowPanel(dataRoot: paths.dataRoot!.path),
       );
 }
 
 /// This screen owns no record loader: reviewed bytes stay in their separate path.
 class KrFactorWorkflowPanel extends ConsumerStatefulWidget {
-  const KrFactorWorkflowPanel({super.key, required this.dataRoot, this.onOpenCapture, this.loadSettings = true});
+  const KrFactorWorkflowPanel({super.key, required this.dataRoot, this.loadSettings = true});
   final String dataRoot;
-  final VoidCallback? onOpenCapture;
   final bool loadSettings;
 
   @override
@@ -404,14 +399,6 @@ class _KrFactorWorkflowPanelState extends ConsumerState<KrFactorWorkflowPanel> {
           const Text(
             '캡처 화면에서 기존 3탭 수집을 사용하세요. 새 KR 저장소에는 설정 화면의 로컬 모듈 ZIP 가져오기로 '
             '기존 캡처용 모듈을 설치해야 합니다. 한국어 모델·master·Python은 아래에서 로컬 파일로 지정합니다. 자동 다운로드하지 않습니다.',
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: _busy ? null : widget.onOpenCapture,
-              icon: const Icon(Icons.videocam_outlined),
-              label: const Text('기존 3탭 캡처 화면'),
-            ),
           ),
         ]),
         Align(

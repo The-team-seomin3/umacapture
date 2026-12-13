@@ -188,7 +188,9 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
   @override
   final bool? supported;
 
-  const VideoImportButton({super.key, this.importState, this.available, this.supported});
+  final String? longReadTooltip;
+
+  const VideoImportButton({super.key, this.importState, this.available, this.supported, this.longReadTooltip});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -210,9 +212,13 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
     // dialog closes, which can be minutes later and after this page has been disposed. The container
     // is the app's and outlives it, so the gate stays answerable for as long as the import can start.
     final container = ProviderScope.containerOf(context, listen: false);
-    return Disabled(
+    final control = Disabled(
       disabled: blocker != null,
-      tooltip: blocker == null ? null : videoImportBlockerText(blocker),
+      tooltip: switch (blocker) {
+        null => null,
+        VideoImportBlocker.longRead => longReadTooltip ?? videoImportBlockerText(blocker),
+        _ => videoImportBlockerText(blocker),
+      },
       // The same 100 ms cross-fade the capture toggle swaps its own two labels with, so the two
       // controls in this row change state the same way.
       child: AnimatedSwitcher(
@@ -249,6 +255,8 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
               ),
       ),
     );
+    if (blocker != VideoImportBlocker.longRead || longReadTooltip == null) return control;
+    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [control, _ImportHelp(longReadTooltip!)]);
   }
 
   Widget _cancelButton(VideoImportState state) {
@@ -302,6 +310,42 @@ class VideoImportButton extends ConsumerWidget with _VideoImportFacade {
   }
 }
 
+/// The disabled picker is excluded from Tab traversal. Give its explanation
+/// a separate focus target without granting it the picker's action.
+class _ImportHelp extends StatefulWidget {
+  const _ImportHelp(this.reason);
+  final String reason;
+
+  @override
+  State<_ImportHelp> createState() => _ImportHelpState();
+}
+
+class _ImportHelpState extends State<_ImportHelp> {
+  var _tooltip = GlobalKey<TooltipState>();
+
+  void _showReason() => _tooltip.currentState?.ensureTooltipVisible();
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      onFocusChange: (focused) {
+        if (focused) {
+          _showReason();
+        } else if (mounted) {
+          // Remove only this tooltip when Tab moves on.
+          setState(() => _tooltip = GlobalKey<TooltipState>());
+        }
+      },
+      child: IconButton(
+        key: const ValueKey('video_import_help'),
+        onPressed: _showReason,
+        icon: Tooltip(key: _tooltip, message: widget.reason, child: const Icon(Symbols.help_rounded)),
+      ),
+    );
+  }
+}
+
 /// Why an import cannot be started right now, directly under the control it disables.
 ///
 /// This is all that is left of the import's former status block, and the split is the point: how
@@ -322,7 +366,11 @@ class VideoImportGateNotice extends ConsumerWidget with _VideoImportFacade {
   @override
   final bool? supported;
 
-  const VideoImportGateNotice({super.key, this.importState, this.available, this.supported});
+  // The KR desktop card explains screen contention separately and keeps
+  // import-only storage contention on the disabled button.
+  final bool showLongRead;
+
+  const VideoImportGateNotice({super.key, this.importState, this.available, this.supported, this.showLongRead = true});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -343,6 +391,7 @@ class VideoImportGateNotice extends ConsumerWidget with _VideoImportFacade {
     // three would state a fact the user is already looking at, in smaller type, a few rows apart.
     // None is lost: the control's tooltip still names the gate that disabled it.
     if (blocker == null ||
+        (!showLongRead && blocker == VideoImportBlocker.longRead) ||
         blocker == VideoImportBlocker.importing ||
         blocker == VideoImportBlocker.capturing ||
         blocker == VideoImportBlocker.picking) {
