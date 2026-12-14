@@ -17,6 +17,10 @@ def pinned_json(path, expected, label):
     raw = Path(path).read_bytes()
     require(sha256(raw) == expected, f"{label} digest mismatch")
 
+    return parse_json(raw, label)
+
+
+def parse_json(raw, label):
     def unique(items):
         result = dict(items)
         require(len(result) == len(items), f"Duplicate {label} key")
@@ -87,43 +91,40 @@ def evaluation(record, source, review):
     return "verified" if checked == native else "corrected"
 
 
-def project(plan, package, reviews, selected, runtime):
-    """Reconstruct every derived field using the pinned package and designated dependencies."""
+def unpack(package):
     with zipfile.ZipFile(io.BytesIO(package)) as outer:
-        receipt = json.loads(outer.read("owner-identity-receipt.json"))
+        names = outer.namelist()
+        require(len(names) == 5 and set(names) == {"owner-identity-receipt.json", "records.zip",
+                "observations.json", "bridge.json", "character_card_info.json"}, "Unexpected package members")
+        receipt = parse_json(outer.read("owner-identity-receipt.json"), "receipt")
         records = outer.read("records.zip")
     require(sha256(records) == receipt["records_sha256"], "Record archive mismatch")
+    return receipt, records
+
+
+def project_fields(receipt, records, reviews, selected, check_selection):
+    """Bind display decisions to packaged observations, with role-specific selection checks."""
     entries = receipt["entries"]
     keys = {entry["capture_key"] for entry in entries}
     require(isinstance(reviews, dict) and reviews.keys() <= keys and all(isinstance(v, dict) for v in reviews.values()),
             "Foreign or malformed field review")
     require(len(entries) == len(keys) and set(selected) == keys, "Duplicate or missing selected record")
-    lookup = Path(plan["lookup"]).resolve(strict=True)
-    lookup_hash = plan["lookup_sha256"]
-
-    def check_lookup():
-        require(lookup_hash == receipt["lookup_sha256"] and
-                not any(Path(str(lookup) + suffix).exists() for suffix in ("-wal", "-journal", "-shm")) and
-                sha256(lookup.read_bytes()) == lookup_hash, "Lookup changed or differs from package")
-
-    check_lookup()
     fields, matches, corrections = {}, {}, {}
     counts = Counter()
-    with closing(sqlite3.connect(lookup.as_uri() + "?mode=ro&immutable=1", uri=True)) as db, \
-            zipfile.ZipFile(io.BytesIO(records)) as inner:
-        mapping = dependencies(plan, db, lookup_hash)
+    with zipfile.ZipFile(io.BytesIO(records)) as inner:
         require(len(inner.namelist()) == len(keys), "Unexpected record count")
         for i, item in enumerate(entries, 1):
             raw = inner.read(f"capture-{i:02}/record-kr.json")
             key, source = item["capture_key"], item["source_sha256"]
             require(key == "sha256:" + sha256(raw), "Reviewed record digest mismatch")
-            record = json.loads(raw)
+            record = parse_json(raw, "record")
             layout = record["metadata"].get("record_type", "Standard")
             require(layout in ("Standard", "InheritanceOnly"), "Unexpected layout")
             groups = record["factors"]
-            ids = factor_ids(db, mapping, groups)
-            require(encode(ids) == encode(selected[key]) and item["groups"] == {g: len(v) for g, v in groups.items()},
-                    f"Reviewed factor IDs or row counts disagree at record {i}")
+            ids = selected[key]
+            check_selection(record, ids)
+            require(encode(item["groups"]) == encode({g: len(v) for g, v in groups.items()}),
+                    f"Reviewed row counts disagree at record {i}")
             review = reviews.get(key)
             state = evaluation(record, source, review)
             fields[key] = dict(source_sha256=source, layout=layout, evaluation_state=state,
@@ -134,14 +135,37 @@ def project(plan, package, reviews, selected, runtime):
                 matches[key] = review["checked"]
             elif state == "corrected":
                 corrections[key] = review
+    result = dict(records_sha256=sha256(records), counts=dict(counts), fields=fields,
+                  training_evaluation_reviews=matches, display_corrections=corrections,
+                  training_complete=not any(counts[k] for k in ("unverified", "comparison_only", "unresolved")))
+    return result
+
+
+def project(plan, package, reviews, selected, runtime):
+    """Only the supplier derives the ordered IDs from its pinned lookup and mapping."""
+    receipt, records = unpack(package)
+    lookup = Path(plan["lookup"]).resolve(strict=True)
+    lookup_hash = plan["lookup_sha256"]
+
+    def check_lookup():
+        require(lookup_hash == receipt["lookup_sha256"] and
+                not any(Path(str(lookup) + suffix).exists() for suffix in ("-wal", "-journal", "-shm")) and
+                sha256(lookup.read_bytes()) == lookup_hash, "Lookup changed or differs from package")
+
+    check_lookup()
+    with closing(sqlite3.connect(lookup.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        mapping = dependencies(plan, db, lookup_hash)
+
+        def verify_ids(record, ids):
+            require(encode(factor_ids(db, mapping, record["factors"])) == encode(ids),
+                    "Reviewed factor IDs disagree")
+
+        result = project_fields(receipt, records, reviews, selected, verify_ids)
     check_lookup()
     manifest = dict(schema_version=1, batch=receipt["batch"], package_sha256=sha256(package),
                     records_sha256=sha256(records), lookup_sha256=lookup_hash,
                     lookup_receipt_sha256=plan["lookup_receipt_sha256"], mapping_sha256=plan["mapping_sha256"],
-                    runtime_receipts_verified=runtime, selected_factor_ids=selected, fields=fields, reviews=reviews)
-    result = dict(records_sha256=sha256(records), counts=dict(counts), fields=fields,
-                  training_evaluation_reviews=matches, display_corrections=corrections,
-                  training_complete=not any(counts[k] for k in ("unverified", "comparison_only", "unresolved")))
+                    runtime_receipts_verified=runtime, selected_factor_ids=selected, fields=result["fields"], reviews=reviews)
     return manifest, result
 
 
@@ -187,16 +211,58 @@ def certify(plan, target, package, selected, runtime, reports):
     return dict(stage="supplier_checked", manifest=str(path), manifest_sha256=digest, **result)
 
 
+def check_selection_shape(record, ids):
+    """Check import compatibility without deriving or correcting the supplier's IDs."""
+    meta = record["metadata"]
+    require(meta["region"] == "KR" and meta["format_version"] == "2.0.0", "Unsupported record")
+    groups = record["factors"]
+    require(isinstance(groups, dict) and set(groups) == {"self", "parent1", "parent2"},
+            "Invalid factor groups")
+    for rows in groups.values():
+        require(isinstance(rows, list) and rows, "Expected nonempty factor group")
+        for row in rows:
+            require(isinstance(row, dict) and set(row) == {"id", "star"}
+                    and type(row["id"]) is int and row["id"] >= 0
+                    and type(row["star"]) is int and 1 <= row["star"] <= 3, "Invalid factor row")
+    require(isinstance(ids, list) and len(ids) == sum(map(len, groups.values()))
+            and all(type(fid) is int and 0 <= fid < 2**63 for fid in ids), "Invalid selected factor IDs")
+
+
 def check(plan, expected):
     require(nonempty(expected), "Supply the independently approved manifest SHA-256")
     manifest = pinned_json(plan["manifest"], expected, "manifest")
+    require(isinstance(manifest, dict) and set(manifest) == {
+        "schema_version", "batch", "package_sha256", "records_sha256", "lookup_sha256",
+        "lookup_receipt_sha256", "mapping_sha256", "runtime_receipts_verified",
+        "selected_factor_ids", "fields", "reviews"
+    } and encode(manifest["schema_version"]) == encode(1), "Invalid manifest schema")
     package = Path(plan["archive"]).read_bytes()
     require(sha256(package) == manifest["package_sha256"], "Wrong handoff package")
-    require(manifest["records_sha256"] == plan["records_sha256"], "Wrong receiving batch")
-    rebuilt, result = project(plan, package, manifest["reviews"], manifest["selected_factor_ids"],
-                              manifest["runtime_receipts_verified"])
-    require(encode(manifest) == encode(rebuilt), "Manifest claims disagree with package or dependencies")
-    if plan.get("require_runtime", False):
-        require(type(manifest["runtime_receipts_verified"]) is int and
-                manifest["runtime_receipts_verified"] == len(result["fields"]), "Missing runtime coverage")
+    receipt, records = unpack(package)
+    require(encode(receipt["schema_version"]) == encode(1)
+            and receipt["records_sha256"] == manifest["records_sha256"] == plan["records_sha256"],
+            "Wrong receiving batch or receipt version")
+    entries = receipt["entries"]
+    require(isinstance(entries, list) and 1 <= len(entries) <= 128, "Invalid record count")
+    sources = [entry["source_sha256"] for entry in entries]
+    require(all(re.fullmatch("[a-f0-9]{64}", source) for source in sources)
+            and len(set(sources)) == len(entries)
+            and sha256(encode(sorted(sources))) == receipt["batch"] == manifest["batch"],
+            "Invalid source or batch binding")
+    require(receipt["lookup_sha256"] == manifest["lookup_sha256"], "Package lookup mismatch")
+    for key in ("lookup_sha256", "lookup_receipt_sha256", "mapping_sha256"):
+        pin = manifest[key]
+        require(re.fullmatch("[a-f0-9]{64}", pin) and plan.get(key, pin) == pin, f"Invalid or conflicting {key}")
+
+    runtime = manifest["runtime_receipts_verified"]
+    required = plan.get("require_runtime", False)
+    require(type(required) is bool and (runtime is None or
+            (type(runtime) is int and runtime == len(entries) and receipt["provenance"]["mode"] == "installation")),
+            "Invalid runtime coverage")
+    require(not required or runtime is not None, "Missing runtime coverage")
+
+    selected = manifest["selected_factor_ids"]
+    require(isinstance(selected, dict), "Invalid selected records")
+    result = project_fields(receipt, records, manifest["reviews"], selected, check_selection_shape)
+    require(encode(manifest["fields"]) == encode(result["fields"]), "Manifest field claims disagree")
     return dict(stage="fields_checked", **result)

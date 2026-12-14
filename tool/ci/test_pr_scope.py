@@ -305,6 +305,36 @@ class GitScopeTests(unittest.TestCase):
                                 env={**os.environ, "GITHUB_OUTPUT": str(output)}, capture_output=True, text=True)
         return result, output
 
+    def test_field_receiver_companion_scope_on_pr_and_push(self):
+        guide = "tool/kr_capture_handoff/README.md"
+        reader = "tool/kr_capture_handoff/fields.py"
+        test = "tool/kr_factor_ocr/test_kr_capture_handoff.py"
+
+        def routes(expected):
+            head = self.commit()
+            with patch.object(pr_scope, "git", lambda *args: subprocess.check_output(["git", *args], cwd=self.root)):
+                for push in (False, True):
+                    self.assertEqual(pr_scope.classify_refs(self.base, head, push=push)[0], expected)
+
+        self.write(guide, "receiver instructions\n")
+        routes("windows")
+        self.write(reader, "reader")
+        routes("windows")
+        self.write(test, "tests")
+        routes("portable")
+        for path in (guide, reader, test):
+            self.git("update-index", "--chmod=+x", path)
+            self.git("commit", "-qm", "Executable mode")
+            with patch.object(pr_scope, "git", lambda *args: subprocess.check_output(["git", *args], cwd=self.root)):
+                for push in (False, True):
+                    self.assertEqual(pr_scope.classify_refs(self.base, self.git("rev-parse", "HEAD"), push=push)[0],
+                                     "windows")
+            self.git("update-index", "--chmod=-x", path)
+        for other in ("tool/kr_capture_handoff/identity.py", "windows/runner/main.cpp"):
+            self.write(other, "outside scope")
+            routes("windows")
+            (self.root / other).unlink()
+
     def test_flutter_requires_the_full_reviewed_regular_file_delta(self):
         paths = list(pr_scope.FLUTTER_ADMISSION)
         old = {path: b"reviewed baseline\n" for path in paths[:-1]}

@@ -16,7 +16,10 @@ WORKFLOW = ".github/workflows/ci.yml"
 WARM_WORKFLOW = ".github/workflows/warm-caches.yml"
 ROUTED_WORKFLOWS = {WORKFLOW, WARM_WORKFLOW}
 WARM_CONCURRENCY = "concurrency:\n  group: warm-caches-${{ github.ref }}\n  cancel-in-progress: true\n"
+FIELD_HANDOFF = {"tool/kr_capture_handoff/fields.py", "tool/kr_factor_ocr/test_kr_capture_handoff.py"}
+FIELD_GUIDE = "tool/kr_capture_handoff/README.md"
 PORTABLE = {
+    *FIELD_HANDOFF,
     "tool/kr_factor_ocr/kr_factor_app.py", "tool/kr_factor_ocr/kr_factor_cli.py",
     "tool/kr_factor_ocr/test_kr_factor_app.py", "tool/kr_factor_ocr/test_kr_factor_cli.py",
     "tool/kr_factor_ocr/kr_factor_ocr.py", "tool/kr_factor_ocr/kr_factor_export.py",
@@ -300,6 +303,8 @@ def classify_paths(paths, workflows=None, documents=None, flutter_blobs=None):
     paths = set(paths)
     manuals = {path for path in paths if ordinary_manual(path)}
     unknown = paths - PORTABLE - ROUTED_WORKFLOWS - GUIDANCE.keys() - FLUTTER_ADMISSION.keys() - manuals
+    if FIELD_HANDOFF <= paths:
+        unknown.discard(FIELD_GUIDE)
     if not paths or unknown:
         return "windows"
     for path in paths & GUIDANCE.keys():
@@ -374,13 +379,14 @@ def classify_refs(base, head, *, push=False):
     # Check both existing sides: additions/deletions of ordinary manuals are
     # eligible, but executable modes, symlinks, submodules and mode changes are not.
     for path in paths:
-        if ordinary_manual(path) or path in GUIDANCE or path in PORTABLE or path in ROUTED_WORKFLOWS:
+        if (ordinary_manual(path) or path == FIELD_GUIDE or path in GUIDANCE
+                or path in PORTABLE or path in ROUTED_WORKFLOWS):
             for ref in (comparison_base, head):
                 entry = git("ls-tree", ref, "--", ":(literal)" + path)
                 if entry:
                     if entry.split()[:2] != [b"100644", b"blob"]:
                         return "windows", paths
-                    if ordinary_manual(path):
+                    if ordinary_manual(path) or path == FIELD_GUIDE:
                         try:
                             git("show", ref + ":" + path).decode("utf-8")
                         except UnicodeDecodeError:
