@@ -67,9 +67,11 @@ Invalid command syntax uses argparse's exit 2 with no JSON result.
 ## Identity and duplicate evidence
 
 Add these fields to the plan, replacing all examples. Use the exact shared
-KR schema-2 snapshot and its independently obtained digest. Only standard
-format 2.0.0 active records are eligible. Confirm the visible name and
-outfit from the original header, including punctuation.
+KR schema-2 snapshot and its independently obtained digest. Eligible active
+records use format 2.0.0 and owned `Standard` or `InheritanceOnly` metadata. Discovery treats an omitted
+`record_type` as legacy Standard and preserves the omission. Check `skipped`
+for rejected friend, null or unsupported types. Keep the original layout.
+Confirm the visible name and outfit from the original header, including punctuation.
 
 ```json
 {
@@ -109,17 +111,26 @@ and a nonempty `approval` reference replace the historical digests. Keep
 the batch, recognizer version and basis in all modes. Without sufficient
 evidence keep the batch pending or use the separate authorized factor-only flow.
 
-Supply optional `numeric_reports` keyed by source with `path` and `sha256`
+For Standard records supply optional `numeric_reports` keyed by source with `path` and `sha256`
 of the verified complete numeric review. For historical comparisons,
 `verified_numbers` maps exported record digests to six reviewed integers
 (score, speed, stamina, power, guts, intelligence). Otherwise native values
 are comparison hints only. Numeric evidence never edits exported stats.
-Exact record and capture-identity matches block duplicate export. Ordered
-factor matches or equal six-number tuples require `repeat_review` mapping
+
+Inheritance-only captures carry placeholder numbers. They never participate
+in score/stat matching on either side, including earlier packages and prior
+exports. Omit their numeric reports and verified numbers. Supplied values
+are ignored and never certified. Their ordered-factor flags carry
+`numbers: null`. Two Standard records still compare even when all six values
+are zero.
+
+Exact record and capture-identity matches block duplicate export across both
+layouts. Ordered factor matches across any layouts or equal Standard
+six-number tuples require `repeat_review` mapping
 each flagged source to an object with a nonempty `basis` and `comparison`.
 Copy the complete corresponding `possible_repeats` value into `comparison`
 only after checking the listed peer digests, reasons and incoming export.
-Changed matches require fresh review. Previously packaged verified numbers
+Changed matches require fresh review. Previously packaged Standard verified numbers
 are reused by export digest. Preserve distinct observations.
 Only Linux inventory review can link repeats. Absence of a flag is not proof
 of uniqueness.

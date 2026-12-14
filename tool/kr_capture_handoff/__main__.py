@@ -29,6 +29,13 @@ def read(path):
     return exporter.read_json(path)
 
 
+def owned_layout(record):
+    # Only omission has the legacy Standard meaning. Never infer layout from the numbers.
+    layout = record["metadata"].get("record_type", "Standard")
+    require(layout in ("Standard", "InheritanceOnly"), "Expected owned Standard or InheritanceOnly")
+    return layout
+
+
 def snapshot(folder):
     app.no_links(folder)
     hashes = {}
@@ -41,7 +48,7 @@ def snapshot(folder):
         hashes[name] = app.kr.digest(path)
     record = read(folder / "record.json")
     exporter.full_record(record)
-    require(record["metadata"].get("record_type", "Standard") == "Standard", "Expected owned Standard")
+    owned_layout(record)
     require(record["metadata"]["format_version"] == "2.0.0", "Unsupported Scout record format")
     return sha256(encode(hashes)), record
 
@@ -74,7 +81,9 @@ def existing(state):
                     require(item["capture_key"] == "sha256:" + sha256(raw), "Invalid record pin")
                     source = item["source_sha256"]
                     require(source not in previous, "Source already packaged twice")
-                    numbers = receipt["comparison"]["verified_numbers"].get(sha256(raw))
+                    numbers = None
+                    if owned_layout(json.loads(raw)) == "Standard":
+                        numbers = receipt["comparison"]["verified_numbers"].get(sha256(raw))
                     previous[source] = path.parent.name, raw, numbers
     return previous
 
@@ -136,16 +145,19 @@ def compare(exports, history, numeric):
         seen.add(digest)
         identities.add(identity)
         signature = sha256(encode(record["factors"]))
-        numbers = numeric.get(digest)
-        if numbers is None:
-            stats = record["status"]
-            numbers = [record["evaluation_value"], *(stats[k] for k in
-                       ("speed", "stamina", "power", "guts", "intelligence"))]
-        require(isinstance(numbers, list) and len(numbers) == 6 and all(type(n) is int for n in numbers),
-                "Invalid comparison values")
+        checks = [(factors, signature, "ordered_factors")]
+        numbers = None
+        if owned_layout(record) == "Standard":
+            numbers = numeric.get(digest)
+            if numbers is None:
+                stats = record["status"]
+                numbers = [record["evaluation_value"], *(stats[k] for k in
+                           ("speed", "stamina", "power", "guts", "intelligence"))]
+            require(isinstance(numbers, list) and len(numbers) == 6 and all(type(n) is int for n in numbers),
+                    "Invalid comparison values")
+            checks.append((scores, tuple(numbers), "score_and_stats"))
         peers = {}
-        for index, value, reason in ((factors, signature, "ordered_factors"),
-                                     (scores, tuple(numbers), "score_and_stats")):
+        for index, value, reason in checks:
             matches = index.setdefault(value, set())
             if source:
                 for peer in matches:
@@ -324,7 +336,13 @@ def execute(args):
             if numbers is not None:
                 digest = sha256(raw)
                 require(numeric.setdefault(digest, numbers) == numbers, "Conflicting historical numbers")
+    # Exclude placeholders before reading reports or attesting verified numbers in the receipt.
+    inheritance = {k for k, raw in exports.items() if owned_layout(json.loads(raw)) == "InheritanceOnly"}
+    for source in inheritance:
+        numeric.pop(result["record_sha256"][source], None)
     for source, report in plan.get("numeric_reports", {}).items():
+        if source in inheritance:
+            continue
         folder = Path(found[source]["capture"])
         raw = Path(report["path"]).read_bytes()
         require(sha256(raw) == report["sha256"], "Numeric report digest mismatch")
