@@ -513,6 +513,27 @@ class Handoff(unittest.TestCase):
         self.assertEqual(archive.read_bytes(), original)
         self.assertEqual(self.adapter.inference.call_count, calls)
 
+    def test_manifest_interruption_retry_and_concurrent_publication(self):
+        self.field_case()
+        with patch.object(os, "fsync", side_effect=OSError("interrupted")):
+            self.assertIn("interrupted", self.call("certify", 1)["reason"])
+        self.assertFalse(list(self.state.glob("*/handoff-manifest-*.json")))
+        issued = self.call("certify")
+        self.assertEqual(self.call("certify"), issued)
+        self.assertTrue(self.receive(issued)["training_complete"])
+
+        def race(staged, destination):
+            destination.write_bytes(Path(staged).read_bytes())
+            raise FileExistsError()
+
+        operation = (Path, "rename") if os.name == "nt" else (os, "link")
+        with patch.object(*operation, autospec=True, side_effect=race):
+            cli.verification.publish_manifest(self.root / "winner", b"same")
+        self.assertEqual((self.root / "winner").read_bytes(), b"same")
+        with self.assertRaisesRegex(ValueError, "readback mismatch"):
+            cli.verification.publish_manifest(self.root / "winner", b"different")
+        self.assertEqual((self.root / "winner").read_bytes(), b"same")
+
     def test_field_binding_failures(self):
         key, row = self.field_case()
         issued = self.call("certify")

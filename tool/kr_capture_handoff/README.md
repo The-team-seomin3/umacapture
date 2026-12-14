@@ -311,7 +311,9 @@ the pixels. No automatic promotion follows agreement between OCR views.
 python -B -m tool.kr_capture_handoff certify --plan plan.json
 ```
 
-Require `supplier_checked`. Review counts and each field. A pending stage
+Require `supplier_checked`. An interrupted write can leave a private
+`.partial` file. Preserve it for diagnosis and retry the identical plan.
+Only complete, byte-identical manifests are reused. Review counts and each field. A pending stage
 requires the earlier review/identity/repeat procedure. All required checks
 still apply. The tool checks every selected ID against the mapped group and
 star, including SID 0, and pins the package, ordered IDs, mapping, receipt,

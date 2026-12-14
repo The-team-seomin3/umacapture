@@ -3,9 +3,11 @@ from collections import Counter
 from contextlib import closing
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import zipfile
 
 from .identity import encode, nonempty, require, sha256
@@ -153,6 +155,27 @@ def pixel_metrics(fields, reviews, reports):
                 at_least_90_percent=matches * 10 >= len(checked) * 9 if checked else None)
 
 
+def publish_manifest(path, raw):
+    """Expose complete bytes only, without replacing an existing certificate."""
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".partial", delete=False) as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged = Path(stream.name)
+        require(staged.read_bytes() == raw, "Incomplete manifest")
+        try:
+            if os.name == "nt":
+                staged.rename(path)  # Windows rename refuses to replace an existing file.
+            else:
+                os.link(staged, path)
+        except FileExistsError:
+            pass  # Another writer won. Check its exact bytes below.
+        finally:
+            staged.unlink(missing_ok=True)
+    require(not path.is_symlink() and path.read_bytes() == raw, "Manifest readback mismatch")
+
+
 def certify(plan, target, package, selected, runtime, reports):
     require(target.read_bytes() == package, "Package first with the same plan")
     manifest, result = project(plan, package, plan.get("training_reviews", {}), selected, runtime)
@@ -160,11 +183,7 @@ def certify(plan, target, package, selected, runtime, reports):
     raw = encode(manifest)
     digest = sha256(raw)
     path = target.with_name(f"handoff-manifest-{digest}.json")
-    require(not path.is_symlink(), "Unexpected manifest link")
-    if not path.exists():
-        with path.open("xb") as stream:
-            stream.write(raw)
-    require(path.read_bytes() == raw, "Manifest readback mismatch")
+    publish_manifest(path, raw)
     return dict(stage="supplier_checked", manifest=str(path), manifest_sha256=digest, **result)
 
 
