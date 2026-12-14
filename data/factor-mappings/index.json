@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "mappings": [
+    {
+      "region": "JPN",
+      "recognizer_version": "2026-10-26T11:00:00+0900",
+      "mapping_namespace": "umacapture/JPN/recognizer@2026-10-26T11:00:00+0900",
+      "schema_version": 1,
+      "path": "JPN/2026-10-26/factor-sid-map.json"
+    }
+  ]
+}

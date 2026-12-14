@@ -215,6 +215,48 @@ observed SIDs and 481 rows, including group order, stars, selected IDs and
 SID 0. Producer designation and a successful dry-run are separate from
 operational admission. Report only aggregates on GitHub.
 
+### Resolve a designated mapping for Scout and Evaluator
+
+Run this optional standard-library command from the umacapture checkout before
+import. Use the exact module namespace and lowercase 64-digit adapter SHA-256
+from the independently trusted private designation for this batch. Capture
+must first check both source pins as above. The resolver cannot establish which
+module produced a record. Do not infer the namespace from the game language.
+The KR captures here use a JPN recognizer.
+
+```sh
+python -B -m tool.kr_capture_handoff.resolve_mapping \
+  --namespace "$MAPPING_NAMESPACE" --expected-mapping-sha256 "$MAPPING_SHA256" \
+  --cache-dir "$PRIVATE_CACHE"
+```
+
+The default is offline. On a cache miss it reads the checked-out
+[public index](../../data/factor-mappings/index.json). To fetch the index
+and adapter from GitHub on a miss, append `--revision "$COMMIT"` with the
+full lowercase 40-character umacapture commit containing the designated
+catalog. Select a trusted commit, never a moving branch. Only the public
+revision and catalog paths are requested. Use a private local cache with
+hard-link support. A verified cache hit needs neither the catalog nor network.
+
+Require exit zero. Use the JSON output as follows:
+
+- Pass `mapping` and `mapping_sha256` to the handoff plans and to Scout
+  [import-batch](https://github.com/The-team-seomin3/uma-parent-scout/blob/c246f0387d1a30d83142ed93377f084c58bdf831/docs/owned-factors.md#linux-commands)
+  as `--mapping` and `--expected-mapping-sha256`. Start with `--dry-run`.
+- Bind Evaluator's `mapping_id` (including the `sha256:` prefix) and
+  `mapping_namespace` to the same verified result. Keep each batch's own ZIP,
+  prepared lookup, receipt and identity checks. Separate designation evidence
+  from the archive it originally accompanied.
+- On a bad cache entry, preserve it for diagnosis and retry in a fresh directory.
+  Return unknown or ambiguous versions and mismatched pins to Recognition.
+  Do not fall back to another version, a diagnostic file or a reformatted copy.
+
+For a new designation add the exact LF adapter in its own directory under
+`data/factor-mappings/` and one index entry per namespace. Preserve old versions.
+For a same-version replacement, use a new directory, update that entry only
+after revalidation, and keep the earlier commit for replay. Never commit the
+private designation, hashes, module sources or capture evidence.
+
 ## Representative load receipts
 
 For new live KR Windows captures only, the representative factor-tab character
