@@ -73,3 +73,6 @@ windows/runner/win32_window.h                     eol=lf
 # out CRLF; pinned separately (not lumped with the template group above) so the
 # comment above stays accurate if this file's origin is ever revisited.
 native/.gitignore                                 eol=lf
+
+# Scout identifies adapters by their exact bytes, including the final LF.
+data/factor-mappings/**/*.json text eol=lf
