@@ -175,6 +175,46 @@ of external services. Do not include credentials. In order:
 Run synthetic tests from the repository root with
 `python -B -m unittest discover -s tool/kr_factor_ocr -p test_kr_capture_handoff.py`.
 
+## Designate and reuse a KR factor SID mapping
+
+Recognition designates one complete adapter for the module that produced the
+captures. Follow [#139](https://github.com/The-team-seomin3/umacapture/issues/139)
+and the [Scout v1 adapter format](https://github.com/The-team-seomin3/uma-parent-scout/blob/ebee1aaa442ddb35de20f0eed1255653fd2bf6be/docs/owned-factors.md#explicit-module-mapping-adapter).
+
+1. Check the module version against the records and verify the exact
+   `version_info.json` and `factor_info.json` bytes against the evidence for
+   those captures. A version label alone cannot identify a same-version
+   replacement. Stop if the producing module cannot be established.
+2. Generate schema version 1 with a versioned `mapping_namespace`. For every
+   source `factor_info.json` row copy `sid` and use the producer's `gid` as
+   `representative_factor_id`. Include SID 0. Read the adapter back and
+   compare the entire SID-to-ID relation with the source. Reject missing,
+   extra or duplicate SIDs and invalid or conflicting IDs. A batch subset or
+   diagnostic map cannot establish module-wide coverage.
+3. Record the module version, namespace, source digests, derivation and
+   exact adapter SHA-256 in the private designation evidence. Preserve
+   previous artifacts. Revalidate changed module bytes, including when a
+   release reuses a version label.
+4. Check lookup compatibility separately from adapter completeness. Keep
+   entries with no row after a successful query against the designated KR
+   master. These are unreleased for that snapshot. A failed query or an
+   ambiguous result supplies no release evidence. A missing or ambiguous
+   lookup for an observed SID leaves its affected conversion unresolved.
+   Check the actual selected row at the observed star level.
+5. For the [direct Capture to Evaluator handoff](https://github.com/The-team-seomin3/umacapture/issues/63),
+   record the matching module version, mapping namespace and adapter digest
+   privately for the batch. Reuse the same verified bytes. Supply a missing
+   or changed adapter only through an authorized private handoff. Keep these
+   bindings alongside the package and use the exact prepared KR lookup and
+   its matching receipt for receiver checks.
+
+Scout compatibility is checked separately with a dry-run on the final archive.
+For the six rebuilt InheritanceOnly records, [Scout #151](https://github.com/The-team-seomin3/uma-parent-scout/issues/151)
+tracks repeat checks against existing inventory and verification of the 79
+observed SIDs and 481 rows, including group order, stars, selected IDs and
+SID 0. Producer designation and a successful dry-run are separate from
+operational admission. Report only aggregates on GitHub.
+
 ## Representative load receipts
 
 For new live KR Windows captures only, the representative factor-tab character
