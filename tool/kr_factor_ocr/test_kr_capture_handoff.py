@@ -11,6 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 from tool.kr_capture_handoff import __main__ as cli
+from tool.kr_capture_handoff.identity import archive
 import test_kr_factor_app as fixtures
 
 
@@ -130,6 +131,132 @@ class Handoff(unittest.TestCase):
             with self.subTest(key=key), patch.dict(obj, {key: bad}):
                 self.call("package", 1)
         self.assertFalse(list(self.state.glob("*/handoff.zip")))
+
+    def test_owned_layout_discovery_and_legacy_export(self):
+        path = self.source / "record.json"
+        record = cli.read(path)
+        for layout in ("FriendStandard", "FriendInheritance", None, "unsupported"):
+            with self.subTest(layout=layout):
+                record["metadata"]["record_type"] = layout
+                path.write_bytes(cli.encode(record))
+                result = self.call("discover")
+                self.assertFalse(result["captures"])
+                self.assertTrue(result["skipped"][0]["reason"])
+        del record["metadata"]["record_type"]
+        path.write_bytes(cli.encode(record))
+        self.source_key, = self.call("discover")["captures"]
+        self.plan["sources"] = [self.source_key]
+        self.review()
+        with zipfile.ZipFile(self.call("package")["archive"]) as z:
+            with zipfile.ZipFile(io.BytesIO(z.read("records.zip"))) as inner:
+                self.assertNotIn("record_type", json.loads(inner.read("capture-01/record-kr.json"))["metadata"])
+
+    def test_six_placeholders_and_mixed_history(self):
+        def sample(i, layout="InheritanceOnly"):
+            record = cli.read(self.source / "record.json")
+            record["metadata"]["record_type"] = layout
+            record["metadata"]["record_id"]["self"] = str(i)
+            record["evaluation_value"] = 0
+            record["status"] = dict.fromkeys(record["status"], 0)
+            record["factors"]["self"] = [dict(id=0, star=2), dict(id=i, star=1)]
+            return cli.encode(record)
+
+        six = {str(i): sample(i) for i in range(1, 7)}
+        self.assertEqual(cli.compare(six, [], {}), {})
+        supplied = {cli.sha256(raw): [1] * 6 for raw in six.values()}
+        self.assertEqual(cli.compare(six, [], supplied), {})
+        standard = sample(7, "Standard")
+        for current, prior in ((standard, six["1"]), (six["1"], standard)):
+            self.assertEqual(cli.compare({"incoming": current}, [prior], {}), {})
+            self.assertEqual(cli.compare({"incoming": current}, [prior], {
+                cli.sha256(current): [1] * 6, cli.sha256(prior): [1] * 6}), {})
+        legacy = json.loads(sample(8))
+        del legacy["metadata"]["record_type"]
+        peer = cli.encode(legacy)
+        match = cli.compare({"new": standard}, [peer], {})["new"]
+        self.assertEqual(match["matches"], {cli.sha256(peer): ["score_and_stats"]})
+        for previous in (six["1"], sample(1, "Standard")):
+            with self.assertRaisesRegex(ValueError, "Previously exported"):
+                cli.compare({"new": six["1"]}, [previous], {})
+        other = json.loads(six["1"])
+        other["metadata"]["record_id"]["self"] = "distinct"
+        match = cli.compare({"new": cli.encode(other)}, [six["1"]], {})["new"]
+        self.assertEqual(match["matches"], {cli.sha256(six["1"]): ["ordered_factors"]})
+        self.assertIsNone(match["numbers"])
+        other["factors"]["self"].reverse()
+        self.assertEqual(cli.compare({"new": cli.encode(other)}, [six["1"]], {}), {})
+
+    def test_inheritance_package_history_drops_old_attestation(self):
+        record = cli.read(self.source / "record.json")
+        record["metadata"]["record_type"] = "InheritanceOnly"
+        raw = cli.encode(record)
+        digest = cli.sha256(raw)
+        batch = self.state / cli.sha256(b"previous")
+        batch.mkdir()
+        records = archive({"capture-01/record-kr.json": raw})
+        receipt = dict(batch=batch.name, records_sha256=cli.sha256(records),
+                       entries=[dict(capture_key="sha256:" + digest, source_sha256="previous")],
+                       comparison=dict(verified_numbers={digest: [0] * 6}))
+        package = archive({"owner-identity-receipt.json": cli.encode(receipt), "records.zip": records})
+        path = batch / "handoff.zip"
+        path.write_bytes(package)
+        path.with_suffix(".sha256").write_text(cli.sha256(package), encoding="ascii")
+        self.assertEqual(cli.existing(self.state)["previous"], (batch.name, raw, None))
+        self.assertEqual(path.read_bytes(), package)
+
+    def test_mixed_package_ignores_inheritance_numbers_and_rechecks_peers(self):
+        self.review()
+        standard, observation = self.source_key, self.row
+        first = self.source
+        self.source = self.active / "second"
+        self.source.mkdir()
+        for name in cli.FILES:
+            (self.source / name).write_bytes((first / name).read_bytes())
+        record = cli.read(self.source / "record.json")
+        record["metadata"]["record_type"] = "InheritanceOnly"
+        record["metadata"]["record_id"]["self"] = "second"
+        (self.source / "record.json").write_bytes(cli.encode(record))
+        originals = {p: p.read_bytes() for p in self.active.glob("*/*")}
+        self.source_key, = set(self.call("discover")["captures"]) - {standard}
+        self.plan = dict(state=str(self.state), config=self.plan["config"],
+                         active=str(self.active), sources=[self.source_key])
+        self.review()
+        self.plan["sources"].append(standard)
+        self.plan["observations"][standard] = observation
+        self.plan["provenance"]["batch"] = cli.sha256(cli.encode(sorted(self.plan["sources"])))
+        digest = self.row["record_sha256"]
+        standard_digest = observation["record_sha256"]
+        self.plan["verified_numbers"] = {digest: [4] * 6, standard_digest: [4] * 6}
+        self.plan["numeric_reports"] = {self.source_key: dict(path="not-applicable", sha256="ignored")}
+        pending = self.call("verify", 2)["possible_repeats"]
+        incoming, = pending
+        match = pending[incoming]
+        self.assertEqual(list(match["matches"].values()), [["ordered_factors"]])
+        self.plan["repeat_review"] = {incoming: dict(basis="checked", comparison=match)}
+        self.call("verify")
+        prior = self.root / "prior.json"
+        record["metadata"]["record_id"]["self"] = "third"
+        record["metadata"]["region"] = "KR"
+        # A prior export carries the reviewed factors, not the native prediction.
+        record["factors"] = {k: [dict(id=0, star=2)] for k in record["factors"]}
+        prior.write_bytes(cli.encode(record))
+        self.plan["prior_exports"] = [str(prior)]
+        refreshed = self.call("package", 2)
+        self.assertEqual(refreshed["stage"], "repeat_review_pending")
+        self.assertEqual(refreshed["possible_repeats"][incoming]["matches"][cli.app.kr.digest(prior)],
+                         ["ordered_factors"])
+        del self.plan["prior_exports"]
+        with zipfile.ZipFile(self.call("package")["archive"]) as z:
+            receipt = json.loads(z.read("owner-identity-receipt.json"))
+            self.assertEqual(receipt["comparison"]["verified_numbers"], {standard_digest: [4] * 6})
+            self.assertEqual([r["sid_zero"] for r in receipt["entries"]], [3, 3])
+            with zipfile.ZipFile(io.BytesIO(z.read("records.zip"))) as inner:
+                records = [json.loads(inner.read(name)) for name in inner.namelist()]
+            self.assertCountEqual([r["metadata"]["record_type"] for r in records], ["InheritanceOnly", "Standard"])
+            for exported in records:
+                self.assertEqual(exported["factors"], {k: [dict(id=0, star=2)] for k in record["factors"]})
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+        self.assertIsNone(cli.existing(self.state)[self.source_key][2])
 
     def test_history(self):
         self.review()
