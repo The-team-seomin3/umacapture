@@ -303,6 +303,7 @@ class Handoff(unittest.TestCase):
         self.plan["character_model"] = str(model)
         proof.update(mode="installation", baseline_list=self.plan["card_list_sha256"],
                      baseline_model=cli.sha256(model.read_bytes()), continuous_fresh_process=True)
+        self.field_dependencies()
         legacy = self.call("verify")
         root = self.root / "kr_recognition"
         directory = root / self.source.name
@@ -335,6 +336,10 @@ class Handoff(unittest.TestCase):
         result = self.call("package")
         self.assertEqual(result["runtime_receipts_verified"], 1)
         self.assertEqual(result["sha256"], legacy["sha256"])
+        self.plan["archive"] = result["archive"]
+        issued = self.call("certify")
+        self.plan["require_runtime"] = True
+        self.assertEqual(self.receive(issued)["stage"], "fields_checked")
         path.write_bytes(path.read_bytes() + b" ")
         self.call("verify", 1)
         write(cli.encode(receipt))
@@ -481,6 +486,72 @@ class Handoff(unittest.TestCase):
     def receive(self, issued, code=0):
         self.plan.update(manifest=issued["manifest"], records_sha256=issued["records_sha256"])
         return self.call("check-fields", code, "--sha256", issued["manifest_sha256"])
+
+    def test_receiver_needs_only_approved_claims_and_batch(self):
+        key, row = self.field_case()
+        issued = self.call("certify")
+        legacy = self.receive(issued)
+        for name in ("mapping", "lookup_receipt", "lookup"):
+            Path(self.plan[name]).unlink()
+        self.call("certify", 1)
+        with patch.object(cli.verification, "dependencies", side_effect=AssertionError), \
+                patch.object(cli.verification, "factor_ids", side_effect=AssertionError), \
+                patch.object(sqlite3, "connect", side_effect=AssertionError):
+            self.assertEqual(self.receive(issued), legacy)
+            self.plan = {"archive": self.plan["archive"]}
+            self.assertEqual(self.receive(issued), legacy)
+        self.assertEqual(legacy["training_evaluation_reviews"], {key: row["native"]})
+        self.assertEqual(self.call("check-fields", 1)["stage"], "error")
+        self.call("check-fields", 1, "--sha256", "0" * 64)
+        self.plan["require_runtime"] = 0
+        self.receive(issued, 1)
+
+    def test_receiver_rejects_incompatible_claims_even_when_pinned(self):
+        key, row = self.field_case()
+        issued = self.call("certify")
+        self.receive(issued)
+        original = cli.read(Path(issued["manifest"]))
+        self.plan = {name: self.plan[name] for name in ("manifest", "archive", "records_sha256")}
+        cases = [
+            dict(schema_version=True), dict(batch="0" * 64), dict(extra=True),
+            dict(lookup_sha256="0" * 64), dict(mapping_sha256="bad"), dict(lookup_receipt_sha256=None),
+            dict(runtime_receipts_verified=True), dict(runtime_receipts_verified=0),
+            dict(runtime_receipts_verified=2), dict(runtime_receipts_verified=1),
+            dict(selected_factor_ids={}), dict(selected_factor_ids={key: [102]}),
+            dict(selected_factor_ids={key: [True, 102, 102]}),
+            dict(selected_factor_ids={key: [-1, 102, 102]}),
+            dict(fields={key: dict(original["fields"][key], stats_use="display")}),
+            dict(fields={key: dict(original["fields"][key], evaluation_state="corrected")}),
+            dict(reviews={"foreign": row}), dict(reviews={key: dict(row, native=row["native"] + 1)}),
+            dict(reviews={key: dict(row, field="speed")}), dict(reviews={key: dict(row, basis="ocr")}),
+            dict(reviews={key: dict(row, use="scoring")}), dict(reviews={key: dict(row, source_sha256="old")}),
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                self.pin("manifest", dict(original, **change))
+                self.call("check-fields", 1, "--sha256", self.plan["manifest_sha256"])
+
+    def test_receiver_binds_inner_archive_and_record_sources(self):
+        key, _ = self.field_case()
+        issued = self.call("certify")
+        self.receive(issued)
+        original = cli.read(Path(issued["manifest"]))
+        package = Path(self.plan["archive"])
+        with zipfile.ZipFile(package) as outer:
+            files = {name: outer.read(name) for name in outer.namelist()}
+        for change in (dict(capture_key="sha256:" + "a" * 64), dict(source_sha256="b" * 64),
+                       dict(groups={"self": 1}), None):
+            with self.subTest(change=change):
+                altered = files.copy()
+                receipt = json.loads(files["owner-identity-receipt.json"])
+                if change is None:
+                    altered["records.zip"] += b" "
+                else:
+                    receipt["entries"][0].update(change)
+                    altered["owner-identity-receipt.json"] = cli.encode(receipt)
+                package.write_bytes(archive(altered))
+                self.pin("manifest", dict(original, package_sha256=cli.app.kr.digest(package)))
+                self.call("check-fields", 1, "--sha256", self.plan["manifest_sha256"])
 
     def test_detached_training_scope(self):
         key, row = self.field_case()

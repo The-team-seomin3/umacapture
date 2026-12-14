@@ -206,7 +206,7 @@ and the [Scout v1 adapter format](https://github.com/The-team-seomin3/uma-parent
    privately for the batch. Reuse the same verified bytes. Supply a missing
    or changed adapter only through an authorized private handoff. Keep these
    bindings alongside the package and use the exact prepared KR lookup and
-   its matching receipt for receiver checks.
+   its matching receipt for supplier certification and Scout import.
 
 Scout compatibility is checked separately with a dry-run on the final archive.
 For the six rebuilt InheritanceOnly records, [Scout #151](https://github.com/The-team-seomin3/uma-parent-scout/issues/151)
@@ -340,7 +340,7 @@ PYTHONPATH=tool/kr_factor_ocr KR_ADMISSION_FLUTTER=1 python -B -m unittest test_
 This opt-in step adds one detached, versioned JSON file to a private batch
 directory. It never changes the five ZIP members, the ledger, source records,
 scores or published inventory. Existing packages remain usable by their
-existing procedures. Only run this on a package reproducible from the
+existing procedures. Only certify a package reproducible from the
 original selected sources and matching reviews. If any required check fails,
 return the reason to Capture. Never disable a pin or recreate a published
 package to make an old review fit.
@@ -417,13 +417,25 @@ agent verification. Revisit it with the owner after further capture results.
 Use the authorized current manifest digest delivered through a trusted
 channel. A hash found beside the file cannot establish authority or freshness.
 Never select an earlier valid manifest just because it passes. Keep the
-original archive and manifest together. Use a separate receiver plan with
-`manifest` and `archive` paths, the expected inner `records_sha256` from the
-receiving batch, and the independently designated `mapping`, `lookup`,
-`lookup_receipt` paths and their corresponding `_sha256` pins. Set
-`require_runtime` to true where installation policy requires full runtime
-coverage. No capture directory, private pixel evidence, OCR or review
-session is needed on this side.
+original archive and manifest together. A minimal receiver plan is:
+
+```json
+{
+  "manifest": "R:/private/handoff-manifest.json",
+  "archive": "R:/private/handoff.zip",
+  "records_sha256": "<expected SHA-256 of the receiving batch's inner records.zip>"
+}
+```
+
+Use the actual manifest filename returned by Capture. Obtain the expected
+inner archive digest from the intended receiving batch independently. Add
+`"require_runtime": true` where installation policy requires full runtime
+coverage. Missing coverage blocks that use.
+
+The receiver needs no supplier DB, preparation receipt, mapping file, review
+session or screenshots. Existing plans may still contain those paths. They
+are never opened by `check-fields`. Any supplied `mapping_sha256`,
+`lookup_sha256` or `lookup_receipt_sha256` must match the approved manifest.
 
 ```sh
 python -B -m tool.kr_capture_handoff check-fields --plan receiver.json --sha256 APPROVED_MANIFEST_DIGEST
@@ -432,7 +444,12 @@ python -B -m tool.kr_capture_handoff check-fields --plan receiver.json --sha256 
 Require `fields_checked` and use only the matching batch. Invalid, duplicate,
 foreign, changed or inconsistent assertions must stop this check. Return the
 specific error to Capture. A correct digest protects integrity, not the
-truth of a supplier declaration. The check does not perform Scout import,
+truth of a supplier declaration. Capture certifies ordered factor IDs. The receiver checks their record coverage,
+type and row counts without deriving them again. It checks field and review
+bindings against the exact packaged records and enforces display permissions.
+It cannot establish the correctness of an independently approved but erroneous
+supplier reading or selection. Return such conflicts to Capture.
+The check does not perform Scout import,
 inventory repeat resolution or Evaluator acceptance.
 
 - Copy only the emitted `training_evaluation_reviews` map to that exact
@@ -444,7 +461,8 @@ inventory repeat resolution or Evaluator acceptance.
   keep unverified or unresolved fields distinct and limit use to independently
   validated purposes. Never present an unresolved number as verified.
   No training reading is expected for InheritanceOnly.
-- Before operational acceptance run Scout's inventory dry-run with the
+- Scout import still has its own input requirements, including a prepared
+  lookup and its receipt. Before operational acceptance run Scout's inventory dry-run with the
   designated complete mapping, verify the representative bridge and
   observations through the identity producer and run the same-policy
   Evaluator baseline and readback. Report aggregate counts only. No step
