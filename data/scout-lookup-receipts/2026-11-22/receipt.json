@@ -1,0 +1,9 @@
+{
+  "kind": "owned_lookup_preparation",
+  "schema_version": 1,
+  "source_master_id": "sha256:29212e530990779077be274be26bc0ffd2c1e458dfc1cfcd78218db2160bf184",
+  "master_id": "sha256:05224991f05db6504ee98e6661bf2c207dbd0c91f3d2077845558d09d1a0bacc",
+  "master_source_sha256": "a2e81ab7c8b8037af0d60ea660efa1fdb4702347f40ad35a6ae2e47f3e12a32e",
+  "master_schema_version": 2,
+  "verified_tables": 45
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "lookup_sha256": "05224991f05db6504ee98e6661bf2c207dbd0c91f3d2077845558d09d1a0bacc",
+      "lookup_receipt_sha256": "0e84c2a551588549ef194b47fb0cfd1076878eacf2e133b6afedce3ee8ea9256",
+      "path": "2026-11-22/receipt.json"
+    }
+  ]
+}

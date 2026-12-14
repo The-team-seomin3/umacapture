@@ -76,3 +76,6 @@ native/.gitignore                                 eol=lf
 
 # Scout identifies adapters by their exact bytes, including the final LF.
 data/factor-mappings/**/*.json text eol=lf
+
+# Keep Scout receipt hashes stable on Windows.
+data/scout-lookup-receipts/**/*.json text eol=lf

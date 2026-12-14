@@ -345,6 +345,30 @@ original selected sources and matching reviews. If any required check fails,
 return the reason to Capture. Never disable a pin or recreate a published
 package to make an old review fit.
 
+### Match a Scout lookup receipt
+
+Scout supplies the original preparation receipt. Windows Capture reads it
+without changes. The [catalog](../../data/scout-lookup-receipts/index.json)
+is a manual index. It does not establish trust or trigger a download.
+
+1. Hash the private prepared lookup file with PowerShell
+   `Get-FileHash -Algorithm SHA256 -LiteralPath $lookup`. Compare the lowercase
+   hex digest with the independently authorized `lookup_sha256` for the batch.
+2. In the version 1 index, select exactly one entry by that `lookup_sha256`.
+   Resolve its `path` relative to the index directory. Hash the original
+   file bytes with the same command using the receipt path. Require the
+   result to match both the indexed `lookup_receipt_sha256` and the
+   independently authorized receipt digest.
+3. Check that the version 1 `owned_lookup_preparation` receipt has
+   `master_id` equal to `sha256:` followed by the lookup digest. Its
+   `master_source_sha256` must match the KR schema 2 `master_snapshot`
+   source hash. Use the local paths as `lookup` and `lookup_receipt` in
+   the private plan, with their verified lowercase `_sha256` values.
+
+Stop on missing pins, missing files, ambiguous matches or any mismatch.
+Ask Scout for the matching original. Never regenerate it or choose by
+latest date. Preserve historical files and entries when adding versions.
+
 ### Capture operator
 
 After packaging, keep the same private plan, including history, header
