@@ -252,3 +252,118 @@ feeds its output into the synthetic handoff CLI fixture.
 ```sh
 PYTHONPATH=tool/kr_factor_ocr KR_ADMISSION_FLUTTER=1 python -B -m unittest test_kr_capture_handoff.Handoff.test_initial_admission
 ```
+
+## Supplier field verification and receiver check
+
+This opt-in step adds one detached, versioned JSON file to a private batch
+directory. It never changes the five ZIP members, the ledger, source records,
+scores or published inventory. Existing packages remain usable by their
+existing procedures. Only run this on a package reproducible from the
+original selected sources and matching reviews. If any required check fails,
+return the reason to Capture. Never disable a pin or recreate a published
+package to make an old review fit.
+
+### Capture operator
+
+After packaging, keep the same private plan, including history, header
+observations, provenance and applicable runtime checks. Add the following
+fields (synthetic example). Use the designated Scout namespace mapping
+(schema 1, SID to representative factor ID) and the preparation receipt for
+the same KR schema-2 lookup already pinned in the plan. Use lowercase file
+SHA-256 hex from an independent authorized source. A temporary diagnostic
+mapping is insufficient for acceptance.
+
+```json
+{
+  "mapping": "R:/private/scout/mapping.json",
+  "mapping_sha256": "<mapping digest>",
+  "lookup_receipt": "R:/private/scout/receipt.json",
+  "lookup_receipt_sha256": "<receipt digest>",
+  "training_reviews": {
+    "sha256:<reviewed exported record digest>": {
+      "source_sha256": "<discovered source digest>",
+      "field": "evaluation_value",
+      "native": 31000,
+      "checked": 31800,
+      "basis": "pixels",
+      "use": "display"
+    }
+  }
+}
+```
+
+Use the exact record key and source for each observation. Inspect the original
+score pixels independently before declaring display use. Keep the original
+evidence privately. Do not reuse a decision for a recapture, even for the same
+name and date. A software check cannot establish that a human or agent saw
+the pixels. No automatic promotion follows agreement between OCR views.
+
+| Declaration | Result |
+| --- | --- |
+| Omitted Standard key | Unverified, no display certification |
+| `display`, `pixels`, equal integers | Same-batch verified reading |
+| `display`, `pixels`, different integers | Separate display-only correction with original retained |
+| `comparison`, `ocr` or `pixels`, integer | Comparison only |
+| `unresolved`, `unreadable` or `conflict`, null | Keep unknown and return to Capture |
+| InheritanceOnly | Omit the key, training inapplicable, date retained |
+
+```sh
+python -B -m tool.kr_capture_handoff certify --plan plan.json
+```
+
+Require `supplier_checked`. An interrupted write can leave a private
+`.partial` file. Preserve it for diagnosis and retry the identical plan.
+Only complete, byte-identical manifests are reused. Review counts and each field. A pending stage
+requires the earlier review/identity/repeat procedure. All required checks
+still apply. The tool checks every selected ID against the mapped group and
+star, including SID 0, and pins the package, ordered IDs, mapping, receipt,
+lookup, source keys and reviewed bytes in one version-1 manifest. The original
+package binds the repeat decisions, numeric comparison inputs, bridge and
+observations. The other five stats have no display or scoring authority.
+
+For the initial Standard audit, prioritize the nine disagreements and check
+the remaining 75 separately. Report later batches separately. The local
+`ocr_diagnostic` compares source-bound complete numeric reports with
+display-authorized pixel checks. Divide exact matches by pixel-checked
+applicable readings. Count missing reports separately and as nonmatches.
+Without references the threshold result is null. Aggregate counts across
+batches before computing rates. The provisional 90% indicator never ends
+agent verification. Revisit it with the owner after further capture results.
+
+### Receiving operator
+
+Use the authorized current manifest digest delivered through a trusted
+channel. A hash found beside the file cannot establish authority or freshness.
+Never select an earlier valid manifest just because it passes. Keep the
+original archive and manifest together. Use a separate receiver plan with
+`manifest` and `archive` paths, the expected inner `records_sha256` from the
+receiving batch, and the independently designated `mapping`, `lookup`,
+`lookup_receipt` paths and their corresponding `_sha256` pins. Set
+`require_runtime` to true where installation policy requires full runtime
+coverage. No capture directory, private pixel evidence, OCR or review
+session is needed on this side.
+
+```sh
+python -B -m tool.kr_capture_handoff check-fields --plan receiver.json --sha256 APPROVED_MANIFEST_DIGEST
+```
+
+Require `fields_checked` and use only the matching batch. Invalid, duplicate,
+foreign, changed or inconsistent assertions must stop this check. Return the
+specific error to Capture. A correct digest protects integrity, not the
+truth of a supplier declaration. The check does not perform Scout import,
+inventory repeat resolution or Evaluator acceptance.
+
+- Copy only the emitted `training_evaluation_reviews` map to that exact
+  Evaluator batch after checking for conflicts with existing reviews.
+  Never overwrite a conflicting review. Keep `display_corrections` separate
+  until a correction-aware consumer checks the same bindings. The existing
+  matching-value map treats a disagreement as a conflict.
+- `training_complete` covers only applicable training fields. If false,
+  keep unverified or unresolved fields distinct and limit use to independently
+  validated purposes. Never present an unresolved number as verified.
+  No training reading is expected for InheritanceOnly.
+- Before operational acceptance run Scout's inventory dry-run with the
+  designated complete mapping, verify the representative bridge and
+  observations through the identity producer and run the same-policy
+  Evaluator baseline and readback. Report aggregate counts only. No step
+  here transfers files, authorizes scoring changes or publishes a dataset.

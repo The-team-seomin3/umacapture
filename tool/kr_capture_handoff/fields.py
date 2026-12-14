@@ -1,0 +1,202 @@
+"""Detached supplier evidence. Trust the approved manifest digest, never an adjacent file alone."""
+from collections import Counter
+from contextlib import closing
+import io
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import zipfile
+
+from .identity import encode, nonempty, require, sha256
+
+
+def pinned_json(path, expected, label):
+    raw = Path(path).read_bytes()
+    require(sha256(raw) == expected, f"{label} digest mismatch")
+
+    def unique(items):
+        result = dict(items)
+        require(len(result) == len(items), f"Duplicate {label} key")
+        return result
+
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def dependencies(plan, db, lookup_hash):
+    receipt = pinned_json(plan["lookup_receipt"], plan["lookup_receipt_sha256"], "lookup receipt")
+    snapshot = db.execute("SELECT source_sha256, sqlite_schema_version, source_region FROM master_snapshot").fetchall()
+    source = receipt["master_source_sha256"]
+    require(receipt["kind"] == "owned_lookup_preparation"
+            and encode([receipt["schema_version"], receipt["master_schema_version"]]) == encode([1, 2])
+            and re.fullmatch("sha256:[a-f0-9]{64}", receipt["source_master_id"])
+            and re.fullmatch("[a-f0-9]{64}", source)
+            and snapshot == [(source, 2, "KR")] and receipt["master_id"] == "sha256:" + lookup_hash,
+            "Prepared lookup receipt does not bind this KR snapshot")
+    data = pinned_json(plan["mapping"], plan["mapping_sha256"], "SID mapping")
+    require(set(data) == {"schema_version", "mapping_namespace", "entries"}
+            and encode(data["schema_version"]) == encode(1)
+            and re.fullmatch(r"[^\s@]+@[^\s@]+", data["mapping_namespace"])
+            and isinstance(data["entries"], list) and data["entries"], "Invalid Scout mapping")
+    mapping = {}
+    for row in data["entries"]:
+        sid, fid = row["sid"], row["representative_factor_id"]
+        require(set(row) == {"sid", "representative_factor_id"} and type(sid) is int and sid >= 0
+                and type(fid) is int and 0 <= fid < 2**63 and sid not in mapping, "Invalid or duplicate SID")
+        mapping[sid] = fid
+    return mapping
+
+
+def factor_ids(db, mapping, groups):
+    result = []
+    for group in ("self", "parent1", "parent2"):
+        for row in groups[group]:
+            sid = row["id"]
+            require(sid in mapping, f"Missing mapping for SID {sid}")
+            selected = db.execute("""
+                SELECT f.factor_id FROM factor r JOIN factor f ON r.factor_group_id=f.factor_group_id
+                WHERE r.factor_id=? AND f.stars=?""", (mapping[sid], row["star"])).fetchall()
+            require(len(selected) == 1, f"Missing or ambiguous selected factor for SID {sid}")
+            result.append(selected[0][0])
+    return result
+
+
+def evaluation(record, source, review):
+    native = record["evaluation_value"]
+    if record["metadata"].get("record_type", "Standard") == "InheritanceOnly":
+        require(review is None, "InheritanceOnly cannot have a training review")
+        return "inapplicable"
+    if review is None:
+        return "unverified"
+    require(set(review) == {"source_sha256", "field", "native", "checked", "basis", "use"}
+            and review["source_sha256"] == source and review["field"] == "evaluation_value"
+            and type(native) is int and native >= 0 and encode(review["native"]) == encode(native),
+            "Stale training review or wrong source, field or native value")
+    checked = review["checked"]
+    if review["use"] == "unresolved":
+        require(checked is None and review["basis"] in ("unreadable", "conflict"), "Invalid unresolved review")
+        return "unresolved"
+    require(type(checked) is int and checked >= 0, "Invalid checked training value")
+    if review["use"] == "comparison":
+        require(review["basis"] in ("ocr", "pixels"), "Invalid comparison basis")
+        return "comparison_only"
+    require(review["use"] == "display" and review["basis"] == "pixels",
+            "Display requires an independent pixel review")
+    return "verified" if checked == native else "corrected"
+
+
+def project(plan, package, reviews, selected, runtime):
+    """Reconstruct every derived field using the pinned package and designated dependencies."""
+    with zipfile.ZipFile(io.BytesIO(package)) as outer:
+        receipt = json.loads(outer.read("owner-identity-receipt.json"))
+        records = outer.read("records.zip")
+    require(sha256(records) == receipt["records_sha256"], "Record archive mismatch")
+    entries = receipt["entries"]
+    keys = {entry["capture_key"] for entry in entries}
+    require(isinstance(reviews, dict) and reviews.keys() <= keys and all(isinstance(v, dict) for v in reviews.values()),
+            "Foreign or malformed field review")
+    require(len(entries) == len(keys) and set(selected) == keys, "Duplicate or missing selected record")
+    lookup = Path(plan["lookup"]).resolve(strict=True)
+    lookup_hash = plan["lookup_sha256"]
+
+    def check_lookup():
+        require(lookup_hash == receipt["lookup_sha256"] and
+                not any(Path(str(lookup) + suffix).exists() for suffix in ("-wal", "-journal", "-shm")) and
+                sha256(lookup.read_bytes()) == lookup_hash, "Lookup changed or differs from package")
+
+    check_lookup()
+    fields, matches, corrections = {}, {}, {}
+    counts = Counter()
+    with closing(sqlite3.connect(lookup.as_uri() + "?mode=ro&immutable=1", uri=True)) as db, \
+            zipfile.ZipFile(io.BytesIO(records)) as inner:
+        mapping = dependencies(plan, db, lookup_hash)
+        require(len(inner.namelist()) == len(keys), "Unexpected record count")
+        for i, item in enumerate(entries, 1):
+            raw = inner.read(f"capture-{i:02}/record-kr.json")
+            key, source = item["capture_key"], item["source_sha256"]
+            require(key == "sha256:" + sha256(raw), "Reviewed record digest mismatch")
+            record = json.loads(raw)
+            layout = record["metadata"].get("record_type", "Standard")
+            require(layout in ("Standard", "InheritanceOnly"), "Unexpected layout")
+            groups = record["factors"]
+            ids = factor_ids(db, mapping, groups)
+            require(encode(ids) == encode(selected[key]) and item["groups"] == {g: len(v) for g, v in groups.items()},
+                    f"Reviewed factor IDs or row counts disagree at record {i}")
+            review = reviews.get(key)
+            state = evaluation(record, source, review)
+            fields[key] = dict(source_sha256=source, layout=layout, evaluation_state=state,
+                               stats_use="inapplicable" if layout == "InheritanceOnly" else "comparison_only",
+                               rows=len(ids))
+            counts[state] += 1
+            if state == "verified":
+                matches[key] = review["checked"]
+            elif state == "corrected":
+                corrections[key] = review
+    check_lookup()
+    manifest = dict(schema_version=1, batch=receipt["batch"], package_sha256=sha256(package),
+                    records_sha256=sha256(records), lookup_sha256=lookup_hash,
+                    lookup_receipt_sha256=plan["lookup_receipt_sha256"], mapping_sha256=plan["mapping_sha256"],
+                    runtime_receipts_verified=runtime, selected_factor_ids=selected, fields=fields, reviews=reviews)
+    result = dict(records_sha256=sha256(records), counts=dict(counts), fields=fields,
+                  training_evaluation_reviews=matches, display_corrections=corrections,
+                  training_complete=not any(counts[k] for k in ("unverified", "comparison_only", "unresolved")))
+    return manifest, result
+
+
+def pixel_metrics(fields, reviews, reports):
+    # Only the validated numeric report is an OCR prediction. A native value or
+    # operator-supplied comparison tuple is not a substitute for one.
+    checked = {row["source_sha256"]: reviews[key]["checked"] for key, row in fields.items()
+               if row["evaluation_state"] in ("verified", "corrected")}
+    matches = sum(reports.get(source) == value for source, value in checked.items())
+    return dict(pixel_checked=len(checked), exact=matches, missing=len(checked.keys() - reports.keys()),
+                at_least_90_percent=matches * 10 >= len(checked) * 9 if checked else None)
+
+
+def publish_manifest(path, raw):
+    """Expose complete bytes only, without replacing an existing certificate."""
+    if not path.exists():
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".partial", delete=False) as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged = Path(stream.name)
+        require(staged.read_bytes() == raw, "Incomplete manifest")
+        try:
+            if os.name == "nt":
+                staged.rename(path)  # Windows rename refuses to replace an existing file.
+            else:
+                os.link(staged, path)
+        except FileExistsError:
+            pass  # Another writer won. Check its exact bytes below.
+        finally:
+            staged.unlink(missing_ok=True)
+    require(not path.is_symlink() and path.read_bytes() == raw, "Manifest readback mismatch")
+
+
+def certify(plan, target, package, selected, runtime, reports):
+    require(target.read_bytes() == package, "Package first with the same plan")
+    manifest, result = project(plan, package, plan.get("training_reviews", {}), selected, runtime)
+    result["ocr_diagnostic"] = pixel_metrics(manifest["fields"], manifest["reviews"], reports)
+    raw = encode(manifest)
+    digest = sha256(raw)
+    path = target.with_name(f"handoff-manifest-{digest}.json")
+    publish_manifest(path, raw)
+    return dict(stage="supplier_checked", manifest=str(path), manifest_sha256=digest, **result)
+
+
+def check(plan, expected):
+    require(nonempty(expected), "Supply the independently approved manifest SHA-256")
+    manifest = pinned_json(plan["manifest"], expected, "manifest")
+    package = Path(plan["archive"]).read_bytes()
+    require(sha256(package) == manifest["package_sha256"], "Wrong handoff package")
+    require(manifest["records_sha256"] == plan["records_sha256"], "Wrong receiving batch")
+    rebuilt, result = project(plan, package, manifest["reviews"], manifest["selected_factor_ids"],
+                              manifest["runtime_receipts_verified"])
+    require(encode(manifest) == encode(rebuilt), "Manifest claims disagree with package or dependencies")
+    if plan.get("require_runtime", False):
+        require(type(manifest["runtime_receipts_verified"]) is int and
+                manifest["runtime_receipts_verified"] == len(result["fields"]), "Missing runtime coverage")
+    return dict(stage="fields_checked", **result)

@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import zipfile
 
+from . import fields as verification
 from .identity import encode, nonempty, package, require, sha256
 
 # The existing adapter and its sibling imports are script modules.
@@ -118,16 +119,17 @@ def session(source, folder, work, config, prepare):
                          review_sha256=result["review_sha256"], issues=result["review_issues"])
 
 
-def export(request, review_hash):
+def export(request, review_hash, selected):
     """Use the adapter's validator and exporter. Keep the verified bytes in memory."""
     validated = app.dispatch("validate-review", request)
     require(validated["ready_to_export"] and validated["review_sha256"] == review_hash, "Stale review")
     args, _ = app.common_args(request)
     ctx = exporter.load_context(args)
-    accepted, _ = exporter.verify_review(ctx, validated["review"])
+    accepted, rows = exporter.verify_review(ctx, validated["review"])
     raw = exporter.encoded(exporter.derived_record(ctx, accepted))
     ctx.unchanged()
     require(app.kr.digest(args.review) == review_hash, "Review changed")
+    selected["sha256:" + sha256(raw)] = [row["factor_id"] for row in rows]
     return raw
 
 
@@ -286,6 +288,8 @@ def verify_runtime(plan, requests):
 
 def execute(args):
     plan = read(args.plan)
+    if args.command == "check-fields":
+        return verification.check(plan, args.sha256)
     state = Path(plan["state"])
     require(state.is_absolute() and state.is_dir(), "Create a private state directory first")
     app.no_links(state)
@@ -324,7 +328,8 @@ def execute(args):
         return dict(result, stage="review_pending")
     if command in ("review-status", "prepare"):
         return dict(result, stage="reviewed")
-    exports = {k: export(req, sessions[k]["review_sha256"]) for k, req in requests.items()}
+    selected = {}
+    exports = {k: export(req, sessions[k]["review_sha256"], selected) for k, req in requests.items()}
     result["record_sha256"] = {k: sha256(raw) for k, raw in exports.items()}
     if "observations" not in plan:
         return dict(result, stage="identity_pending")
@@ -340,6 +345,7 @@ def execute(args):
     inheritance = {k for k, raw in exports.items() if owned_layout(json.loads(raw)) == "InheritanceOnly"}
     for source in inheritance:
         numeric.pop(result["record_sha256"][source], None)
+    predictions = {}
     for source, report in plan.get("numeric_reports", {}).items():
         if source in inheritance:
             continue
@@ -354,6 +360,7 @@ def execute(args):
                   ("evaluation_value", "speed", "stamina", "power", "guts", "intelligence")]
         require(all(f["status"] == "resolved" for f in fields), "Incomplete numeric fields")
         numeric[sha256(exports[source])] = [f["value"] for f in fields]
+        predictions[source] = fields[0]["value"]
     suspects = compare(exports, history, numeric)
     decisions = plan.get("repeat_review", {})
     if any(not isinstance(decisions.get(k), dict) or not nonempty(decisions[k].get("basis"))
@@ -370,6 +377,9 @@ def execute(args):
     runtime = verify_runtime(plan, requests)
     if target.exists():
         require(target.read_bytes() == data, "Existing package differs, preserve it")
+    if command == "certify":
+        return verification.certify(plan, target, data, selected, runtime.get("runtime_receipts_verified"),
+                                    predictions)
     if command == "verify":
         return dict(result, stage="verified", sha256=sha256(data), **runtime)
     # One writer across batches. A concurrent delivery cannot reuse a selected source.
@@ -392,7 +402,7 @@ def execute(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("discover", "prepare", "review-status", "verify",
-                                            "package", "run", "status", "record"))
+                                            "package", "run", "status", "record", "certify", "check-fields"))
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--stage", choices=STAGES[1:])
     parser.add_argument("--sha256")

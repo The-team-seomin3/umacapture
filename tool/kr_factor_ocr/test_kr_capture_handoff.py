@@ -221,6 +221,7 @@ class Handoff(unittest.TestCase):
         self.plan = dict(state=str(self.state), config=self.plan["config"],
                          active=str(self.active), sources=[self.source_key])
         self.review()
+        self.field_dependencies()
         self.plan["sources"].append(standard)
         self.plan["observations"][standard] = observation
         self.plan["provenance"]["batch"] = cli.sha256(cli.encode(sorted(self.plan["sources"])))
@@ -257,6 +258,11 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(exported["factors"], {k: [dict(id=0, star=2)] for k in record["factors"]})
         self.assertEqual({p: p.read_bytes() for p in originals}, originals)
         self.assertIsNone(cli.existing(self.state)[self.source_key][2])
+        self.plan["archive"] = self.call("package")["archive"]
+        result = self.receive(self.call("certify"))
+        self.assertEqual(result["counts"], {"unverified": 1, "inapplicable": 1})
+        self.plan["training_reviews"] = {"sha256:" + digest: {}}
+        self.assertIn("InheritanceOnly", self.call("certify", 1)["reason"])
 
     def test_history(self):
         self.review()
@@ -437,6 +443,145 @@ class Handoff(unittest.TestCase):
         path.write_bytes(b"changed")
         self.call("status", 1)
         self.call("run", 1)
+
+    def field_dependencies(self):
+        lookup = Path(self.plan["lookup"])
+        with closing(sqlite3.connect(lookup)) as db:
+            db.executescript("""
+                ALTER TABLE master_snapshot ADD COLUMN source_sha256;
+                CREATE TABLE factor(factor_id, factor_group_id, stars);
+                INSERT INTO factor VALUES (101, 1, 1), (102, 1, 2), (202, 2, 2);
+            """)
+            db.execute("UPDATE master_snapshot SET source_sha256=?", ("a" * 64,))
+            db.commit()
+        self.plan["lookup_sha256"] = cli.app.kr.digest(lookup)
+        self.pin("lookup_receipt", dict(kind="owned_lookup_preparation", schema_version=1,
+                 source_master_id="sha256:" + "b" * 64, master_id="sha256:" + self.plan["lookup_sha256"],
+                 master_schema_version=2, master_source_sha256="a" * 64))
+        self.pin("mapping", dict(schema_version=1, mapping_namespace="fixture@1",
+                                 entries=[dict(sid=0, representative_factor_id=101)]))
+
+    def pin(self, name, obj):
+        path = self.root / (name + ".json")
+        path.write_bytes(cli.encode(obj))
+        self.plan[name] = str(path)
+        self.plan[name + "_sha256"] = cli.app.kr.digest(path)
+
+    def field_case(self):
+        self.review()
+        self.field_dependencies()
+        self.plan["archive"] = self.call("package")["archive"]
+        key = "sha256:" + self.row["record_sha256"]
+        value = self.adapter.fixture.record["evaluation_value"]
+        row = dict(source_sha256=self.source_key, field="evaluation_value", native=value,
+                   checked=value, basis="pixels", use="display")
+        self.plan["training_reviews"] = {key: row}
+        return key, row
+
+    def receive(self, issued, code=0):
+        self.plan.update(manifest=issued["manifest"], records_sha256=issued["records_sha256"])
+        return self.call("check-fields", code, "--sha256", issued["manifest_sha256"])
+
+    def test_detached_training_scope(self):
+        key, row = self.field_case()
+        archive = Path(self.plan["archive"])
+        original = archive.read_bytes()
+        calls = self.adapter.inference.call_count
+        issued = self.call("certify")
+        self.assertEqual(self.call("certify"), issued)
+        self.assertEqual(issued["ocr_diagnostic"], dict(pixel_checked=1, exact=0, missing=1,
+                                                        at_least_90_percent=False))
+        exact = self.receive(issued)
+        self.assertEqual(exact["training_evaluation_reviews"], {key: row["native"]})
+        self.assertEqual(exact["display_corrections"], {})
+        row["checked"] += 1
+        correction = self.call("certify")
+        self.assertNotEqual(issued["manifest_sha256"], correction["manifest_sha256"])
+        checked = self.receive(correction)
+        self.assertEqual(checked["display_corrections"], {key: row})
+        self.assertTrue(checked["training_complete"])
+        self.assertEqual(checked["training_evaluation_reviews"], {})
+        for state, change in (("comparison_only", dict(use="comparison", basis="ocr")),
+                              ("unresolved", dict(use="unresolved", basis="conflict", checked=None)),
+                              ("unverified", None)):
+            self.plan["training_reviews"] = {key: dict(row, **change)} if change else {}
+            result = self.receive(self.call("certify"))
+            self.assertEqual(result["counts"], {state: 1})
+            self.assertFalse(result["training_complete"])
+            self.assertEqual(result["training_evaluation_reviews"], {})
+            self.assertEqual(result["display_corrections"], {})
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertEqual(self.adapter.inference.call_count, calls)
+
+    def test_manifest_interruption_retry_and_concurrent_publication(self):
+        self.field_case()
+        with patch.object(os, "fsync", side_effect=OSError("interrupted")):
+            self.assertIn("interrupted", self.call("certify", 1)["reason"])
+        self.assertFalse(list(self.state.glob("*/handoff-manifest-*.json")))
+        issued = self.call("certify")
+        self.assertEqual(self.call("certify"), issued)
+        self.assertTrue(self.receive(issued)["training_complete"])
+
+        def race(staged, destination):
+            destination.write_bytes(Path(staged).read_bytes())
+            raise FileExistsError()
+
+        operation = (Path, "rename") if os.name == "nt" else (os, "link")
+        with patch.object(*operation, autospec=True, side_effect=race):
+            cli.verification.publish_manifest(self.root / "winner", b"same")
+        self.assertEqual((self.root / "winner").read_bytes(), b"same")
+        with self.assertRaisesRegex(ValueError, "readback mismatch"):
+            cli.verification.publish_manifest(self.root / "winner", b"different")
+        self.assertEqual((self.root / "winner").read_bytes(), b"same")
+
+    def test_field_binding_failures(self):
+        key, row = self.field_case()
+        issued = self.call("certify")
+        for change in (dict(native=row["native"] + 1), dict(field="speed"), dict(source_sha256="recapture"),
+                       dict(basis="ocr"), dict(checked=True), dict(use="scoring")):
+            self.plan["training_reviews"] = {key: dict(row, **change)}
+            self.call("certify", 1)
+        self.plan["training_reviews"] = {"other": row}
+        self.call("certify", 1)
+        self.plan["training_reviews"] = {key: row}
+        self.receive(issued)
+        self.plan["require_runtime"] = True
+        self.assertIn("runtime coverage", self.receive(issued, 1)["reason"])
+        del self.plan["require_runtime"]
+        for pin in ("mapping_sha256", "lookup_receipt_sha256", "lookup_sha256", "records_sha256"):
+            saved, self.plan[pin] = self.plan[pin], "0" * 64
+            self.call("check-fields", 1, "--sha256", issued["manifest_sha256"])
+            self.plan[pin] = saved
+        path = Path(issued["manifest"])
+        original = path.read_bytes()
+        path.write_bytes(b'{"reviews":{},' + original[1:])
+        self.receive(issued, 1)
+        self.assertIn("Duplicate", self.call("check-fields", 1, "--sha256", cli.app.kr.digest(path))["reason"])
+        path.write_bytes(original)
+        Path(self.plan["archive"]).write_bytes(b"altered")
+        self.receive(issued, 1)
+
+    def test_provisional_threshold_never_certifies_ocr(self):
+        fields = {i: dict(source_sha256=i, evaluation_state="verified") for i in range(10)}
+        reviews = {i: dict(checked=i) for i in fields}
+        reports = dict(enumerate(range(9)))
+        metric = cli.verification.pixel_metrics
+        self.assertTrue(metric(fields, reviews, reports)["at_least_90_percent"])
+        reports[1] = 0
+        self.assertFalse(metric(fields, reviews, reports)["at_least_90_percent"])
+        self.assertIsNone(metric({}, {}, {})["at_least_90_percent"])
+
+    def test_field_mapping_failures(self):
+        self.field_case()
+        mapping = cli.read(self.plan["mapping"])
+        for sid, fid in ((1, 101), (0, 202), (0, 999)):
+            mapping["entries"] = [dict(sid=sid, representative_factor_id=fid)]
+            self.pin("mapping", mapping)
+            self.call("certify", 1)
+        receipt = cli.read(self.plan["lookup_receipt"])
+        receipt["master_id"] = "sha256:" + "c" * 64
+        self.pin("lookup_receipt", receipt)
+        self.assertIn("receipt", self.call("certify", 1)["reason"])
 
     def test_optional_thumbnail(self):
         (self.source / "trainee.jpg").unlink()

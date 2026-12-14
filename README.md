@@ -22,6 +22,8 @@ The [private Python handoff](tool/kr_capture_handoff/README.md) resumes reviewed
 and packages representative evidence for Evaluator. It can additionally
 [check private KR load receipts](tool/kr_capture_handoff/README.md#representative-load-receipts)
 against the registered installation before packaging.
+The optional [field verification procedure](tool/kr_capture_handoff/README.md#supplier-field-verification-and-receiver-check)
+binds pixel-reviewed training values to the exact batch without rewriting records.
 Automatic Korean factor OCR currently has low recognition accuracy. AI models are
 being used to supplement recognition while this workflow is being refined.
 The automatic OCR diagnostic pass covered **14 captures** and **1,234 factor rows**,
