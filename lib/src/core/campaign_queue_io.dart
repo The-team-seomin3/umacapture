@@ -211,6 +211,13 @@ String _failureStatus(Object error) => switch (error) {
   _ => 'error',
 };
 
+// Display never publishes maintenance. A proof upgrade alone means the record
+// matches exactly. A derivative refresh still requires guarded publication.
+bool _canDisplay(KrReceiptInspection<Object?> result) =>
+    result.status == KrReceiptStatus.reusable &&
+    result.projection != null &&
+    (result.update == null || result.update?.action == KrReceiptAction.upgradeProof);
+
 enum _ReaderStage { campaign, numeric, greenSkill }
 
 class _Work {
@@ -943,10 +950,7 @@ class _Work {
       rethrow;
     }
     if (_closed || _epochs[key] != epoch) throw const FormatException('대상이 변경되었습니다.');
-    // Only an exact-match proof upgrade may wait for guarded maintenance.
-    // A changed derivative still has to go through the normal publication path.
-    final proofOnly = !full && result?.update?.action == KrReceiptAction.upgradeProof;
-    if (result?.projection != null && (result!.update == null || proofOnly)) {
+    if (result != null && _canDisplay(result)) {
       if (!full) _saved.add(tag);
       return result.projection as T;
     }
@@ -1026,7 +1030,7 @@ class _Work {
             result = KrReceiptInspection(KrReceiptStatus.blocked, reason: e.message);
           }
           if (_closed || _stop) return;
-          final ok = result.status == KrReceiptStatus.reusable && result.projection != null && result.update == null;
+          final ok = _canDisplay(result);
           final status = ok ? (result.complete == true ? 'current' : 'partial') : 'attention';
           final detail = ok
               ? ''

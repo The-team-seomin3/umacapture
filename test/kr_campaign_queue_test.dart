@@ -510,8 +510,62 @@ void main() {
       expect(transport.calls, isEmpty);
       expect(results(), before);
       if (scenario == 'proof-only upgrade') {
-        expect(entry.projection?.complete, true);
+        void expectLegacy(_Store app) {
+          final row = app.state.entries[key]!;
+          expect(row.status, 'current');
+          expect(row.projection?.complete, true);
+          expect(row.numeric.status, 'partial');
+          expect(row.numeric.projection?.score, 10);
+          expect(row.numeric.projection?.guts, isNull);
+          expect(row.greenSkill.projection?.complete, true);
+          expect(transport.calls, isEmpty);
+          expect(results(), before);
+        }
+
+        expectLegacy(next);
         expect(next.state.saved, hasLength(3));
+        await next.queue.inspect({key});
+        expect(next.state.summary, '검사 완료 · 확인 필요 0건');
+        expect(next.state.lastFullCheck, isNull);
+        expect(next.state.saved, isEmpty);
+        expectLegacy(next);
+        await next.queue.inspect();
+        expect(next.state.summary, '검사 완료 · 확인 필요 0건');
+        final checked = next.state.lastFullCheck;
+        expect(checked, isNotNull);
+        expectLegacy(next);
+
+        Future<_Store> restart(_Store current) async {
+          stores.remove(current);
+          current.dispose();
+          final app = await boot(runtimes: runtimes);
+          await waitFor(() => app.state.entries[key] != null && !app.state.busy, 'reopen after inspection');
+          expect(app.state.lastFullCheck, checked);
+          return app;
+        }
+
+        final reopened = await restart(next);
+        expectLegacy(reopened);
+        expect(reopened.state.saved, hasLength(3));
+
+        // Simulate a journal saved by the earlier failed manual check.
+        stores.remove(reopened);
+        reopened.dispose();
+        final journal = File(locations.queuePath);
+        final saved = jsonDecode(journal.readAsStringSync()) as Map;
+        final history = saved['history'] as Map;
+        expect(history, hasLength(3));
+        history.updateAll((_, _) => 'check');
+        journal.writeAsStringSync(jsonEncode(saved));
+        final recovered = await boot(runtimes: runtimes);
+        await waitFor(
+          () => recovered.state.entries[key] != null && !recovered.state.busy,
+          'recover previous check flags',
+        );
+        expectLegacy(recovered);
+        expect(recovered.state.saved, isEmpty);
+        expect(recovered.state.lastFullCheck, checked);
+        expect(KrCorrectionJournal.parse(journal.readAsStringSync()).history.values, everyElement('ok'));
         return;
       }
       expect(entry.status, 'attention');

@@ -129,6 +129,8 @@ In **전당 기록 보정 → 기존 기록**:
   **검사 취소** stops the sweep at a reader boundary. The pending count is
   in reader/record pairs. Only a successful full sweep advances
   **마지막 전체 검사 성공**. Valid partial results count as checked.
+  Older results that pass all checks and need only a proof upgrade stay
+  visible and count as checked. Inspection leaves their receipts unchanged.
 - For **확인 필요**, review the affected reader and inputs before choosing
   **선택한 기록 처리**. When startup flags a missing or damaged result, you
   can use this action directly. Repair preserves valid partial results from
