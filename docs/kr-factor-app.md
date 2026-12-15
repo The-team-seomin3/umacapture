@@ -130,7 +130,9 @@ In **전당 기록 보정 → 기존 기록**:
   in reader/record pairs. Only a successful full sweep advances
   **마지막 전체 검사 성공**. Valid partial results count as checked.
 - For **확인 필요**, review the affected reader and inputs before choosing
-  **선택한 기록 처리**. This action can run OCR. Processing a partial result
+  **선택한 기록 처리**. When startup flags a missing or damaged result, you
+  can use this action directly. Repair preserves valid partial results from
+  the other readers. This action can run OCR. Processing a partial result
   explicitly can retry unresolved values. **새로고침** inventories records.
 
 For an approved model or master replacement, including at the same path,
@@ -146,7 +148,9 @@ full input verification.
 
 If only parent links or the relation bonus change, Campaign, Numeric and Green Skills
 can reuse saved results when their receipts prove that all other record data and
-reader inputs match. Exact-match older receipts get this proof as they are reused.
+reader inputs match. The app can display an exact-match older receipt without
+writing a proof. Use guarded preparation to add the proof before changing
+parent links. A change without the required proof still needs full validation.
 For a complete Campaign result, the app can refresh the derived record with the
 current parent metadata without changing the original OCR report or its output.
 A partial result remains partial and does not produce a complete derived record.

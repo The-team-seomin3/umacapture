@@ -198,6 +198,19 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
   Future<void> cancelPending() async => _work?.cancelPending();
 }
 
+class _NeedsRepair implements Exception {
+  _NeedsRepair([this.reason]);
+  final Object? reason;
+  @override
+  String toString() => reason?.toString() ?? '저장 결과 확인 필요 · 해당 기록을 다시 처리하세요.';
+}
+
+String _failureStatus(Object error) => switch (error) {
+  _NeedsRepair() => 'attention',
+  FileSystemException() => 'missing',
+  _ => 'error',
+};
+
 enum _ReaderStage { campaign, numeric, greenSkill }
 
 class _Work {
@@ -816,7 +829,7 @@ class _Work {
       }
     } catch (e) {
       if (!_closed && _epochs[key] == epoch) {
-        _set(key, e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true);
+        _set(key, _failureStatus(e), detail: e.toString(), eligible: true);
       }
     }
     if (deferred && !_closed && _epochs[key] == epoch) _set(key, 'queued');
@@ -896,9 +909,7 @@ class _Work {
       }
     } catch (e) {
       if (!_closed && _epochs[key] == epoch) {
-        update(
-          ReaderQueueResult<T>(e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true),
-        );
+        update(ReaderQueueResult<T>(_failureStatus(e), detail: e.toString(), eligible: true));
       }
     }
     if (deferred && !_closed && _epochs[key] == epoch) update(ReaderQueueResult<T>('queued'));
@@ -920,9 +931,22 @@ class _Work {
     final changed = _changed.remove(tag);
     if (force || _explicit.contains(key) && _history[pair] == 'check') return process();
     final full = changed || _history[pair] == 'check';
-    final result = full ? await check() : await restore();
+    final KrReceiptInspection<T>? result;
+    try {
+      result = full ? await check() : await restore();
+    } catch (error) {
+      // A malformed pointer can fail before the receipt parser returns a status.
+      if (!full && (error is FormatException || error is TypeError || error is FileSystemException)) {
+        if (!_closed && _epochs[key] == epoch) _history[pair] = 'check';
+        if (error is! FileSystemException) throw _NeedsRepair(error);
+      }
+      rethrow;
+    }
     if (_closed || _epochs[key] != epoch) throw const FormatException('대상이 변경되었습니다.');
-    if (result?.projection != null && result!.update == null) {
+    // Only an exact-match proof upgrade may wait for guarded maintenance.
+    // A changed derivative still has to go through the normal publication path.
+    final proofOnly = !full && result?.update?.action == KrReceiptAction.upgradeProof;
+    if (result?.projection != null && (result!.update == null || proofOnly)) {
       if (!full) _saved.add(tag);
       return result.projection as T;
     }
@@ -930,7 +954,8 @@ class _Work {
         (_history[pair] == 'check' ||
             result?.status == KrReceiptStatus.invalid ||
             ((result?.status == KrReceiptStatus.missing) && _history[pair] == 'ok'))) {
-      throw const FormatException('저장 결과 확인 필요 · 검사 후 다시 처리하세요.');
+      _history[pair] = 'check';
+      throw _NeedsRepair();
     }
     return process();
   }
