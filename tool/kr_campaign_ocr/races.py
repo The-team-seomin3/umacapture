@@ -61,10 +61,32 @@ def text_line(crop):
     return crop[:, max(0, cols[0] - 2):cols[-1] + 3]
 
 
-def cherry_title_pixels(crop):
+def has_eo_and_clear_gap(glyph, cap):
+    """Require a left arm on the right vowel stem and space above the final ㅈ."""
+    w = glyph.shape[1]
+    if glyph[cap - 1, w // 3:2 * w // 3 + 1].any():
+        return False
+    # Follow the ink run attached to the stem. A detached mark or the
+    # left consonant touching the stem cannot establish the vowel arm.
+    upper = glyph[:cap]
+    for x in range(w - 1, 2 * w // 3, -1):
+        if not upper[1:-1, x].all():
+            continue
+        # First ink after the last blank pixel to the left of the stem.
+        left = np.where(upper[:, :x], 0, np.arange(1, x + 1)).max(axis=1)
+        for y in range(2, cap - 2):
+            if (w // 2 <= left[y] <= x - 2 and
+                    left[1] >= left[y] + 2 and left[-2] >= left[y] + 2):
+                return True
+    return False
+
+
+def cherry_title_pixels(crop, *, check_vowel=False):
     """Check the distinguishing final ㅈ in 벚 at the retained campaign text scale."""
     # Isolate the three syllables from dark type on the white title background.
     ink = crop.mean(axis=2) < 155
+    if check_vowel and (ink[[0, -1]].any() or ink[:, [0, -1]].any()):
+        return False
     columns = np.flatnonzero(ink.any(axis=0))
     glyphs = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
     if len(glyphs) != 3 or any(not 11 <= len(cols) <= 19 for cols in glyphs):
@@ -81,7 +103,10 @@ def cherry_title_pixels(crop):
     for offset, row in enumerate(cap_rows):
         if not row[w // 4:3 * w // 4 + 1].all():
             continue
-        below = glyph[h // 2 + offset + 1:]
+        cap = h // 2 + offset
+        if check_vowel and not has_eo_and_clear_gap(glyph, cap):
+            continue
+        below = glyph[cap + 1:]
         neck = below[:, :w // 2].sum(axis=1) == 0
         neck &= below[:, w // 2:].any(axis=1)
         feet = below[:, :w // 3].any(axis=1) & below[:, -w // 4:].any(axis=1)
@@ -169,7 +194,8 @@ def read_races(image, predictions, race_info, master_path, ocr):
     for i, pos in enumerate(positions):
         text, title_score = readings[i]
         badge, badge_score = readings[i + len(titles)]
-        candidates = sorted(by_name.get(key(text), ()))
+        normalized = key(text)
+        candidates = sorted(by_name.get(normalized, ()))
         catalog_grade = entries[candidates[0]][2] if len(candidates) == 1 else None
         grade = badge_grade(badges[i], badge, catalog_grade)
         if grade == "G3" and not candidates:
@@ -185,12 +211,15 @@ def read_races(image, predictions, race_info, master_path, ocr):
                   "candidate_sids": valid, "title_sid": None, "title_gid": None,
                   "name_ko": next(iter(matched_names)) if len(matched_names) == 1 else None,
                   "status": "unresolved"}
-        if grade == "G1" and not candidates and key(text) in {"벗꽃상", "벌꽃상"}:
+        check_vowel = width == 656 and normalized == "빛꽃상"
+        if grade == "G1" and not candidates and (check_vowel or normalized in {"벗꽃상", "벌꽃상"}):
             matches = by_name.get(key("벚꽃상"), ())
-            if len(matches) == 1 and cherry_title_pixels(names[i]):
+            if len(matches) == 1 and cherry_title_pixels(names[i], check_vowel=check_vowel):
                 sid = next(iter(matches))
                 if entries[sid][1:3] == ("벚꽃상", "grade_g1"):
-                    result.update(candidate_sids=[sid], name_ko="벚꽃상", title_evidence="final_jieut_in_title_crop")
+                    result.update(candidate_sids=[sid], name_ko="벚꽃상", title_evidence=(
+                        "eo_and_final_jieut_in_title_crop" if check_vowel else "final_jieut_in_title_crop"
+                    ))
         results.append(result)
         if len(valid) > 1 and all(entries[s][3] for s in valid):
             pending.append(i)
