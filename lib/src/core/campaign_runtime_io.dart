@@ -108,6 +108,17 @@ class CampaignRuntime {
     return receipt.update == null ? receipt.projection : null;
   }
 
+  /// Display-only path. Never publishes a proof, derivative or new result.
+  Future<KrReceiptInspection<CampaignProjection>?> restore(String id, String captureDirectory, String date) async {
+    final pointer = _pointer(id);
+    if (!await pointer.exists()) return KrReceiptInspection(KrReceiptStatus.missing);
+    await _checkInputs(id, captureDirectory);
+    final binding = await krDisplayBinding(pointer, {..._inputs(captureDirectory), ..._readerFiles});
+    if (binding == null || binding['master'] != masterSha256.toLowerCase()) return null;
+    final record = await _snapshot(id, captureDirectory, binding, date);
+    return _inspectReceipt(id, captureDirectory, binding, record);
+  }
+
   Future<KrReceiptInspection<CampaignProjection>> inspect(
     String id,
     String captureDirectory, {
@@ -159,8 +170,15 @@ class CampaignRuntime {
     String id,
     String captureDirectory, {
     bool force = false,
+    String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
-  }) => _process(id, captureDirectory, force: force, onReaderExecution: onReaderExecution);
+  }) => _process(
+    id,
+    captureDirectory,
+    force: force,
+    expectedCapturedDate: expectedCapturedDate,
+    onReaderExecution: onReaderExecution,
+  );
 
   Future<CampaignProjection> processPlanned(
     String id,
@@ -284,6 +302,7 @@ class CampaignRuntime {
         'attempt': p.basename(attempt.path),
         'exit': result.exitCode,
         'binding': before,
+        'model_hint': await krModelHint(model),
         'report_sha256': parsed.reportDigest,
         'record_proof': ?record.proof,
       }),

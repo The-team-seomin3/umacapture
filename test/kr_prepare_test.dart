@@ -146,6 +146,11 @@ void main() {
   File pointer(String id, KrCorrectionReader reader) =>
       File(p.join(paths.resultsPath(reader), '${sha256.convert(utf8.encode(id))}.json'));
 
+  Map<String, String> correctionFiles() => {
+    for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
+      entity.path: _hash(entity.path),
+  };
+
   Map<String, String> pointers() => {
     for (final reader in KrCorrectionReader.values)
       for (final id in ['a', 'b'])
@@ -193,11 +198,6 @@ void main() {
       for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
         if (p.split(entity.path).any((part) => part.startsWith('attempt-'))) entity.path: _hash(entity.path),
     };
-    Map<String, String> correctionFiles() => {
-      for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
-        entity.path: _hash(entity.path),
-    };
-
     final origin = [for (final file in receipts) decode(file)..remove('record_proof')];
     for (final (index, file) in receipts.indexed) {
       file.writeAsStringSync(jsonEncode(origin[index]));
@@ -389,6 +389,31 @@ void main() {
     }
     expect(transport.calls, isEmpty);
     expect(pointers(), prepared);
+  });
+
+  test('display skips large inputs but manual checks still detect an unannounced change', () async {
+    final plan = await run();
+    expect((await run(digest: digest(plan.data))).exit, 0);
+    final app = KrCorrectionRuntimes(paths, config, transport: transport);
+    final before = correctionFiles();
+    transport.calls.clear();
+    for (final (shelf, id) in [(activeShelf, 'a'), (archiveShelf, 'b')]) {
+      final capture = paths.capturePath(shelf, id);
+      for (final name in ['skill.png', 'campaign.png']) {
+        File(p.join(capture, name)).writeAsStringSync('changed offline');
+      }
+      const date = '2026/12/01';
+      expect((await app.campaign().restore(id, capture, date))?.complete, isFalse);
+      expect((await app.numeric().restore(id, capture, date))?.projection?.score, 10);
+      expect((await app.greenSkills().restore(id, capture, date))?.complete, isTrue);
+      expect((await app.campaign().inspect(id, capture)).changedKeys, ['campaign.png']);
+      expect((await app.numeric().inspect(id, capture)).changedKeys, ['skill.png']);
+      expect((await app.greenSkills().inspect(id, capture)).changedKeys, ['skill.png']);
+      await expectLater(app.campaign().restore(id, capture, 'other date'), throwsFormatException);
+      await expectLater(app.numeric().restore(id, capture, 'other date'), throwsFormatException);
+    }
+    expect(transport.calls, isEmpty);
+    expect(correctionFiles(), before);
   });
 
   test('a reader-only change and an absent pointer select their own record/reader pairs', () async {

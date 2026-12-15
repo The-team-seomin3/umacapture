@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:umacapture/src/core/kr_receipt_inspection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -82,10 +84,17 @@ class _Runtime extends CampaignRuntime {
   }
 
   @override
+  Future<KrReceiptInspection<CampaignProjection>?> restore(String id, String captureDirectory, String date) async {
+    final value = await cached(id, captureDirectory);
+    return value == null ? null : KrReceiptInspection(KrReceiptStatus.reusable, projection: value, complete: true);
+  }
+
+  @override
   Future<CampaignProjection> process(
     String id,
     String captureDirectory, {
     bool force = false,
+    String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
   }) async {
     onReaderExecution?.call(true);
@@ -137,6 +146,9 @@ class _Numeric extends NumericRuntime {
   }
 
   @override
+  Future<KrReceiptInspection<NumericProjection>?> restore(String id, String captureDirectory, String date) async =>
+      null;
+  @override
   Future<NumericProjection> process(
     String id,
     String captureDirectory, {
@@ -176,6 +188,9 @@ class _Green extends GreenSkillRuntime {
     }
   }
 
+  @override
+  Future<KrReceiptInspection<GreenSkillProjection>?> restore(String id, String captureDirectory, String date) async =>
+      null;
   @override
   Future<GreenSkillProjection> process(
     String id,
@@ -404,51 +419,182 @@ void main() {
     skip: !isKoreanFactorApp,
   );
 
+  File put(String path, String bytes) {
+    final file = File(path)..createSync(recursive: true);
+    return file..writeAsStringSync(bytes);
+  }
+
+  (KrCorrectionPaths, Map<String, String>, KrFixtureReader, KrCorrectionRuntimes) realReaders() {
+    final locations = KrCorrectionPaths(
+      storageDirectory: paths.storageDir.path,
+      recordsDirectory: paths.charaDetailDir.path,
+      modulesDirectory: paths.modulesDir.path,
+      executableDirectory: paths.executableDir.path,
+    );
+    final settings = config();
+    for (final name in ['model', 'config', 'master']) {
+      put(settings[name]!, '{}');
+    }
+    settings['master_sha256'] = sha256.convert(utf8.encode('{}')).toString();
+    for (final reader in KrCorrectionReader.values) {
+      put(locations.toolScript(reader), 'fixture');
+    }
+    final campaignTool = p.dirname(locations.toolScript(KrCorrectionReader.campaign));
+    for (final name in ['fields.py', 'races.py', 'strategy.py', 'scenario_aliases.v1.json']) {
+      put(p.join(campaignTool, name), '{}');
+    }
+    put(p.join(locations.executableDirectory, 'tool', 'kr_factor_ocr', 'kr_factor_ocr.py'), 'fixture');
+    put(p.join(locations.modulesDirectory, 'labels.json'), '{"scenario.name":["fixture"]}');
+    put(p.join(locations.modulesDirectory, 'race_title_info.json'), '[]');
+    put(
+      p.join(locations.modulesDirectory, 'version_info.json'),
+      '{"region":"JPN","recognizer_version":"2026-01-01T00:00:00+0900"}',
+    );
+    final transport = KrFixtureReader()
+      ..completeCampaignIds.add('child')
+      ..partialPairs.add('child/numeric');
+    final runtimes = KrCorrectionRuntimes(locations, settings, transport: transport);
+
+    return (locations, settings, transport, runtimes);
+  }
+
+  for (final scenario in ['proof-only upgrade', 'missing campaign', 'damaged campaign', 'malformed pointer']) {
+    test('startup restores partial siblings without extra OCR: $scenario', () async {
+      final (locations, settings, transport, runtimes) = realReaders();
+      final child = write('child', 20);
+      final capture = locations.capturePath(activeShelf, child.id);
+      for (final file in ['prediction.json', 'campaign.json', 'campaign.png', 'skill.png']) {
+        put(p.join(capture, file), 'fixture');
+      }
+      final first = await boot(runtimes: runtimes);
+      await first.queue.configure(settings);
+      const key = 'active/child';
+      await first.queue.enqueue([key], confirmKorean: true);
+      await waitFor(() => first.state.verifiedResultCount == 3 && !first.state.busy, 'seed');
+      expect(first.state.entries[key]!.numeric.status, 'partial');
+      stores.remove(first);
+      first.dispose();
+      transport.calls.clear();
+
+      File pointer(KrCorrectionReader reader) =>
+          File(p.join(locations.resultsPath(reader), '${sha256.convert(utf8.encode(child.id))}.json'));
+      final campaign = pointer(KrCorrectionReader.campaign);
+      switch (scenario) {
+        case 'proof-only upgrade':
+          for (final reader in KrCorrectionReader.values) {
+            final file = pointer(reader);
+            final saved = jsonDecode(file.readAsStringSync()) as Map;
+            expect(saved.remove('record_proof'), isNotNull);
+            saved.remove('model_hint');
+            file.writeAsStringSync(jsonEncode(saved));
+          }
+        case 'missing campaign':
+          campaign.deleteSync();
+        case 'damaged campaign':
+          final attempt = jsonDecode(campaign.readAsStringSync())['attempt'] as String;
+          File(p.join(campaign.parent.path, attempt, 'output', 'campaign-review.json')).writeAsStringSync('{}');
+        case 'malformed pointer':
+          campaign.writeAsStringSync('{');
+      }
+      Map<String, String> results() => {
+        for (final reader in KrCorrectionReader.values)
+          for (final file in Directory(locations.resultsPath(reader)).listSync(recursive: true).whereType<File>())
+            file.path: sha256.convert(file.readAsBytesSync()).toString(),
+      };
+      final before = results();
+      final next = await boot(runtimes: runtimes);
+      await waitFor(() => next.state.entries[key]?.greenSkill.status == 'current' && !next.state.busy, 'cold restore');
+      final entry = next.state.entries[key]!;
+      expect(entry.numeric.status, 'partial');
+      expect(entry.numeric.projection?.score, 10);
+      expect(transport.calls, isEmpty);
+      expect(results(), before);
+      if (scenario == 'proof-only upgrade') {
+        void expectLegacy(_Store app) {
+          final row = app.state.entries[key]!;
+          expect(row.status, 'current');
+          expect(row.projection?.complete, true);
+          expect(row.numeric.status, 'partial');
+          expect(row.numeric.projection?.score, 10);
+          expect(row.numeric.projection?.guts, isNull);
+          expect(row.greenSkill.projection?.complete, true);
+          expect(transport.calls, isEmpty);
+          expect(results(), before);
+        }
+
+        expectLegacy(next);
+        expect(next.state.saved, hasLength(3));
+        await next.queue.inspect({key});
+        expect(next.state.summary, '검사 완료 · 확인 필요 0건');
+        expect(next.state.lastFullCheck, isNull);
+        expect(next.state.saved, isEmpty);
+        expectLegacy(next);
+        await next.queue.inspect();
+        expect(next.state.summary, '검사 완료 · 확인 필요 0건');
+        final checked = next.state.lastFullCheck;
+        expect(checked, isNotNull);
+        expectLegacy(next);
+
+        Future<_Store> restart(_Store current) async {
+          stores.remove(current);
+          current.dispose();
+          final app = await boot(runtimes: runtimes);
+          await waitFor(() => app.state.entries[key] != null && !app.state.busy, 'reopen after inspection');
+          expect(app.state.lastFullCheck, checked);
+          return app;
+        }
+
+        final reopened = await restart(next);
+        expectLegacy(reopened);
+        expect(reopened.state.saved, hasLength(3));
+
+        // Simulate a journal saved by the earlier failed manual check.
+        stores.remove(reopened);
+        reopened.dispose();
+        final journal = File(locations.queuePath);
+        final saved = jsonDecode(journal.readAsStringSync()) as Map;
+        final history = saved['history'] as Map;
+        expect(history, hasLength(3));
+        history.updateAll((_, _) => 'check');
+        journal.writeAsStringSync(jsonEncode(saved));
+        final recovered = await boot(runtimes: runtimes);
+        await waitFor(
+          () => recovered.state.entries[key] != null && !recovered.state.busy,
+          'recover previous check flags',
+        );
+        expectLegacy(recovered);
+        expect(recovered.state.saved, isEmpty);
+        expect(recovered.state.lastFullCheck, checked);
+        expect(KrCorrectionJournal.parse(journal.readAsStringSync()).history.values, everyElement('ok'));
+        return;
+      }
+      expect(entry.status, 'attention');
+      expect(entry.canProcess, true);
+      expect(entry.projection, isNull);
+      // Direct row action. No manual inspection to prime the repair state.
+      await next.queue.enqueue([key], confirmKorean: false);
+      await waitFor(() => !next.state.busy && next.state.entries[key]?.greenSkill.status == 'current', 'direct repair');
+      expect(transport.calls, ['child/campaign']);
+      expect(next.state.entries[key]!.projection?.complete, true);
+      expect(next.state.entries[key]!.numeric.status, 'partial');
+      for (final reader in [KrCorrectionReader.numeric, KrCorrectionReader.greenSkills]) {
+        expect(results()[pointer(reader).path], before[pointer(reader).path]);
+      }
+    }, skip: !isKoreanFactorApp);
+  }
+
   test(
     'live inheritance rewrite restores saved results after capture and restart without launching a child reader',
     () async {
-      final locations = KrCorrectionPaths(
-        storageDirectory: paths.storageDir.path,
-        recordsDirectory: paths.charaDetailDir.path,
-        modulesDirectory: paths.modulesDir.path,
-        executableDirectory: paths.executableDir.path,
-      );
-      File write(String path, String bytes) {
-        final file = File(path)..createSync(recursive: true);
-        return file..writeAsStringSync(bytes);
-      }
-
-      final settings = config();
-      for (final name in ['model', 'config', 'master']) {
-        write(settings[name]!, '{}');
-      }
-      settings['master_sha256'] = sha256.convert(utf8.encode('{}')).toString();
-      for (final reader in KrCorrectionReader.values) {
-        write(locations.toolScript(reader), 'fixture');
-      }
-      final campaignTool = p.dirname(locations.toolScript(KrCorrectionReader.campaign));
-      for (final name in ['fields.py', 'races.py', 'strategy.py', 'scenario_aliases.v1.json']) {
-        write(p.join(campaignTool, name), '{}');
-      }
-      write(p.join(locations.executableDirectory, 'tool', 'kr_factor_ocr', 'kr_factor_ocr.py'), 'fixture');
-      write(p.join(locations.modulesDirectory, 'labels.json'), '{"scenario.name":["fixture"]}');
-      write(p.join(locations.modulesDirectory, 'race_title_info.json'), '[]');
-      write(
-        p.join(locations.modulesDirectory, 'version_info.json'),
-        '{"region":"JPN","recognizer_version":"2026-01-01T00:00:00+0900"}',
-      );
-      final transport = KrFixtureReader()
-        ..completeCampaignIds.add('child')
-        ..partialPairs.add('child/numeric');
-      final runtimes = KrCorrectionRuntimes(locations, settings, transport: transport);
+      final (locations, settings, transport, runtimes) = realReaders();
       final store = await boot(runtimes: runtimes);
       await store.queue.configure(settings);
       void finish(CharaDetailRecord record) {
         store.controller.handleNativeMessage(jsonEncode({'type': 'onCharaDetailStarted', 'record_id': record.id}));
         final capture = locations.capturePath(activeShelf, record.id);
-        write(p.join(capture, 'record.json'), jsonEncode(record.toMap()));
+        put(p.join(capture, 'record.json'), jsonEncode(record.toMap()));
         for (final name in ['prediction.json', 'campaign.json', 'campaign.png', 'skill.png']) {
-          write(p.join(capture, name), 'fixture');
+          put(p.join(capture, name), 'fixture');
         }
         store.finish(record.id);
       }
@@ -526,7 +672,14 @@ void main() {
       final resultHashes = resultTree();
       stores.remove(store);
       store.dispose();
-      final reopened = await boot(runtimes: runtimes);
+      final clock = Stopwatch()..start();
+      int? first;
+      final reopened = await boot(
+        runtimes: runtimes,
+        onState: (s) {
+          if (s.verifiedResultCount > 0) first ??= clock.elapsedMilliseconds;
+        },
+      );
       await waitFor(
         () =>
             childReady(reopened) &&
@@ -534,6 +687,26 @@ void main() {
             !reopened.state.busy,
         'saved results restored after restart',
       );
+      expect(transport.calls, hasLength(6));
+      expect(resultTree(), resultHashes);
+      expect(reopened.state.saved, hasLength(6));
+      expect(first, isNotNull);
+      debugPrint('Synthetic restart: first $first ms, all ${clock.elapsedMilliseconds} ms');
+      await reopened.queue.inspect({'active/child'});
+      expect(reopened.state.summary, '검사 완료 · 확인 필요 0건');
+      expect(reopened.state.lastFullCheck, isNull);
+      expect(reopened.state.saved, hasLength(3));
+      expect(childReady(reopened), isTrue);
+      await reopened.queue.inspect();
+      final success = reopened.state.lastFullCheck;
+      expect(success, isNotNull, reason: reopened.state.summary);
+      final subscription = reopened.container.listen(campaignQueueProvider, (_, s) {
+        if (s.inspecting && s.remaining == 5) reopened.queue.cancelInspection();
+      });
+      await reopened.queue.inspect();
+      subscription.close();
+      expect(reopened.state.summary, contains('검사 취소'));
+      expect(reopened.state.lastFullCheck, success);
       expect(transport.calls, hasLength(6));
       expect(resultTree(), resultHashes);
       transport.partialPairs.remove('child/numeric');
@@ -544,6 +717,51 @@ void main() {
       );
       expect(transport.calls, hasLength(7));
       expect(transport.calls.last, 'child/numeric');
+      expect(childFile.readAsStringSync(), linked);
+      final attempt = childPointer(KrCorrectionReader.numeric)['attempt'] as String;
+      final report = File(
+        p.join(locations.resultsPath(KrCorrectionReader.numeric), attempt, 'output', 'numeric-review.json'),
+      );
+      report.writeAsStringSync('{}');
+      final damaged = resultTree();
+      await reopened.queue.inspect();
+      expect(reopened.state.lastFullCheck, success);
+      expect(reopened.state.entries['active/child']!.numeric.status, 'attention');
+      expect(reopened.state.entries['active/child']!.projection, isNotNull);
+      expect(resultTree(), damaged);
+      expect(transport.calls, hasLength(7));
+      stores.remove(reopened);
+      reopened.dispose();
+      final resumed = await boot(runtimes: runtimes);
+      await waitFor(
+        () => resumed.state.entries['active/child']?.greenSkill.status == 'current' && !resumed.state.busy,
+        'restore with damaged Numeric',
+      );
+      expect(resumed.state.lastFullCheck, success);
+      expect(resumed.state.entries['active/child']!.numeric.projection, isNull);
+      expect(transport.calls, hasLength(7));
+      await resumed.queue.enqueue(['active/child'], confirmKorean: false);
+      await waitFor(
+        () => resumed.state.entries['active/child']?.numeric.status == 'current' && !resumed.state.busy,
+        'explicit repair',
+      );
+      expect(transport.calls.skip(7), ['child/numeric']);
+      stores.remove(resumed);
+      resumed.dispose();
+      put(locations.toolScript(KrCorrectionReader.numeric), 'changed reader');
+      final updated = await boot(runtimes: runtimes);
+      await waitFor(() => updated.state.verifiedResultCount == 6 && !updated.state.busy, 'targeted reader update');
+      expect(transport.calls.skip(8), unorderedEquals(['child/numeric', 'parent/numeric']));
+      expect(updated.state.saved, hasLength(4));
+      stores.remove(updated);
+      updated.dispose();
+      put(settings['model']!, 'replacement');
+      final replaced = await boot(runtimes: runtimes);
+      await waitFor(
+        () => replaced.state.verifiedResultCount == 6 && !replaced.state.busy,
+        'approved same-path replacement',
+      );
+      expect(transport.calls, hasLength(16));
       expect(childFile.readAsStringSync(), linked);
     },
     skip: !isKoreanFactorApp,

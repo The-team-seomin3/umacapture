@@ -59,10 +59,18 @@ bool krRecordIsConfirmed(Map<String, String> known, String id, String date) => k
 
 /// The app keeps consent, settings and cancellation together in its existing queue journal.
 class KrCorrectionJournal {
-  const KrCorrectionJournal({this.config = const {}, this.known = const {}, this.cancelled = const {}});
+  const KrCorrectionJournal({
+    this.config = const {},
+    this.known = const {},
+    this.cancelled = const {},
+    this.history = const {},
+    this.lastFullCheck,
+  });
   final Map<String, String> config;
   final Map<String, String> known;
   final Set<String> cancelled;
+  final Map<String, String> history;
+  final DateTime? lastFullCheck;
 
   factory KrCorrectionJournal.parse(String source) {
     final saved = jsonDecode(source);
@@ -72,9 +80,18 @@ class KrCorrectionJournal {
     return KrCorrectionJournal(
       config: Map<String, String>.from(saved['config'] as Map),
       known: Map<String, String>.from(saved['captures'] as Map),
+      history: Map<String, String>.from(saved['history'] as Map? ?? const {}),
+      lastFullCheck: DateTime.tryParse(saved['last_full_check'] as String? ?? ''),
       cancelled: Set<String>.from(saved['cancelled'] as List),
     );
   }
 
-  Map<String, Object> toJson() => {'version': 1, 'config': config, 'captures': known, 'cancelled': cancelled.toList()};
+  Map<String, Object> toJson() => {
+    'version': 1,
+    'config': config,
+    'captures': known,
+    'cancelled': cancelled.toList(),
+    if (history.isNotEmpty) 'history': history,
+    'last_full_check': ?lastFullCheck?.toUtc().toIso8601String(),
+  };
 }

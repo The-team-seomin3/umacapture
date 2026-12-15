@@ -14,6 +14,7 @@ import '/src/core/app_variant.dart';
 import '/src/core/campaign_runtime_io.dart';
 import '/src/core/fs/record_id_safety.dart';
 import '/src/core/kr_correction_paths.dart';
+import '/src/core/kr_receipt_inspection.dart';
 import '/src/core/kr_correction_runtimes_io.dart';
 import '/src/core/kr_raw_preview_feed.dart';
 import '/src/core/numeric_runtime_io.dart';
@@ -67,11 +68,21 @@ class CampaignQueueState {
     this.entries = const {},
     this.busy = false,
     this.restorePaused = false,
+    this.saved = const {},
+    this.inspecting = false,
+    this.remaining = 0,
+    this.summary,
+    this.lastFullCheck,
     this.error,
   });
   final Map<String, String> config;
   final Map<String, CampaignQueueEntry> entries;
   final bool busy;
+  final Set<String> saved;
+  final bool inspecting;
+  final int remaining;
+  final String? summary;
+  final DateTime? lastFullCheck;
   final bool restorePaused;
   final String? error;
 
@@ -166,6 +177,7 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
       scheduleMicrotask(() => rawFeed.clear(work.rawPreview));
     });
     void track(String shelf, AsyncValue<List<CharaDetailRecord>>? before, AsyncValue<List<CharaDetailRecord>> after) {
+      work.shelvesReady(shelf, after.hasValue && !after.isLoading && !after.hasError);
       work.updateShelf(shelf, after.unwrapPrevious().asData?.value ?? const []);
     }
 
@@ -181,8 +193,30 @@ class CampaignQueue extends Notifier<CampaignQueueState> {
   Future<void> inventory() async => _work?.inventory();
   Future<void> enqueue(Iterable<String> keys, {required bool confirmKorean}) async =>
       _work?.enqueue(keys.toList(), confirmKorean);
+  Future<void> inspect([Set<String>? selection]) async => _work?.inspect(selection);
+  void cancelInspection() => _work?.cancelInspection();
   Future<void> cancelPending() async => _work?.cancelPending();
 }
+
+class _NeedsRepair implements Exception {
+  _NeedsRepair([this.reason]);
+  final Object? reason;
+  @override
+  String toString() => reason?.toString() ?? '저장 결과 확인 필요 · 해당 기록을 다시 처리하세요.';
+}
+
+String _failureStatus(Object error) => switch (error) {
+  _NeedsRepair() => 'attention',
+  FileSystemException() => 'missing',
+  _ => 'error',
+};
+
+// Display never publishes maintenance. A proof upgrade alone means the record
+// matches exactly. A derivative refresh still requires guarded publication.
+bool _canDisplay(KrReceiptInspection<Object?> result) =>
+    result.status == KrReceiptStatus.reusable &&
+    result.projection != null &&
+    (result.update == null || result.update?.action == KrReceiptAction.upgradeProof);
 
 enum _ReaderStage { campaign, numeric, greenSkill }
 
@@ -225,6 +259,29 @@ class _Work {
   bool _closed = false, _working = false, _started = false, _journalReady = false;
   String? _error;
   String? _running;
+  final _saved = <String>{};
+  final _ready = <String>{};
+  final _changed = <String>{};
+  // Per capture and reader, independent of shelf. An absent pointer after a
+  // successful result needs explicit repair. A never-finished pair can resume.
+  Map<String, String> _history = {};
+  DateTime? _lastFullCheck;
+  bool _inspecting = false, _stop = false;
+  int _remaining = 0;
+  String? _summary;
+
+  void shelvesReady(String shelf, bool ready) {
+    if (ready) {
+      _ready.add(shelf);
+    } else {
+      _ready.remove(shelf);
+      cancelInspection();
+    }
+  }
+
+  String _pair(String key, _ReaderStage stage) =>
+      '${_rows[key]!.id}/${_rows[key]!.metadata.capturedDate}/${stage.name}';
+
   KrCorrectionPaths get _layout => KrCorrectionPaths(
     storageDirectory: paths.storageDir.path,
     recordsDirectory: paths.charaDetailDir.path,
@@ -275,6 +332,11 @@ class _Work {
         CampaignQueueState(
           config: Map.unmodifiable(_config),
           entries: Map.unmodifiable(_entries),
+          saved: Set.unmodifiable(_saved),
+          inspecting: _inspecting,
+          remaining: _remaining,
+          summary: _summary,
+          lastFullCheck: _lastFullCheck,
           busy: _working || _jobs.isNotEmpty,
           restorePaused: _jobs.any((key) => _isRestore(key) && !_mayRun(key)),
           error: _error,
@@ -301,6 +363,8 @@ class _Work {
         _config = saved.config;
         _known = saved.known;
         _cancelled = saved.cancelled;
+        _history = saved.history;
+        _lastFullCheck = saved.lastFullCheck;
       }
       _journalReady = true;
     });
@@ -314,21 +378,37 @@ class _Work {
     _kick();
   }
 
-  Future<void> _save({Map<String, String>? config, Map<String, String>? known, Set<String>? cancelled}) async {
+  Future<void> _save({
+    Map<String, String>? config,
+    Map<String, String>? known,
+    Set<String>? cancelled,
+    DateTime? fullCheck,
+  }) async {
     if (!_journalReady) throw const FormatException('저장된 대기열을 먼저 복구한 후 앱을 다시 여세요.');
     await _home.create(recursive: true);
     final tmp = File('${_journal.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     await tmp.writeAsString(
       jsonEncode(
-        KrCorrectionJournal(config: config ?? _config, known: known ?? _known, cancelled: cancelled ?? _cancelled),
+        KrCorrectionJournal(
+          config: config ?? _config,
+          known: known ?? _known,
+          cancelled: cancelled ?? _cancelled,
+          history: _history,
+          lastFullCheck: fullCheck ?? _lastFullCheck,
+        ),
       ),
       flush: true,
     );
-    if (_closed) {
+    if (_closed || (fullCheck != null && _stop)) {
       await tmp.delete();
       return;
     }
-    await tmp.rename(_journal.path);
+    if (fullCheck != null) {
+      tmp.renameSync(_journal.path);
+      _lastFullCheck = fullCheck;
+    } else {
+      await tmp.rename(_journal.path);
+    }
     _config = config ?? _config;
     _known = known ?? _known;
     _cancelled = cancelled ?? _cancelled;
@@ -365,6 +445,10 @@ class _Work {
   }
 
   void _invalidate(String key) {
+    cancelInspection();
+    for (final stage in _ReaderStage.values) {
+      _saved.remove('$key/${stage.name}');
+    }
     _epochs[key] = (_epochs[key] ?? 0) + 1;
     _entries.remove(key);
     _jobs.remove(key);
@@ -430,6 +514,7 @@ class _Work {
       final key = '$activeShelf/$id';
       final row = _rows[key];
       if (row == null || row.metadata.capturedDate != date || row.isInheritanceOnly) return;
+      cancelInspection();
       await _save(known: {..._known, id: date}, cancelled: {..._cancelled}..remove(id));
       if (session != null && identical(session, captureSession())) _sessionAdmissions[id] = date;
       if (_entries[key]?.projection == null && _running != key && !_jobs.contains(key)) _scheduleKnown(key);
@@ -445,8 +530,16 @@ class _Work {
   Future<void> configure(Map<String, String> input) async {
     await _loaded.future;
     await _serial(() async {
+      cancelInspection();
+      final newModel = input['model']?.trim() != _config['model'];
+      final newMaster = input['master']?.trim() != _config['master'];
       await _save(config: {for (final k in krCorrectionSettingKeys) k: (input[k] ?? '').trim()});
       for (final key in _rows.keys) {
+        if (_isKnown(key)) {
+          for (final stage in _ReaderStage.values) {
+            if (newModel || (newMaster && stage != _ReaderStage.numeric)) _changed.add('$key/${stage.name}');
+          }
+        }
         _invalidate(key);
         _scheduleKnown(key);
       }
@@ -457,13 +550,18 @@ class _Work {
 
   Future<void> inventory() async {
     await _loaded.future;
+    if (_inspecting) return;
     // Do not hold the state mutation queue across a whole historical library.
     for (final key in _rows.keys.toList()) {
-      if (_closed) return;
+      if (_closed || _inspecting) return;
       final row = _rows[key];
       final epoch = _epochs[key];
       if (row == null || _jobs.contains(key) || _running == key) continue;
       final previous = _entries[key];
+      if (previous != null &&
+          [previous.status, previous.numeric.status, previous.greenSkill.status].contains('attention')) {
+        continue;
+      }
       if (previous?.projection != null &&
           previous?.numeric.projection != null &&
           previous?.greenSkill.projection != null) {
@@ -510,6 +608,7 @@ class _Work {
         }
       }
       if (!_closed &&
+          !_inspecting &&
           _epochs[key] == epoch &&
           identical(_entries[key], previous) &&
           !_jobs.contains(key) &&
@@ -531,6 +630,7 @@ class _Work {
   Future<void> enqueue(List<String> keys, bool confirmKorean) async {
     await _loaded.future;
     await _serial(() async {
+      if (_inspecting) return;
       final accepted = <String, CharaDetailRecord>{};
       for (final key in keys) {
         final row = _rows[key];
@@ -552,6 +652,11 @@ class _Work {
       for (final key in accepted.keys) {
         _explicit.add(key);
         _nextReader.remove(key);
+        // Repair identified problems without forcing a good partial sibling through OCR.
+        if (_ReaderStage.values.any((stage) => _history[_pair(key, stage)] == 'check')) {
+          _scheduleKnown(key);
+          continue;
+        }
         if (_entries[key]?.status == 'partial') _force.add(key);
         if (_entries[key]?.numeric.status == 'partial') _forceNumeric.add(key);
         if (_entries[key]?.greenSkill.status == 'partial') _forceGreenSkill.add(key);
@@ -603,6 +708,7 @@ class _Work {
   };
 
   void capturePriorityChanged(KrCapturePriority? before, KrCapturePriority after) {
+    if (after != KrCapturePriority.idle) cancelInspection();
     if (before == KrCapturePriority.capturing && after != KrCapturePriority.capturing) {
       _sessionAdmissions.clear();
     }
@@ -614,7 +720,7 @@ class _Work {
   }
 
   void _kick() {
-    if (_closed || _working || !_jobs.any(_mayRun)) return;
+    if (_closed || _inspecting || _working || !_jobs.any(_mayRun)) return;
     _working = true;
     unawaited(_drain());
   }
@@ -652,8 +758,19 @@ class _Work {
             (result) => _setReader(key, greenSkill: result),
           ),
         };
-        _running = null;
         if (_closed || _epochs[key] != epoch || !advanced) continue;
+        final result = _entries[key]!;
+        final ready = switch (stage) {
+          _ReaderStage.campaign => result.projection != null,
+          _ReaderStage.numeric => result.numeric.projection != null,
+          _ReaderStage.greenSkill => result.greenSkill.projection != null,
+        };
+        final pair = _pair(key, stage);
+        if (ready && _history[pair] != 'ok') {
+          _history[pair] = 'ok';
+          await _serial(() => _save());
+          if (_closed || _epochs[key] != epoch) continue;
+        }
         if (stage == _ReaderStage.greenSkill) {
           _jobs.remove(key);
           _nextReader.remove(key);
@@ -698,14 +815,20 @@ class _Work {
             deferred = true;
             return null;
           }
-          final cached = force ? null : await run.cached(row.id, _capture(key));
-          return cached ??
-              await run.process(
-                row.id,
-                _capture(key),
-                force: force,
-                onReaderExecution: _readerExecution(key, epoch, (status) => _set(key, status)),
-              );
+          return _resolve(
+            key,
+            _ReaderStage.campaign,
+            force,
+            () => run.restore(row.id, _capture(key), row.metadata.capturedDate),
+            () => run.inspect(row.id, _capture(key), expectedCapturedDate: row.metadata.capturedDate),
+            () => run.process(
+              row.id,
+              _capture(key),
+              force: force,
+              expectedCapturedDate: row.metadata.capturedDate,
+              onReaderExecution: _readerExecution(key, epoch, (status) => _set(key, status)),
+            ),
+          );
         },
       );
       if (!_closed && projection != null && _epochs[key] == epoch) {
@@ -713,7 +836,7 @@ class _Work {
       }
     } catch (e) {
       if (!_closed && _epochs[key] == epoch) {
-        _set(key, e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true);
+        _set(key, _failureStatus(e), detail: e.toString(), eligible: true);
       }
     }
     if (deferred && !_closed && _epochs[key] == epoch) _set(key, 'queued');
@@ -771,12 +894,19 @@ class _Work {
             deferred = true;
             return null;
           }
-          return run.process(
-            row.id,
-            _capture(key),
-            force: force,
-            expectedCapturedDate: row.metadata.capturedDate,
-            onReaderExecution: _readerExecution(key, epoch, (status) => update(ReaderQueueResult<T>(status))),
+          return _resolve(
+            key,
+            _nextReader[key]!,
+            force,
+            () => run.restore(row.id, _capture(key), row.metadata.capturedDate),
+            () => run.inspect(row.id, _capture(key), expectedCapturedDate: row.metadata.capturedDate),
+            () => run.process(
+              row.id,
+              _capture(key),
+              force: force,
+              expectedCapturedDate: row.metadata.capturedDate,
+              onReaderExecution: _readerExecution(key, epoch, (status) => update(ReaderQueueResult<T>(status))),
+            ),
           );
         },
       );
@@ -786,13 +916,180 @@ class _Work {
       }
     } catch (e) {
       if (!_closed && _epochs[key] == epoch) {
-        update(
-          ReaderQueueResult<T>(e is FileSystemException ? 'missing' : 'error', detail: e.toString(), eligible: true),
-        );
+        update(ReaderQueueResult<T>(_failureStatus(e), detail: e.toString(), eligible: true));
       }
     }
     if (deferred && !_closed && _epochs[key] == epoch) update(ReaderQueueResult<T>('queued'));
     return !deferred;
+  }
+
+  Future<T> _resolve<T>(
+    String key,
+    _ReaderStage stage,
+    bool force,
+    Future<KrReceiptInspection<T>?> Function() restore,
+    Future<KrReceiptInspection<T>> Function() check,
+    Future<T> Function() process,
+  ) async {
+    final tag = '$key/${stage.name}';
+    final pair = _pair(key, stage);
+    final epoch = _epochs[key];
+    _saved.remove(tag);
+    final changed = _changed.remove(tag);
+    if (force || _explicit.contains(key) && _history[pair] == 'check') return process();
+    final full = changed || _history[pair] == 'check';
+    final KrReceiptInspection<T>? result;
+    try {
+      result = full ? await check() : await restore();
+    } catch (error) {
+      // A malformed pointer can fail before the receipt parser returns a status.
+      if (!full && (error is FormatException || error is TypeError || error is FileSystemException)) {
+        if (!_closed && _epochs[key] == epoch) _history[pair] = 'check';
+        if (error is! FileSystemException) throw _NeedsRepair(error);
+      }
+      rethrow;
+    }
+    if (_closed || _epochs[key] != epoch) throw const FormatException('대상이 변경되었습니다.');
+    if (result != null && _canDisplay(result)) {
+      if (!full) _saved.add(tag);
+      return result.projection as T;
+    }
+    if (!_explicit.contains(key) &&
+        (_history[pair] == 'check' ||
+            result?.status == KrReceiptStatus.invalid ||
+            ((result?.status == KrReceiptStatus.missing) && _history[pair] == 'ok'))) {
+      _history[pair] = 'check';
+      throw _NeedsRepair();
+    }
+    return process();
+  }
+
+  void cancelInspection() {
+    if (_inspecting) _stop = true;
+  }
+
+  Future<void> inspect(Set<String>? selection) async {
+    await _loaded.future;
+    await _tail;
+    if (_closed || _inspecting || _working || _jobs.isNotEmpty) return;
+    final keys = _rows.keys
+        .where(
+          (key) => _isKnown(key) && !_rows[key]!.isInheritanceOnly && (selection == null || selection.contains(key)),
+        )
+        .toList();
+    if (_ready.length != 2 || !_journalReady || keys.isEmpty || capturePriority() != KrCapturePriority.idle) {
+      _summary = '검사할 KR 기록이 없거나 아직 검사할 수 없습니다.';
+      _emit();
+      return;
+    }
+    _error = null;
+    _inspecting = true;
+    _stop = false;
+    _remaining = keys.length * _ReaderStage.values.length;
+    _summary = null;
+    _emit();
+    var failures = 0;
+    try {
+      for (final key in keys) {
+        for (final stage in _ReaderStage.values) {
+          if (_closed || _stop) return;
+          final row = _rows[key]!;
+          final pair = _pair(key, stage);
+          KrReceiptInspection<Object?> result;
+          try {
+            result = await registry.holdWhenFree(
+              kind: LongReadKind.startupRestore,
+              paths: [
+                DirectoryPath(_capture(key)),
+                DirectoryPath(_home.path),
+                paths.modulesDir,
+                paths.executableDir,
+                for (final k in ['master', 'model', 'config'])
+                  if ((_config[k] ?? '').isNotEmpty) FilePath(_config[k]!),
+              ],
+              contention: LongReadContention.refuse,
+              action: (_) => switch (stage) {
+                _ReaderStage.campaign => _runtime().inspect(
+                  row.id,
+                  _capture(key),
+                  expectedCapturedDate: row.metadata.capturedDate,
+                ),
+                _ReaderStage.numeric => _numericRuntime().inspect(
+                  row.id,
+                  _capture(key),
+                  expectedCapturedDate: row.metadata.capturedDate,
+                ),
+                _ReaderStage.greenSkill => _greenSkillRuntime().inspect(
+                  row.id,
+                  _capture(key),
+                  expectedCapturedDate: row.metadata.capturedDate,
+                ),
+              },
+            );
+          } on FormatException catch (e) {
+            result = KrReceiptInspection(KrReceiptStatus.blocked, reason: e.message);
+          }
+          if (_closed || _stop) return;
+          final ok = _canDisplay(result);
+          final status = ok ? (result.complete == true ? 'current' : 'partial') : 'attention';
+          final detail = ok
+              ? ''
+              : switch (result.status) {
+                  KrReceiptStatus.missing => '저장 결과 없음',
+                  KrReceiptStatus.invalid => '저장 결과 손상',
+                  KrReceiptStatus.stale => '입력 변경',
+                  KrReceiptStatus.blocked => '입력 확인 필요',
+                  KrReceiptStatus.reusable => '저장 정보 갱신 필요',
+                };
+          final eligible = status != 'current';
+          _saved.remove('$key/${stage.name}');
+          _history[pair] = ok ? 'ok' : 'check';
+          if (!ok) failures++;
+          switch (stage) {
+            case _ReaderStage.campaign:
+              _set(
+                key,
+                status,
+                detail: detail,
+                eligible: eligible,
+                projection: ok ? result.projection as CampaignProjection : null,
+              );
+            case _ReaderStage.numeric:
+              _setReader(
+                key,
+                numeric: NumericQueueResult(
+                  status,
+                  detail: detail,
+                  eligible: eligible,
+                  projection: ok ? result.projection as NumericProjection : null,
+                ),
+              );
+            case _ReaderStage.greenSkill:
+              _setReader(
+                key,
+                greenSkill: GreenSkillQueueResult(
+                  status,
+                  detail: detail,
+                  eligible: eligible,
+                  projection: ok ? result.projection as GreenSkillProjection : null,
+                ),
+              );
+          }
+          _remaining--;
+          _emit();
+        }
+      }
+      _summary = '검사 완료 · 확인 필요 $failures건';
+    } catch (_) {
+      _summary = '검사 중단 · 미검사 $_remaining건 · 다시 검사하세요.';
+    } finally {
+      final full = selection == null && !_stop && failures == 0 && _remaining == 0;
+      if (!_closed) await _serial(() => _save(fullCheck: full ? DateTime.now().toUtc() : null));
+      if (_stop) _summary = '검사 취소 · 미검사 $_remaining건';
+      _inspecting = false;
+      _emit();
+      _kick();
+    }
   }
 
   void _syncWatches() {
@@ -847,6 +1144,15 @@ class _Work {
           final single = _watchedCaptures[dir];
           final affected = single == null ? _rows.keys.where(_isKnown).toList() : [single];
           for (final key in affected) {
+            for (final stage in _ReaderStage.values) {
+              final name = p.basename(dest ?? event.path);
+              if (single == null &&
+                      (name == p.basename(_config['model'] ?? '') ||
+                          name == p.basename(_config['master'] ?? '') && stage != _ReaderStage.numeric) ||
+                  (stage == _ReaderStage.campaign ? name == 'campaign.png' : name == 'skill.png')) {
+                _changed.add('$key/${stage.name}');
+              }
+            }
             _invalidate(key);
             _scheduleKnown(key);
           }

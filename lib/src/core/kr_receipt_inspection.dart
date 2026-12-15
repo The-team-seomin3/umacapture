@@ -7,6 +7,48 @@ import 'package:path/path.dart' as p;
 
 import 'kr_record_snapshot.dart';
 
+/// Scheduling hint only. It never substitutes for the binding when checking,
+/// running a reader, publishing or preparing a package.
+Future<String> krModelHint(String model) async {
+  final stat = await File(model).stat();
+  if (stat.type != FileSystemEntityType.file) throw FileSystemException('모델 파일 없음', model);
+  return '${sha256.convert(utf8.encode(p.normalize(model)))}:${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+}
+
+/// Read small inputs and retain the previous image/model/master digests for
+/// display only. The operator signals offline replacements via full inspection.
+/// A saved report still has to pass the ordinary parser and digest checks.
+Future<Map<String, String>?> krDisplayBinding(
+  File pointer,
+  Map<String, String> files, {
+  void Function(List<int>)? onPrediction,
+}) async {
+  if (await FileSystemEntity.type(pointer.path, followLinks: false) == FileSystemEntityType.notFound) return null;
+  final saved = jsonDecode(await pointer.readAsString());
+  if (saved is! Map || saved['binding'] is! Map) throw const FormatException('저장 결과 연결 정보 오류');
+  final origin = Map<String, String>.from(saved['binding'] as Map);
+  if (origin.values.any((v) => !RegExp(r'^[0-9a-f]{64}$').hasMatch(v))) throw const FormatException('저장 결과 해시 오류');
+  final binding = <String, String>{};
+  for (final entry in files.entries) {
+    final key = entry.key;
+    if (!origin.containsKey(key)) return null;
+    if (key.endsWith('.png') ||
+        key == 'master' ||
+        (key == 'model' && (saved['model_hint'] == null || saved['model_hint'] == await krModelHint(entry.value)))) {
+      binding[key] = origin[key]!;
+    } else {
+      if (key == 'prediction.json' && onPrediction != null && await File(entry.value).length() <= 2 * 1024 * 1024) {
+        final bytes = await File(entry.value).readAsBytes();
+        binding[key] = sha256.convert(bytes).toString();
+        onPrediction(bytes);
+        continue;
+      }
+      binding[key] = (await sha256.bind(File(entry.value).openRead()).first).toString();
+    }
+  }
+  return binding;
+}
+
 enum KrReceiptStatus { reusable, missing, stale, invalid, blocked }
 
 enum KrReceiptAction {

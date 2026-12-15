@@ -105,11 +105,54 @@ The reader keeps the original capture and its native record. A partial diagnosti
 verified display fields; only a complete campaign result can produce a derived record.
 Factor review and its export gate operate separately.
 
-On reopening, **저장 결과 확인 중** means the app is checking a saved result and its
-inputs. A valid complete or partial result reappears without starting its OCR reader.
+### Restore and inspect saved corrections
+
+On reopening, **저장 결과 확인 중** checks the capture ID and date, record,
+small reader and configuration inputs, master pin, model change hints and
+saved outputs. **저장됨 (완료)** and **저장됨 (부분)** identify previous results.
+The normal display path skips hashing the stitched images, raw master and
+unchanged model. It assumes the owner keeps the originals intact. It does
+not certify offline edits. Unresolved fields stay unknown. New captures and
+unfinished readers continue through normal processing. A missing previously
+recorded result or a damaged report needs attention. Other readers can still
+supply their values.
+
+In **전당 기록 보정 → 기존 기록**:
+
+- **캡처 UUID 복사** copies only the displayed ID, even for disabled and
+  archived records. Check the success or failure message. Copying does not
+  select the row or start work.
+- **선택 검사** checks selected confirmed KR records, including completed rows.
+  **전체 검사** covers all confirmed standard KR records on both shelves.
+  Wait until startup work and capture finish. Inspection checks the full
+  bindings and saved outputs without running OCR or repairing results.
+  **검사 취소** stops the sweep at a reader boundary. The pending count is
+  in reader/record pairs. Only a successful full sweep advances
+  **마지막 전체 검사 성공**. Valid partial results count as checked.
+  Older results that pass all checks and need only a proof upgrade stay
+  visible and count as checked. Inspection leaves their receipts unchanged.
+- For **확인 필요**, review the affected reader and inputs before choosing
+  **선택한 기록 처리**. When startup flags a missing or damaged result, you
+  can use this action directly. Repair preserves valid partial results from
+  the other readers. This action can run OCR. Processing a partial result
+  explicitly can retry unresolved values. **새로고침** inventories records.
+
+For an approved model or master replacement, including at the same path,
+close the app before deployment. Update the approved master pin if needed.
+Use the [packaged preflight](windows-kr-prepare.md) against the intended
+root before relying on scores and apply only authorized work. Alternatively
+run **전체 검사** after reopening and explicitly process affected records.
+This signal matters for older receipts and replacements that preserve size
+and modification time. The path, size and time hint on newer model receipts
+only schedules checks. Reader changes affect their own bindings. An app
+version change alone does not request OCR. Real OCR and publication retain
+full input verification.
+
 If only parent links or the relation bonus change, Campaign, Numeric and Green Skills
 can reuse saved results when their receipts prove that all other record data and
-reader inputs match. Exact-match older receipts get this proof as they are reused.
+reader inputs match. The app can display an exact-match older receipt without
+writing a proof. Use guarded preparation to add the proof before changing
+parent links. A change without the required proof still needs full validation.
 For a complete Campaign result, the app can refresh the derived record with the
 current parent metadata without changing the original OCR report or its output.
 A partial result remains partial and does not produce a complete derived record.
