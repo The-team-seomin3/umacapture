@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:umacapture/src/core/kr_receipt_inspection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -82,10 +84,17 @@ class _Runtime extends CampaignRuntime {
   }
 
   @override
+  Future<KrReceiptInspection<CampaignProjection>?> restore(String id, String captureDirectory, String date) async {
+    final value = await cached(id, captureDirectory);
+    return value == null ? null : KrReceiptInspection(KrReceiptStatus.reusable, projection: value, complete: true);
+  }
+
+  @override
   Future<CampaignProjection> process(
     String id,
     String captureDirectory, {
     bool force = false,
+    String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
   }) async {
     onReaderExecution?.call(true);
@@ -137,6 +146,9 @@ class _Numeric extends NumericRuntime {
   }
 
   @override
+  Future<KrReceiptInspection<NumericProjection>?> restore(String id, String captureDirectory, String date) async =>
+      null;
+  @override
   Future<NumericProjection> process(
     String id,
     String captureDirectory, {
@@ -176,6 +188,9 @@ class _Green extends GreenSkillRuntime {
     }
   }
 
+  @override
+  Future<KrReceiptInspection<GreenSkillProjection>?> restore(String id, String captureDirectory, String date) async =>
+      null;
   @override
   Future<GreenSkillProjection> process(
     String id,
@@ -526,7 +541,14 @@ void main() {
       final resultHashes = resultTree();
       stores.remove(store);
       store.dispose();
-      final reopened = await boot(runtimes: runtimes);
+      final clock = Stopwatch()..start();
+      int? first;
+      final reopened = await boot(
+        runtimes: runtimes,
+        onState: (s) {
+          if (s.verifiedResultCount > 0) first ??= clock.elapsedMilliseconds;
+        },
+      );
       await waitFor(
         () =>
             childReady(reopened) &&
@@ -534,6 +556,26 @@ void main() {
             !reopened.state.busy,
         'saved results restored after restart',
       );
+      expect(transport.calls, hasLength(6));
+      expect(resultTree(), resultHashes);
+      expect(reopened.state.saved, hasLength(6));
+      expect(first, isNotNull);
+      debugPrint('Synthetic restart: first $first ms, all ${clock.elapsedMilliseconds} ms');
+      await reopened.queue.inspect({'active/child'});
+      expect(reopened.state.summary, '검사 완료 · 확인 필요 0건');
+      expect(reopened.state.lastFullCheck, isNull);
+      expect(reopened.state.saved, hasLength(3));
+      expect(childReady(reopened), isTrue);
+      await reopened.queue.inspect();
+      final success = reopened.state.lastFullCheck;
+      expect(success, isNotNull, reason: reopened.state.summary);
+      final subscription = reopened.container.listen(campaignQueueProvider, (_, s) {
+        if (s.inspecting && s.remaining == 5) reopened.queue.cancelInspection();
+      });
+      await reopened.queue.inspect();
+      subscription.close();
+      expect(reopened.state.summary, contains('검사 취소'));
+      expect(reopened.state.lastFullCheck, success);
       expect(transport.calls, hasLength(6));
       expect(resultTree(), resultHashes);
       transport.partialPairs.remove('child/numeric');
@@ -544,6 +586,51 @@ void main() {
       );
       expect(transport.calls, hasLength(7));
       expect(transport.calls.last, 'child/numeric');
+      expect(childFile.readAsStringSync(), linked);
+      final attempt = childPointer(KrCorrectionReader.numeric)['attempt'] as String;
+      final report = File(
+        p.join(locations.resultsPath(KrCorrectionReader.numeric), attempt, 'output', 'numeric-review.json'),
+      );
+      report.writeAsStringSync('{}');
+      final damaged = resultTree();
+      await reopened.queue.inspect();
+      expect(reopened.state.lastFullCheck, success);
+      expect(reopened.state.entries['active/child']!.numeric.status, 'attention');
+      expect(reopened.state.entries['active/child']!.projection, isNotNull);
+      expect(resultTree(), damaged);
+      expect(transport.calls, hasLength(7));
+      stores.remove(reopened);
+      reopened.dispose();
+      final resumed = await boot(runtimes: runtimes);
+      await waitFor(
+        () => resumed.state.entries['active/child']?.greenSkill.status == 'current' && !resumed.state.busy,
+        'restore with damaged Numeric',
+      );
+      expect(resumed.state.lastFullCheck, success);
+      expect(resumed.state.entries['active/child']!.numeric.projection, isNull);
+      expect(transport.calls, hasLength(7));
+      await resumed.queue.enqueue(['active/child'], confirmKorean: false);
+      await waitFor(
+        () => resumed.state.entries['active/child']?.numeric.status == 'current' && !resumed.state.busy,
+        'explicit repair',
+      );
+      expect(transport.calls.skip(7), ['child/numeric']);
+      stores.remove(resumed);
+      resumed.dispose();
+      write(locations.toolScript(KrCorrectionReader.numeric), 'changed reader');
+      final updated = await boot(runtimes: runtimes);
+      await waitFor(() => updated.state.verifiedResultCount == 6 && !updated.state.busy, 'targeted reader update');
+      expect(transport.calls.skip(8), unorderedEquals(['child/numeric', 'parent/numeric']));
+      expect(updated.state.saved, hasLength(4));
+      stores.remove(updated);
+      updated.dispose();
+      write(settings['model']!, 'replacement');
+      final replaced = await boot(runtimes: runtimes);
+      await waitFor(
+        () => replaced.state.verifiedResultCount == 6 && !replaced.state.busy,
+        'approved same-path replacement',
+      );
+      expect(transport.calls, hasLength(16));
       expect(childFile.readAsStringSync(), linked);
     },
     skip: !isKoreanFactorApp,

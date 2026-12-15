@@ -10,6 +10,11 @@ override only in that process and close the shell at the end of the test.
 For capture verification and queue admission before preparation, see
 [Prepare newly captured KR records](kr-factor-app.md#prepare-newly-captured-kr-records).
 
+After an approved same-path model replacement, run preflight on the target
+package and root even when file length and timestamps match. Review affected
+pairs before any authorized apply. The [saved display and inspection controls](kr-factor-app.md#restore-and-inspect-saved-corrections)
+distinguish ordinary reopening from a full check.
+
 Preflight is read-only. A reusable pair without an action is skipped by apply.
 A reusable pair with `proof_upgrade` saves a proof for an exact-match older
 receipt. `derived_refresh` selects the current complete Campaign derivative

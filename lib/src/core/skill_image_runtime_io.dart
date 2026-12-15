@@ -78,16 +78,48 @@ abstract class SkillImageRuntime<T> {
     }
   }
 
+  /// Display-only path. Never publishes a proof, derivative or new result.
+  Future<KrReceiptInspection<T>?> restore(String id, String captureDirectory, String date) async {
+    final pointer = _pointer(id);
+    if (!await pointer.exists()) return KrReceiptInspection(KrReceiptStatus.missing);
+    await checkEligible(id, captureDirectory, expectedCapturedDate: date);
+    await _checkCacheLocation(captureDirectory);
+    final files = _paths(captureDirectory);
+    List<KrRawRect?>? rects;
+    final binding = await krDisplayBinding(
+      pointer,
+      files,
+      onPrediction: includeNumericRects
+          ? (bytes) {
+              try {
+                rects = krNumericRects(jsonDecode(utf8.decode(bytes)));
+              } on FormatException {
+                // Optional geometry has the same fallback as the full input check.
+              }
+            }
+          : null,
+    );
+    if (binding == null) return null;
+    try {
+      checkBinding(binding);
+    } on FormatException {
+      return null;
+    }
+    final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
+    _checkIdentity(record.record, id, date);
+    return _inspectReceipt(id, binding, record, numericRects: rects);
+  }
+
   Future<KrReceiptInspection<T>> inspect(String id, String captureDirectory, {String? expectedCapturedDate}) async {
     try {
       await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
       final files = _paths(captureDirectory);
-      final binding = await _hashFiles(files);
+      final (binding, rects) = await _hashInputs(files, includeNumericRects: includeNumericRects);
       checkBinding(binding);
       await _checkCacheLocation(captureDirectory);
       final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
       _checkIdentity(record.record, id, expectedCapturedDate);
-      return _inspectReceipt(id, binding, record);
+      return _inspectReceipt(id, binding, record, numericRects: rects);
     } on FileSystemException catch (error) {
       return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
     } on FormatException catch (error) {
@@ -220,6 +252,7 @@ abstract class SkillImageRuntime<T> {
         'binding': binding,
         'attempt': p.basename(attempt.path),
         'exit': run.exitCode,
+        'model_hint': await krModelHint(model),
         'report_sha256': parsed.reportDigest,
         'record_proof': ?record.proof,
       }),
