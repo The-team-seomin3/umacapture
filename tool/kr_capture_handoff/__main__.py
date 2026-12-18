@@ -183,7 +183,7 @@ def events(directory, digest):
     return current
 
 
-def status(directory, args):
+def status(directory, args, delivery=None):
     target = directory / "handoff.zip"
     app.no_links(target)
     digest = sha256(pinned(target))
@@ -192,7 +192,10 @@ def status(directory, args):
         require(args.sha256 == digest and nonempty(args.evidence), "Need matching ZIP hash and evidence")
         require(STAGES.index(args.stage) == STAGES.index(stage) + 1, "Unexpected milestone")
         stage = args.stage
-        event = encode(dict(stage=stage, sha256=digest, evidence=args.evidence))
+        event = dict(stage=stage, sha256=digest, evidence=args.evidence)
+        if delivery is not None:
+            event["delivery"] = delivery
+        event = encode(event)
         # Never expose a partial event. Publish only if no other writer won.
         with tempfile.NamedTemporaryFile(dir=directory, suffix=".partial", delete=False) as stream:
             stream.write(event)
@@ -209,6 +212,75 @@ def status(directory, args):
             staged.unlink()
         require(events(directory, digest) == stage, "Ledger readback failed")
     return dict(batch=directory.name, stage=stage, archive=str(target), sha256=digest)
+
+def delivery_mode(plan):
+    mode = plan.get("delivery_mode", "certified")
+    require(mode in ("certified", "factor_identity_only"), "Unexpected delivery mode")
+    if mode == "factor_identity_only":
+        require(nonempty(plan.get("factor_identity_only_reason")), "Need explicit limited-delivery reason")
+    return mode
+
+
+def finalize_package(plan, target, data, selected, runtime, predictions, *, validate_only=False):
+    supplier = verification.certify(plan, target, data, selected, runtime, predictions,
+                                    publish=not validate_only)
+    require(supplier["stage"] == "supplier_checked", "Supplier certification failed")
+    require(not supplier["counts"].get("unverified"), "Missing explicit Standard training declaration")
+    receipt, records = verification.unpack(data)
+    required = plan.get("require_runtime", False)
+    require(type(required) is bool, "Invalid runtime requirement")
+    receiving = dict(archive=str(target), manifest=supplier["manifest"], records_sha256=sha256(records),
+                     require_runtime=required or runtime is not None)
+    receiver = verification.check(receiving, supplier["manifest_sha256"])
+    require(receiver["stage"] == "fields_checked" and
+            all(encode(receiver[key]) == encode(supplier[key]) for key in receiver if key != "stage"),
+            "Supplier and receiver field claims differ")
+    evidence = dict(schema_version=1, batch=receipt["batch"], package_sha256=sha256(data),
+                    manifest_sha256=supplier["manifest_sha256"], runtime_receipts_verified=runtime,
+                    runtime_pins_sha256=sha256(encode(plan.get("runtime_receipts"))),
+                    receiver=receiver)
+    raw = encode(evidence)
+    digest = sha256(raw)
+    path = target.with_name(f"handoff-finalization-{digest}.json")
+    app.no_links(path)
+    if validate_only:
+        require(path.is_file() and path.read_bytes() == raw, "Missing or changed finalization receipt")
+    else:
+        verification.publish_manifest(path, raw)
+    return dict(stage="handoff_ready", delivery_mode="certified", batch=receipt["batch"],
+                archive=str(target), sha256=sha256(data), manifest=supplier["manifest"],
+                manifest_sha256=supplier["manifest_sha256"], records_sha256=sha256(records),
+                finalization=str(path), finalization_sha256=digest,
+                runtime_receipts_verified=runtime, records=len(receipt["entries"]),
+                identities=len(receipt["entries"]), ordered_rows=sum(field["rows"] for field in receiver["fields"].values()),
+                receiver=receiver, counts=receiver["counts"], training_complete=receiver["training_complete"],
+                ocr_diagnostic=supplier["ocr_diagnostic"])
+
+
+def delivery_gate(plan, directory, args):
+    """Bind a new intent to ready bytes; preserve pre-existing legacy ledger events."""
+    target = directory / "handoff.zip"
+    digest = sha256(pinned(target))
+    stage = events(directory, digest)
+    upload = directory / "upload_pending.json"
+    recorded = read(upload).get("delivery") if upload.exists() else None
+    new_intent = args.command == "record" and args.stage == "upload_pending"
+    pending = stage in ("upload_pending", "delivery_pending")
+    next_intent = args.command == "record" and args.stage == "delivery_pending"
+    if not new_intent and not ((pending or next_intent) and recorded is not None):
+        return None
+    mode = delivery_mode(plan)
+    if mode == "factor_identity_only":
+        delivery = dict(mode=mode, reason=plan["factor_identity_only_reason"])
+    else:
+        check_args = argparse.Namespace(command="finalize", plan=args.plan, validate_only=True)
+        ready = execute(check_args)
+        require(ready["stage"] == "handoff_ready", "Certified delivery requires current finalization")
+        delivery = dict(mode=mode, manifest_sha256=ready["manifest_sha256"],
+                        finalization_sha256=ready["finalization_sha256"])
+    require(recorded is None or encode(recorded) == encode(delivery), "Delivery intent changed")
+    return delivery if new_intent else None
+
 
 def native_record_digest(directory, pin, current):
     """Validate the one allowed transition, never normalize later edits to the admitted file."""
@@ -305,7 +377,8 @@ def execute(args):
     target = directory / "handoff.zip"
     app.no_links(target)
     if command in ("record", "status"):
-        return status(directory, args)
+        delivery = delivery_gate(plan, directory, args)
+        return status(directory, args, delivery)
     previous = existing(state)
     found, skipped = discover(active, previous)
     if command == "discover":
@@ -353,9 +426,11 @@ def execute(args):
         raw = Path(report["path"]).read_bytes()
         require(sha256(raw) == report["sha256"], "Numeric report digest mismatch")
         review = json.loads(raw)
-        require(review["complete"] is True and all(
+        require(type(review["complete"]) is bool and all(
             review["inputs_sha256"][name] == app.kr.digest(folder / name)
             for name in ("record.json", "prediction.json", "skill.png")), "Unbound numeric report")
+        if not review["complete"]:
+            continue  # Partial reports supply no score/stat comparison attestation.
         fields = [review["fields"][n] for n in
                   ("evaluation_value", "speed", "stamina", "power", "guts", "intelligence")]
         require(all(f["status"] == "resolved" for f in fields), "Incomplete numeric fields")
@@ -382,6 +457,8 @@ def execute(args):
                                     predictions)
     if command == "verify":
         return dict(result, stage="verified", sha256=sha256(data), **runtime)
+    if command == "finalize":
+        require(target.is_file(), "Package first with the same plan")
     # One writer across batches. A concurrent delivery cannot reuse a selected source.
     with exporter.output_lock(state / "publish"):
         require(existing(state) == previous, "Ledger changed, reload")
@@ -396,13 +473,22 @@ def execute(args):
             temp.with_suffix(".sha256").write_text(sha256(data), encoding="ascii")
             staging.rename(directory)
         require(target.read_bytes() == data, "Package readback failed")
+        if command in ("run", "finalize"):
+            mode = delivery_mode(plan)
+            if mode == "certified":
+                return dict(finalize_package(plan, target, data, selected, runtime.get("runtime_receipts_verified"),
+                                             predictions, validate_only=getattr(args, "validate_only", False)),
+                            ledger_stage=events(directory, sha256(data)))
+            require(not getattr(args, "validate_only", False), "Certified delivery requires certified finalization")
+            return dict(status(directory, args), **runtime, stage="factor_identity_ready",
+                        delivery_mode=mode, ledger_stage=events(directory, sha256(data)), omitted_display_evidence=plan["factor_identity_only_reason"])
     return dict(status(directory, args), **runtime)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("discover", "prepare", "review-status", "verify",
-                                            "package", "run", "status", "record", "certify", "check-fields"))
+                                            "package", "run", "status", "record", "certify", "check-fields", "finalize"))
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--stage", choices=STAGES[1:])
     parser.add_argument("--sha256")

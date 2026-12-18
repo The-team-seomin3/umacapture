@@ -56,7 +56,7 @@ python -B -m tool.kr_capture_handoff run --plan plan.json
 4. Verify headers and supply observations as below. Verify and package
    require existing work and use the same review validator, derived-record
    projection and byte encoding as factor export. The export stays in
-   memory until packaging. Run combines preparation and packaging.
+   memory until packaging. Run combines preparation, packaging and certified finalization.
    A verified record hash is a digest of the exact exported bytes,
    distinct from the source key and batch digest.
 
@@ -112,7 +112,8 @@ the batch, recognizer version and basis in all modes. Without sufficient
 evidence keep the batch pending or use the separate authorized factor-only flow.
 
 For Standard records supply optional `numeric_reports` keyed by source with `path` and `sha256`
-of the verified complete numeric review. For historical comparisons,
+of the numeric review. A bound incomplete report is excluded from numeric
+comparison attestation. For historical comparisons,
 `verified_numbers` maps exported record digests to six reviewed integers
 (score, speed, stamina, power, guts, intelligence). Otherwise native values
 are comparison hints only. Numeric evidence never edits exported stats.
@@ -139,14 +140,22 @@ of uniqueness.
 
 ```sh
 python -B -m tool.kr_capture_handoff verify --plan plan.json
-python -B -m tool.kr_capture_handoff package --plan plan.json
+python -B -m tool.kr_capture_handoff run --plan plan.json
 python -B -m tool.kr_capture_handoff status --plan plan.json
 python -B -m tool.kr_capture_handoff record --plan plan.json --stage upload_pending --sha256 DIGEST --evidence LOCAL_REFERENCE
 ```
 
 Verify builds and checks the ZIP in memory. Package stages it under the
 batch digest and checks readback. Repeated identical publication preserves
-the archive. Keep locks and partial output after an interruption for diagnosis.
+the archive. The default `run` additionally requires the field inputs below
+and returns `handoff_ready` only after the supplier certificate and local
+receiver compatibility check succeed. For a batch already packaged with
+the same plan, use `finalize --plan plan.json`. `package` remains the
+low-level archive step and is insufficient for certified upload intent.
+For an independently authorized limited factor/identity delivery, explicitly
+set `"delivery_mode": "factor_identity_only"` and a nonempty
+`"factor_identity_only_reason"` describing the omitted display evidence.
+Run returns `factor_identity_ready` for this route. Keep locks and partial output after an interruption for diagnosis.
 Use status for a previously packaged batch. Keep its original source selection.
 Never modify a published package. The private ZIP contains `records.zip`,
 `character_card_info.json`, `bridge.json`, `observations.json` and
@@ -159,7 +168,13 @@ write can leave a private temporary file. Only published events count.
 The ledger records operator attestations, not independent checks
 of external services. Do not include credentials. In order:
 
-1. Record `upload_pending` before upload. With authorization verify the
+1. For a new certified delivery, require `handoff_ready` before recording
+   `upload_pending`. The ledger revalidates current source/reviews, package,
+   certificate and local finalization receipt, and binds the intent to their
+   digests. Include the archive and detached manifest in the delivery and
+   communicate the approved manifest digest separately. Recheck on
+   pending-intent continuation. Explicit limited delivery records its reason.
+   Earlier milestones retain their original semantics. Record `upload_pending` before upload. With authorization verify the
    destination and permissions, upload privately and read back the hash
    before recording `uploaded`.
 2. Record `delivery_pending` before sending the private link and digest
@@ -307,7 +322,7 @@ belongs in an ordinary export or the handoff package.
 
 Use the same plan for `verify` and `package` or `run`. Check
 `runtime_receipts_verified` in the successful local result against the
-selected count. Discovery, review and ledger status do not verify receipts.
+selected count. Discovery and review do not verify receipts. Certified pending-intent status rechecks them.
 Missing, extra, interrupted, stale or regenerated evidence blocks this check.
 The recognizer reserves the directory once. Regeneration marks it before
 writing and retains the first receipt. Any later edit, including inheritance
@@ -337,8 +352,8 @@ PYTHONPATH=tool/kr_factor_ocr KR_ADMISSION_FLUTTER=1 python -B -m unittest test_
 
 ## Supplier field verification and receiver check
 
-This opt-in step adds one detached, versioned JSON file to a private batch
-directory. It never changes the five ZIP members, the ledger, source records,
+Normal certified delivery adds a detached, versioned JSON file and a local
+finalization receipt to a private batch directory. It never changes the five ZIP members, the ledger, source records,
 scores or published inventory. Existing packages remain usable by their
 existing procedures. Only certify a package reproducible from the
 original selected sources and matching reviews. If any required check fails,
@@ -347,7 +362,7 @@ package to make an old review fit.
 
 ### Capture operator
 
-After packaging, keep the same private plan, including history, header
+Keep the same private plan, including history, header
 observations, provenance and applicable runtime checks. Add the following
 fields (synthetic example). Use the designated Scout namespace mapping
 (schema 1, SID to representative factor ID) and the preparation receipt for
@@ -382,7 +397,7 @@ the pixels. No automatic promotion follows agreement between OCR views.
 
 | Declaration | Result |
 | --- | --- |
-| Omitted Standard key | Unverified, no display certification |
+| Omitted Standard key | Unverified, blocks certified finalization |
 | `display`, `pixels`, equal integers | Same-batch verified reading |
 | `display`, `pixels`, different integers | Separate display-only correction with original retained |
 | `comparison`, `ocr` or `pixels`, integer | Comparison only |
@@ -390,10 +405,20 @@ the pixels. No automatic promotion follows agreement between OCR views.
 | InheritanceOnly | Omit the key, training inapplicable, date retained |
 
 ```sh
-python -B -m tool.kr_capture_handoff certify --plan plan.json
+python -B -m tool.kr_capture_handoff run --plan plan.json
+# Already packaged with the same plan:
+python -B -m tool.kr_capture_handoff finalize --plan plan.json
 ```
 
-Require `supplier_checked`. An interrupted write can leave a private
+Require `handoff_ready`. The result lists the archive, detached manifest,
+their digests, the inner record digest, local finalization receipt, runtime
+coverage, row counts and field claims. The receipt is local evidence of a
+successful compatibility precheck and is not a new receiver format.
+Review `training_complete` and per-state counts; explicit unresolved and
+comparison-only declarations provide no verified display claim.
+The standalone `certify` and `check-fields` commands remain available
+for diagnostics and recovery. Require `supplier_checked` for standalone
+certification. An interrupted write can leave a private
 `.partial` file. Preserve it for diagnosis and retry the identical plan.
 Only complete, byte-identical manifests are reused. Review counts and each field. A pending stage
 requires the earlier review/identity/repeat procedure. All required checks
