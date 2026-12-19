@@ -112,6 +112,47 @@ class RaceTests(TestCase):
         self.assertFalse(cherry_title_pixels(joined))
         self.assertFalse(cherry_title_pixels(title[:, :30]))
 
+    def test_bit_requires_vowel_arm_clear_gap_and_valid_catalog(self):
+        # Synthetic mask with the vowel stem continuing through the gap.
+        title = np.full((23, 52, 3), 255, dtype=np.uint8)
+        first = title[3:19, 2:16]
+        first[:8, :7] = first[:9, 12:] = first[4:6, 9:] = 0
+        first[9, 3:12] = first[10:13, 9:12] = 0
+        first[13:, 2:6] = first[13:, 11:14] = 0
+        title[3:19, 19:33] = title[3:19, 36:50] = 0
+        self.rows[2]["prediction"]["label"] = 0
+
+        def read(crop, badge="GI", names=None, tag="grade_g1"):
+            self.frame[34:57, 106:158] = crop
+            entries = {1: (10, "벚꽃상", tag, None), 2: (20, "빛꽃상", "grade_g1", None)}
+            with mock.patch("races.race_catalog", return_value=(entries, names or {"벚꽃상": {1}})):
+                return read_races(self.frame, self.rows, [], "", lambda _: [("빛꽃상", .7499), (badge, 1)])[0]
+
+        row = read(title)
+        self.assertEqual((row["status"], row["title_sid"], row["name_ko"]), ("resolved", 1, "벚꽃상"))
+        self.assertEqual((row["ocr_title"], row["ocr_scores"]["ocr_title"]), ("빛꽃상", .7499))
+        self.assertEqual(row["title_evidence"], "eo_and_final_jieut_in_title_crop")
+        self.assertEqual(read(title, names={"빛꽃상": {2}, "벚꽃상": {1}})["title_sid"], 2)
+        self.assertIsNone(read(title, names={"벚꽃상": {1, 2}})["title_sid"])
+        self.assertIsNone(read(title, badge="OP")["title_sid"])
+        self.assertIsNone(read(title, tag="grade_g3")["title_sid"])
+
+        no_arm = title.copy()
+        no_arm[7:9, 11:14] = 255
+        extra_stroke = title.copy()
+        extra_stroke[11, 8:11] = 0
+        detached = title.copy()
+        detached[7:9, 13] = 255
+        clipped = title.copy()
+        clipped[:3, 2:9] = 0
+        for crop in (no_arm, extra_stroke, detached, clipped):
+            self.assertTrue(cherry_title_pixels(crop))
+            pending = read(crop)
+            self.assertEqual((pending["status"], pending["title_sid"]), ("unresolved", None))
+            self.assertEqual((pending["grade"], pending["position"]), ("G1", 1))
+        self.frame = np.pad(self.frame, ((0, 0), (0, 77), (0, 0)), constant_values=255)
+        self.assertIsNone(read(title)["title_sid"])
+
     def test_g1_pixel_evidence_never_replaces_an_existing_title(self):
         entries = {1: (10, "벚꽃상", "grade_g1", None), 2: (20, "벗꽃상", "grade_g1", None)}
         for names, raw, badge, pixels, expected in (
