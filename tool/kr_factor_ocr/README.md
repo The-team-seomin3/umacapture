@@ -281,6 +281,46 @@ Keep all these artifacts private: source metadata may contain trainer/instance
 identifiers, and crops contain game material. This workflow does not upload or
 change sharing. Detailed provenance remains outside the existing record schema.
 
+## Register a reviewed factor result for Hall of Fame management
+
+After a successful adapter or standalone export, use the same supplier output and
+its comparison receipt to register the reviewed factor groups in the KR local
+library. This works for owned Standard and InheritanceOnly captures without
+opening the desktop review.
+
+```sh
+python -B tool/kr_factor_ocr/register_reviewed_factors.py \
+  --root /private/kr-library \
+  --capture /private/kr-library/storage/chara_detail/active/RECORD_ID \
+  --review /private/run/review.json \
+  --output /private/result/record-kr.json \
+  --receipt /private/result/evidence/comparison.json
+```
+
+Use the exact saved review bytes identified by the comparison receipt. Its
+exported review copy may have different whitespace; use the original working
+review when the copy does not match. A completed historical export may already
+have the required artifacts. A draft alone cannot register. The command checks
+source/module/readability and published output/review bindings, without loading
+the OCR model or repeating the pixel/master review. It does not change the source,
+the review or the export. The same source can move between active and archive.
+
+An existing completed handoff package can be registered using its pinned local
+ZIP and the exact original saved review. Substitute `--package /private/handoff.zip
+--package-sha256 <verified-package-digest>` for the output and receipt options.
+The package must bind the full local capture snapshot, selected record bytes and
+review digest. The saved review supplies the matching factor and version module
+pins. A historical package without that review or exact source cannot register;
+do not infer it from a capture date or filename.
+
+Repeated registration of the identical result succeeds without rewriting it.
+For a different result explicitly supply `--replace-sha256 <current-registration-sha256>`
+to select the new reviewed revision. The prior source review and output stay in
+their existing locations. Exit 0 reports `status: registered` and the current
+registration digest; exit 1 reports the specific incompatibility or conflict.
+See [the supplier registration format](APP_PROTOCOL.md#reviewed-factor-registration)
+for the management reader contract.
+
 ## Validation and supported boundary
 
 ```powershell
