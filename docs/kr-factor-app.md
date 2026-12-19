@@ -365,6 +365,13 @@ These are CLI options; the Flutter settings and UI are unchanged.
 
 ## Record-management display names
 
+In **전당 입성 관리 → 새 열 추가**, **청색 인자** and **적색 인자** start
+with a minimum star sum of zero. Adding either or both keeps records with
+no matching factor visible, including 계승 records. Other filters still apply.
+Existing presets retain their saved thresholds. To show all otherwise matching
+records, open each affected column and set **판정 기준** to **별 합계** and
+**별 개수** to **0**. Resetting a shortcut's filter also restores its new default.
+
 The KR record table shows Korean names in factor cells, factor selection and column tooltips.
 The shared statistics widget labels its four strategy slots 도주, 선행, 선입 and 추입.
 From the KR OCR home, choose **작전 채택률** to open this chart for stored records. Close it to return to the current OCR work.
