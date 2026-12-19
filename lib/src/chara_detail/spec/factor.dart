@@ -1095,6 +1095,19 @@ class _ModeSelector extends ConsumerWidget {
     );
   }
 
+  // Green membership is resolved per record. Bound the editors by the module's
+  // ordinary skill factors even while icons load. Never save these as a query.
+  AggregateFactorSetPredicate _limits(WidgetRef ref) {
+    final spec = _clonedSpecProvider.watch(ref, specId);
+    if (spec.builderId != greenFactorBuilderId) return spec.predicate;
+    return spec.predicate.copyWith(
+      query: {
+        for (final factor in ref.watch(factorInfoProvider))
+          if (factor.tags.contains('factor_normal_skill')) factor.sid,
+      },
+    );
+  }
+
   Widget elementStarWidget(BuildContext context, WidgetRef ref) {
     final predicate = _clonedSpecProvider.watch(ref, specId).predicate;
     return FormTile(
@@ -1105,7 +1118,7 @@ class _ModeSelector extends ConsumerWidget {
         tooltip: "$tr_factor.mode.element.value.star.disabled_tooltip".tr(),
         child: IntStepperField(
           min: 0,
-          max: predicate.starMaxLimit,
+          max: _limits(ref).starMaxLimit,
           value: predicate.element.star,
           onChanged: (value) {
             _clonedSpecProvider.update(ref, specId, (spec) {
@@ -1129,7 +1142,7 @@ class _ModeSelector extends ConsumerWidget {
         tooltip: "$tr_factor.mode.element.value.count.disabled_tooltip".tr(),
         child: IntStepperField(
           min: 0,
-          max: predicate.countMaxLimit,
+          max: _limits(ref).countMaxLimit,
           value: predicate.element.count,
           onChanged: (value) {
             _clonedSpecProvider.update(ref, specId, (spec) {

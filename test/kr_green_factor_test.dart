@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
+import 'package:umacapture/src/gui/chara_detail/column_spec_dialog.dart';
+import 'package:umacapture/src/gui/common.dart' show IntStepperField;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
@@ -126,5 +129,92 @@ void main() {
     expect(grid(minStars(1), withSkills: true).keys, ['both']);
     expect(grid(minStars(3)).keys, ['only']);
     expect(grid(minStars(1).withSubject(FactorSearchSubjectMode.trainee)).keys, ['both']);
+  });
+
+  testWidgets('green selector saves aggregate thresholds across multiple distinct factors', (tester) async {
+    if (!isKoreanFactorApp) return;
+    loadAppTranslations();
+    await tester.binding.setSurfaceSize(const Size(1500, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final save = ChangeNotifier();
+    addTearDown(save.dispose);
+    final seed = ProviderContainer.test(
+      overrides: [
+        labelMapProvider.overrideWithValue({LabelKeys.raceStrategy: <String>[]}),
+        factorInfoProvider.overrideWithValue([]),
+        charaDetailRecordRatingStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+        charaDetailRecordMemoStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+      ],
+    );
+    final source =
+        seed
+                .read(columnBuilderProvider)
+                .singleWhere((b) => b.builderId == greenFactorBuilderId)
+                .build(seed.read(containerRefProvider))
+            as FactorColumnSpec;
+    final clone = specCloneProvider(source.id);
+    final c = ProviderContainer.test(
+      overrides: [
+        clone.overrideWithBuild((ref, notifier) => source),
+        factorInfoProvider.overrideWithValue([
+          for (final sid in [0, 1])
+            FactorInfo(
+              sid: sid,
+              sortKey: sid,
+              names: ['f$sid'],
+              descriptions: [],
+              tags: {'factor_normal_skill'},
+              skillSid: sid,
+            ),
+        ]),
+      ],
+    );
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: FactorColumnSelector(specId: source.id, onDecided: save),
+            ),
+          ),
+        ),
+      ),
+    );
+    const pair = [Factor(0, 2), Factor(1, 2)];
+    for (final subject in FactorSearchSubjectMode.values) {
+      final trainee = subject == FactorSearchSubjectMode.trainee;
+      final rows = [
+        FactorSet(pair, trainee ? [] : pair, trainee ? [] : pair),
+        const FactorSet([Factor(0, 2)], [], []),
+      ];
+      for (final mode in FactorSearchElementMode.values) {
+        final stars = mode == FactorSearchElementMode.starOnly;
+        final limit = (stars ? 4 : 2) * (trainee ? 1 : 3);
+        c
+            .read(clone.notifier)
+            .update(
+              (s) => source.copyWith(
+                predicate: source.predicate.copyWith(
+                  subject: subject,
+                  element: FactorSearchElement(mode: mode, star: 2, count: 1),
+                ),
+              ),
+            );
+        await tester.pumpAndSettle();
+        final field = find.descendant(
+          of: find.byType(IntStepperField).at(stars ? 0 : 1),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(field, '$limit');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        save.notifyListeners();
+        final saved = ColumnSpecMapper.fromMap(c.read(clone).toMap()) as FactorColumnSpec;
+        expect(stars ? saved.predicate.element.star : saved.predicate.element.count, limit);
+        expect(saved.predicate.query, isEmpty);
+        expect(saved.evaluate(c.read(containerRefProvider), rows), [true, false]);
+      }
+    }
   });
 }
