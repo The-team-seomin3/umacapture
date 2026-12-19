@@ -400,6 +400,24 @@ For explicit CLI reuse of saved App settings, read-only preflight and opt-in loc
 receipts, see the [adapter protocol](../tool/kr_factor_ocr/APP_PROTOCOL.md#explicit-cli-settings-reuse-and-read-only-preflight).
 These are CLI options; the Flutter settings and UI are unchanged.
 
+## Green-skill white factors
+
+Under **전당 입성 관리 → 새 열 추가 → 인자**, add **녹색 백인자**.
+It starts with a zero star minimum so every otherwise eligible row remains
+visible. Use the subject control to include parents or count only the trainee.
+Raise the minimum to one to require a known match. Existing filters still apply
+even when hidden. **초록 스킬** filters learned skills and can exclude
+inheritance-only rows. Remove that filter or use a separate preset to view both types.
+
+[Register the reviewed factor result](#reviewed-factors-in-hall-of-fame-management)
+and configure the campaign reader with the installed module directory and pinned
+raw KR master. The column reads the KR skill icon through the linked skill ID
+for normal skill factors only. Unique factors are excluded. **미확인** means the
+review or mapping is unavailable. A named list can show known matches alongside
+that warning. An incomplete total remains unknown. Use **검수 인자 새로고침**
+after registration or to retry the lookup. This lookup runs locally and does
+not rerun OCR.
+
 ## Record-management display names
 
 In **전당 입성 관리 → 새 열 추가**, **청색 인자** and **적색 인자** start

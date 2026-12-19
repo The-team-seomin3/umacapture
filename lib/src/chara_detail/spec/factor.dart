@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/green_factor.dart';
 import '/src/chara_detail/spec/item_cell.dart';
 import '/src/chara_detail/spec/item_display.dart';
 import '/src/chara_detail/spec/loader.dart';
@@ -542,7 +543,7 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
   ColumnSpec withWidth(double? width) => copyWith(width: width);
 
   @override
-  bool get offersMarkMissing => !selectByTag;
+  bool get offersMarkMissing => !selectByTag && builderId != greenFactorBuilderId;
 
   @override
   FactorColumnSpec withUnmetRows(UnmetRows value) => copyWith(unmetRows: value);
@@ -610,6 +611,9 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
 
   @override
   List<FactorSet> parse(RefBase ref, List<CharaDetailRecord> records) {
+    if (builderId == greenFactorBuilderId) {
+      return GreenFactors.project(ref, records, family: subject == FactorSearchSubjectMode.family);
+    }
     return List<FactorSet>.from(records.map(parser.parse));
   }
 
@@ -624,6 +628,20 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
 
   @override
   List<bool> evaluate(RefBase ref, List<FactorSet> values) {
+    if (builderId == greenFactorBuilderId) {
+      final element = predicate.element;
+      // A zero star threshold in combined mode still counts only actual holders.
+      final threshold = element.mode == FactorSearchElementMode.starAndCount && element.star == 0
+          ? element.copyWith(star: 1)
+          : element;
+      return values.map((value) {
+        final ids = value.uniqueIds;
+        if (ids.isEmpty) {
+          return threshold.mode == FactorSearchElementMode.starOnly ? threshold.star == 0 : threshold.count == 0;
+        }
+        return predicate.copyWith(query: ids, logic: FactorSetLogicMode.mixed, element: threshold).apply(value);
+      }).toList();
+    }
     final resolved = _resolved(ref, watch: true);
     if (selectByTag && resolved.query.isEmpty && (predicate.factorTags.isNotEmpty || predicate.skillTags.isNotEmpty)) {
       // Tags are selected but resolve to no factor in the current master (e.g. the
@@ -642,7 +660,21 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
   CellBuilder<FactorSet> cellBuilder(RefBase ref) {
     final inputs = cellInputs(ref);
     final predicate = _withQuery(inputs.query);
-    return CellBuilder((value) => _cell(inputs, predicate, value));
+    return CellBuilder((value) {
+      final cell = _cell(inputs, predicate, value);
+      if (value is! GreenFactors || !value.incomplete) return cell;
+      const unknown = '미확인';
+      final data = cell.getUserData<ItemCellData>()!;
+      if (data.summary != null) {
+        return TrinaCell(value: unknown)..setUserData(ItemCellData(items: const [], summary: unknown, csv: unknown));
+      }
+      return TrinaCell(value: [if (data.items.isNotEmpty) cell.value, unknown].join(', '))..setUserData(
+        ItemCellData(
+          items: [...data.items, CellItem(const ItemText(unknown), ItemState.normal)],
+          csv: [if (data.items.isNotEmpty) data.csv, unknown].join(', '),
+        ),
+      );
+    });
   }
 
   TrinaCell _cell(ItemCellInputs inputs, AggregateFactorSetPredicate predicate, FactorSet value) {
@@ -720,6 +752,9 @@ class FactorColumnSpec extends ColumnSpec<FactorSet>
 
   @override
   String tooltip(RefBase ref) {
+    if (builderId == greenFactorBuilderId) {
+      return 'KR 검수 인자와 한국 스킬 아이콘 기준입니다. 검수 또는 연결 정보가 없으면 미확인으로 표시합니다.';
+    }
     final predicate = _resolved(ref);
     if (predicate.query.isEmpty) {
       return "Any";
@@ -1226,7 +1261,10 @@ class FactorColumnSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Column(
       children: [
-        FactorSelectionGroup(specId: specId),
+        if (_clonedSpecProvider.watch(ref, specId).builderId == greenFactorBuilderId)
+          NoteCard(description: Text('녹색 백인자는 검수한 인자와 한국 스킬 아이콘으로 판별합니다. 별 합계 0 이상이면 미확인 기록도 표시합니다.'))
+        else
+          FactorSelectionGroup(specId: specId),
         const SizedBox(height: 32),
         _ModeSelector(specId: specId),
         const SizedBox(height: 32),
@@ -1327,8 +1365,12 @@ class FilteredFactorColumnBuilder extends ColumnBuilder {
         skillTags: initialSkillTags,
       ),
       selectByTag: _selectByTag,
-      hiddenElements: {FactorDialogElements.selectionTags, FactorDialogElements.modeLogic},
-      showAllWhenQueryIsEmpty: false,
+      hiddenElements: {
+        FactorDialogElements.selectionTags,
+        FactorDialogElements.modeLogic,
+        if (builderId == greenFactorBuilderId) FactorDialogElements.selectionList,
+      },
+      showAllWhenQueryIsEmpty: builderId == greenFactorBuilderId,
       showAvailableOnly: false,
     );
   }

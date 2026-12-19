@@ -1,0 +1,130 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
+import 'package:umacapture/src/chara_detail/spec/base.dart';
+import 'package:umacapture/src/chara_detail/spec/builder.dart';
+import 'package:umacapture/src/chara_detail/spec/factor.dart';
+import 'package:umacapture/src/chara_detail/spec/green_factor.dart';
+import 'package:umacapture/src/chara_detail/spec/green_factor_catalog_io.dart';
+import 'package:umacapture/src/chara_detail/spec/item_cell.dart';
+import 'package:umacapture/src/chara_detail/spec/loader.dart';
+import 'package:umacapture/src/chara_detail/spec/reviewed_factors.dart';
+import 'package:umacapture/src/chara_detail/storage.dart';
+import 'package:umacapture/src/core/app_variant.dart';
+import 'package:umacapture/src/core/campaign_queue.dart';
+import 'package:umacapture/src/core/mapper_init.dart';
+import 'package:umacapture/src/core/providers.dart';
+
+import 'support/localization.dart';
+import 'support/records.dart';
+
+void main() {
+  setUpAll(initializeMappers);
+  test('KR skill icon classification joins by GID, with absent and duplicate links unknown', () {
+    const skills = '[{"sid":0,"gid":50},{"sid":1,"gid":80},{"sid":2,"gid":3},{"sid":3,"gid":50},{"sid":3,"gid":80}]';
+    final report = jsonEncode({
+      'version': 1,
+      'master_sha256': 'pin',
+      'known': [50, 80],
+      'green': [50],
+    });
+    expect(linkSkillIcons(skills, report, 'pin'), {0: true, 1: false});
+    expect(() => linkSkillIcons(skills, report, 'another'), throwsFormatException);
+  });
+  test('reviewed green white factors and the learned skill filter remain independent', () async {
+    loadAppTranslations();
+    const green = Factor(0, 2), plain = Factor(1, 3), unique = Factor(2, 1), missing = Factor(3, 1);
+    const learned = Skill(id: 1);
+    final records = [
+      makeRecord(id: 'only', card: 0, recordType: RecordType.inheritanceOnly),
+      makeRecord(id: 'both', card: 0, skills: [learned]),
+      makeRecord(id: 'learned', card: 0, skills: [learned]),
+      makeRecord(id: 'neither', card: 0),
+      makeRecord(id: 'unknown', card: 0),
+      makeRecord(id: 'native', card: 0, self: [green]),
+    ];
+    const reviewed = <String, FactorSet>{
+      'only': FactorSet([plain], [green], [green]),
+      'both': FactorSet([green, missing], [], []),
+      'learned': FactorSet([plain], [], []),
+      'neither': FactorSet([unique], [], []),
+      'unknown': FactorSet([missing], [], []),
+    };
+    const labels = ['green', 'plain', 'unique', 'missing'];
+    List<ColumnSpec> selected = [];
+    final c = ProviderContainer.test(
+      overrides: [
+        displayedRecordsProvider.overrideWithValue(records),
+        currentColumnSpecsProvider.overrideWith((ref) => selected),
+        labelMapProvider.overrideWithValue({
+          LabelKeys.factor: labels,
+          LabelKeys.skill: ['plain', 'learned'],
+          LabelKeys.raceStrategy: <String>[],
+        }),
+        factorDisplayLabelsProvider.overrideWithValue(labels),
+        skillDisplayLabelsProvider.overrideWithValue(['plain', 'learned']),
+        skillInfoProvider.overrideWithValue([
+          SkillInfo(0, 0, ['plain'], [], {}),
+          SkillInfo(1, 1, ['learned'], [], {'skill_status_up'}),
+        ]),
+        factorInfoProvider.overrideWithValue([
+          for (final (i, name) in labels.indexed)
+            FactorInfo(
+              sid: i,
+              sortKey: i,
+              names: [name],
+              descriptions: [],
+              skillSid: i == 2 ? 0 : i,
+              tags: {i == 2 ? 'factor_unique_skill' : 'factor_normal_skill'},
+            ),
+        ]),
+        greenSkillProjectionsProvider.overrideWithValue({}),
+        greenSkillIconsProvider.overrideWith((ref) async => {0: true, 1: false}),
+        managementFactorsProvider.overrideWithValue(
+          ManagementFactors({
+            for (final e in reviewed.entries) e.key: (source: FactorSource.reviewed, factors: e.value),
+          }),
+        ),
+        charaDetailRecordRatingStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+        charaDetailRecordMemoStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.read(pinnedRecordIdsProvider.notifier).set({});
+    final builders = c.read(columnBuilderProvider);
+    expect(builders.any((b) => b.builderId == greenFactorBuilderId), isKoreanFactorApp);
+    if (!isKoreanFactorApp) return;
+    final ref = c.read(containerRefProvider);
+    await c.read(greenSkillIconsProvider.future);
+    final original = builders.singleWhere((b) => b.builderId == greenFactorBuilderId).build(ref);
+    final spec = ColumnSpecMapper.fromMap(original.toMap()) as FactorColumnSpec;
+    final skills = builders.singleWhere((b) => b.builderId == 'skill_status_up').build(ref);
+    Map<String, String> grid(FactorColumnSpec factor, {bool withSkills = false}) {
+      selected = [factor, if (withSkills) skills.withHidden(true)];
+      c.invalidate(currentColumnSpecsProvider);
+      return {
+        for (final row in c.read(currentGridProvider).rows)
+          row.getUserData<CharaDetailRecord>()!.id: row.cells[spec.id]!.getUserData<ItemCellData>()!.csv,
+      };
+    }
+
+    final all = grid(spec);
+    expect(all.keys, unorderedEquals(records.map((e) => e.id)));
+    expect(all['only'], contains('green (4)'));
+    expect(all['both'], contains('green (2)'));
+    expect(all['both'], contains('미확인'));
+    expect(all['unknown'], '미확인');
+    expect(all['native'], '미확인');
+    expect(all['neither'], isEmpty);
+    expect(grid(spec, withSkills: true).keys, unorderedEquals(['both', 'learned']));
+    FactorColumnSpec minStars(int n) => spec.copyWith(
+      predicate: spec.predicate.copyWith(element: spec.predicate.element.copyWith(star: n)),
+    );
+    expect(grid(minStars(1)).keys, unorderedEquals(['only', 'both']));
+    expect(grid(minStars(1), withSkills: true).keys, ['both']);
+    expect(grid(minStars(3)).keys, ['only']);
+    expect(grid(minStars(1).withSubject(FactorSearchSubjectMode.trainee)).keys, ['both']);
+  });
+}
