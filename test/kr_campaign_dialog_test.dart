@@ -22,8 +22,8 @@ class _Queue extends CampaignQueue {
           shelf: 'active',
           knownKr: true,
           status: phase,
-          numeric: NumericQueueResult(phase),
-          greenSkill: GreenSkillQueueResult(phase),
+          numeric: NumericQueueResult(phase == 'current' ? 'notApplicable' : phase),
+          greenSkill: GreenSkillQueueResult(phase == 'current' ? 'notApplicable' : phase),
         ),
       },
     );
@@ -174,6 +174,9 @@ void main() {
       expect(find.text('확인된 결과 1개'), findsOneWidget);
       expect(find.text('캠페인 $label · 평가점·스탯 $label · 녹색 스킬 $label'), findsOneWidget);
     }
+    queue.showPhase('current');
+    await tester.pump();
+    expect(find.textContaining('평가점·스탯 해당 없음 · 녹색 스킬 해당 없음'), findsOneWidget);
   });
   testWidgets('inventory limits bulk processing to known KR and confirms individually selected legacy records', (
     tester,

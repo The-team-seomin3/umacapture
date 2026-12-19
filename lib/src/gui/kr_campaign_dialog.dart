@@ -25,6 +25,7 @@ const _statusLabels = {
   'running': '보정 중',
   'validating': '판독 결과 확인 중',
   'missing': '입력 누락',
+  'notApplicable': '해당 없음',
   'incompatible': '호환되지 않음',
   'error': '처리 실패',
   'cancelled': '취소됨',

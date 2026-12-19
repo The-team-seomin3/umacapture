@@ -1,5 +1,6 @@
 import 'package:collection/collection.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/chara_detail/spec/base.dart';
@@ -368,6 +369,8 @@ final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
       category: ColumnCategory.campaign,
       parser: TrainedDateParser(),
     ),
+    if (isKoreanFactorApp && !kIsWeb)
+      DateTimeColumnBuilder(title: '등록일', category: ColumnCategory.campaign, parser: RegistrationDateParser()),
     SimpleLabelColumnBuilder(
       title: "$tr_columns.record_type.title".tr(),
       category: ColumnCategory.metadata,

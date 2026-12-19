@@ -55,7 +55,7 @@ class _PrepareTransport implements KrCommandTransport {
 }
 
 typedef _Options = ({bool apply, bool json, String package, String dataRoot, String? plan});
-typedef _Record = ({String id, String shelf, String path, String? date, String? blocked});
+typedef _Record = ({String id, String shelf, String path, String? date, String? blocked, bool campaignOnly});
 
 _Options _parse(List<String> args) {
   if (args.isEmpty || !const {'preflight', 'apply'}.contains(args.first)) {
@@ -204,6 +204,7 @@ Future<_Record> _readRecord(String shelf, FileSystemEntity entry, KrCorrectionJo
   final id = p.basename(entry.path);
   String? date;
   String? blocked;
+  var campaignOnly = false;
   if (entry is! Directory || !isSafeRecordId(id)) {
     blocked = 'Unsafe record directory or link.';
   } else {
@@ -223,7 +224,8 @@ Future<_Record> _readRecord(String shelf, FileSystemEntity entry, KrCorrectionJo
         throw const FormatException('Record identity or capture date is unavailable.');
       }
       date = capturedDate;
-      if (const {'InheritanceOnly', 'FriendInheritance'}.contains((metadata as Map)['record_type'])) {
+      campaignOnly = (metadata as Map)['record_type'] == 'InheritanceOnly';
+      if (metadata['record_type'] == 'FriendInheritance') {
         blocked = 'Inheritance-only capture.';
       } else if (!krRecordIsConfirmed(journal.known, id, capturedDate)) {
         blocked = 'KR origin is unconfirmed for this capture.';
@@ -236,7 +238,7 @@ Future<_Record> _readRecord(String shelf, FileSystemEntity entry, KrCorrectionJo
       blocked = error.message;
     }
   }
-  return (id: id, shelf: shelf, path: entry.path, date: date, blocked: blocked);
+  return (id: id, shelf: shelf, path: entry.path, date: date, blocked: blocked, campaignOnly: campaignOnly);
 }
 
 Future<List<_Record>> _records(KrCorrectionPaths paths, KrCorrectionJournal journal) async {
@@ -321,6 +323,7 @@ Future<_Plan> _plan(
   for (final record in records) {
     final reason = record.blocked ?? (counts[record.id]! > 1 ? 'Duplicate record across shelves.' : null);
     for (final reader in KrCorrectionReader.values) {
+      if (record.campaignOnly && reader != KrCorrectionReader.campaign) continue;
       if (cancellation.requested) throw const _Interrupted();
       final verdict = reason == null
           ? await _inspect(record, reader, runtimes)
@@ -332,7 +335,7 @@ Future<_Plan> _plan(
 }
 
 Future<bool> _process(_Pair pair, KrCorrectionRuntimes runtimes) async {
-  final (:id, :path, :date, shelf: _, blocked: _) = pair.record;
+  final (:id, :path, :date, shelf: _, blocked: _, campaignOnly: _) = pair.record;
   final binding = pair.inspection.binding;
   await _checkCaptureFiles(path, pair.reader);
   return switch (pair.reader) {

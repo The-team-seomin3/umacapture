@@ -70,7 +70,7 @@ After ordinary live three-tab capture, a record accepted into KR storage is queu
 OCR. Continue capturing while it runs. Under **기존 기록**, check progress and input errors.
 To process existing records:
 
-1. Choose **새로고침** to check the active and archive shelves. An eligible full capture needs
+1. Choose **새로고침** to check the active and archive shelves. An eligible campaign capture needs
    its native record, prediction history, stitched campaign PNG and geometry, plus matching
    local references. A record-only export cannot supply these inputs.
 2. Use **확인된 KR 기록 모두 처리** for eligible records whose KR provenance is known.
@@ -80,6 +80,25 @@ To process existing records:
 3. Fix missing or incompatible inputs, refresh and select the affected eligible records to retry.
    **대기 작업 취소** cancels waiting records between runs. Reopening the KR app reuses current
    bound results and lets you retry incomplete work.
+
+### Registration date and owned inheritance records
+
+In **전당 입성 관리**, add **등록일** from the campaign columns. This date comes
+only from the explicit **등록일** field in 육성 정보. It can differ from both the
+training date and capture time. Sort by the column or set a calendar range and save
+the preset. A missing, disputed or unreadable registration date displays **미확인**,
+has an empty CSV cell and does not pass an active date range. An older Standard
+report without this field supplies no registration date.
+
+An owned **InheritanceOnly** capture follows the same live KR admission or
+explicit historical confirmation above. The queue runs Campaign alone. Evaluation
+and stats, and learned green skills, show **해당 없음**. A scenario needs positive
+reader evidence even when the stored scenario index is zero. A resolved zero is
+valid. Either verified field can display independently. Both must resolve for a
+complete inheritance result. Reopening restores the report without a derived JSON
+record. Select a partial result to retry. Friend inheritance remains ineligible.
+
+### Standard campaign values
 
 In the Hall of Fame table, fans, scenario and training date can be verified independently.
 Unrestricted G1 wins requires complete race/win coverage and classified winning grades.
@@ -102,7 +121,7 @@ above. Old campaign receipts do not contain verified strategy evidence.
 
 The KR data root stores the local queue and bound results under `storage/kr_campaign/`.
 The reader keeps the original capture and its native record. A partial diagnostic can supply
-verified display fields; only a complete campaign result can produce a derived record.
+verified display fields. Only a complete Standard campaign result can produce a derived record.
 Factor review and its export gate operate separately.
 
 ### Restore and inspect saved corrections
@@ -123,7 +142,8 @@ In **전당 기록 보정 → 기존 기록**:
   archived records. Check the success or failure message. Copying does not
   select the row or start work.
 - **선택 검사** checks selected confirmed KR records, including completed rows.
-  **전체 검사** covers all confirmed standard KR records on both shelves.
+  **전체 검사** covers confirmed Standard and owned InheritanceOnly records
+  on both shelves. An owned inheritance record contributes one Campaign pair.
   Wait until startup work and capture finish. Inspection checks the full
   bindings and saved outputs without running OCR or repairing results.
   **검사 취소** stops the sweep at a reader boundary. The pending count is
@@ -153,7 +173,7 @@ can reuse saved results when their receipts prove that all other record data and
 reader inputs match. The app can display an exact-match older receipt without
 writing a proof. Use guarded preparation to add the proof before changing
 parent links. A change without the required proof still needs full validation.
-For a complete Campaign result, the app can refresh the derived record with the
+For a complete Standard Campaign result, the app can refresh the derived record with the
 current parent metadata without changing the original OCR report or its output.
 A partial result remains partial and does not produce a complete derived record.
 An explicit partial-result retry shows **재시도 준비 중** during setup.

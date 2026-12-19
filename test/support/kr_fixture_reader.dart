@@ -92,6 +92,22 @@ class KrFixtureReader implements KrCommandTransport {
             'scenario_aliases': _hash(p.join(p.dirname(script), 'scenario_aliases.v1.json')),
           },
         };
+        if (native['metadata']['record_type'] == 'InheritanceOnly') {
+          write('campaign-review.json', {
+            'schema_version': 1,
+            'record_type': 'InheritanceOnly',
+            'complete': !partial,
+            'inputs_sha256': report['inputs_sha256'],
+            'fields': {
+              'scenario': {'status': 'resolved', 'value': 0},
+              'registration_date': {
+                'status': partial ? 'unresolved' : 'resolved',
+                'value': partial ? null : '2026/11/26',
+              },
+            },
+          });
+          break;
+        }
         if (!partial) {
           final corrected = {
             ...native,

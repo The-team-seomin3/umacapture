@@ -25,6 +25,8 @@ class CampaignGridColumn<T> {
   final bool unrestricted;
   final bool numeric;
   final bool date;
+  final bool registration;
+  final bool scenario;
   final bool raceStrategy;
   final bool skipInheritance;
   final String? Function(T)? label;
@@ -36,6 +38,8 @@ class CampaignGridColumn<T> {
     this.unrestricted, {
     this.numeric = false,
     this.date = false,
+    this.registration = false,
+    this.scenario = false,
     this.raceStrategy = false,
     this.skipInheritance = false,
     this.label,
@@ -119,7 +123,15 @@ class CampaignGridColumn<T> {
           projections(),
           (p) => p.scenarioSid,
           predicate.rejects.isEmpty,
+          scenario: true,
           label: (p) => p.scenarioLabel,
+        ),
+      DateTimeColumnSpec(parser: RegistrationDateParser(), :final predicate) =>
+        CampaignGridColumn<CampaignProjection>._(
+          projections(),
+          (p) => p.registrationDate,
+          predicate.min == null && predicate.max == null,
+          registration: true,
         ),
       DateTimeColumnSpec(parser: TrainedDateParser(), :final predicate) => trainingDate(
         projections(),
@@ -137,8 +149,14 @@ class CampaignGridColumn<T> {
   bool _missingNativeDate(CharaDetailRecord record) =>
       date && DateTime.tryParse(record.trainedDate.replaceAll('/', '-')) == null;
 
+  bool _requiresEvidence(CharaDetailRecord record) =>
+      registration || (scenario && record.metadata.recordType == RecordType.inheritanceOnly);
+
   Object? effectiveValue(CharaDetailRecord record, Object? native) {
     final projection = projectionFor(record);
+    if (_requiresEvidence(record)) {
+      return projection == null ? null : read(projection);
+    }
     if (raceStrategy) {
       if (record.races.isEmpty) return null;
       if (projection != null) return read(projection);
@@ -190,12 +208,12 @@ class CampaignGridColumn<T> {
     return TrinaCell(value: sortValue)..setUserData(
       CampaignGridCellData(
         display,
-        projection == null
+        projection == null && !_requiresEvidence(record)
             ? '원본 기록'
             : value == null
             ? '한국어 보정 미확인'
             : '한국어 보정 결과',
-        original.csv,
+        registration ? (value == null ? '' : display) : original.csv,
       ),
     );
   }

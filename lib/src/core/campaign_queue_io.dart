@@ -107,7 +107,8 @@ final numericProjectionsForSourceProvider = Provider.family<Map<String, NumericP
   if (!isKoreanFactorApp) return const {};
   return {
     for (final row in ref.watch(campaignQueueProvider).entries.values)
-      if (row.shelf == source.name && row.knownKr) row.id: row.numeric.projection ?? const NumericProjection.pending(),
+      if (row.shelf == source.name && row.knownKr && row.numeric.status != 'notApplicable')
+        row.id: row.numeric.projection ?? const NumericProjection.pending(),
   };
 });
 final numericProjectionsProvider = Provider<Map<String, NumericProjection>>(
@@ -122,7 +123,8 @@ final greenSkillProjectionsProvider = Provider<Map<String, GreenSkillProjection>
   final shelf = ref.watch(recordSourceProvider).name;
   return {
     for (final row in ref.watch(campaignQueueProvider).entries.values)
-      if (row.shelf == shelf && row.knownKr) row.id: row.greenSkill.projection ?? const GreenSkillProjection.pending(),
+      if (row.shelf == shelf && row.knownKr && row.greenSkill.status != 'notApplicable')
+        row.id: row.greenSkill.projection ?? const GreenSkillProjection.pending(),
   };
 });
 final campaignQueueProvider = NotifierProvider<CampaignQueue, CampaignQueueState>(CampaignQueue.new);
@@ -219,6 +221,9 @@ bool _canDisplay(KrReceiptInspection<Object?> result) =>
     (result.update == null || result.update?.action == KrReceiptAction.upgradeProof);
 
 enum _ReaderStage { campaign, numeric, greenSkill }
+
+List<_ReaderStage> _stages(CharaDetailRecord record) =>
+    record.isInheritanceOnly ? const [_ReaderStage.campaign] : _ReaderStage.values;
 
 class _Work {
   _Work(
@@ -439,8 +444,12 @@ class _Work {
       eligible: eligible,
       detail: detail,
       projection: projection,
-      numeric: numeric ?? _entries[key]?.numeric ?? const NumericQueueResult('queued'),
-      greenSkill: greenSkill ?? _entries[key]?.greenSkill ?? const GreenSkillQueueResult('queued'),
+      numeric: row.isInheritanceOnly
+          ? const NumericQueueResult('notApplicable')
+          : numeric ?? _entries[key]?.numeric ?? const NumericQueueResult('queued'),
+      greenSkill: row.isInheritanceOnly
+          ? const GreenSkillQueueResult('notApplicable')
+          : greenSkill ?? _entries[key]?.greenSkill ?? const GreenSkillQueueResult('queued'),
     );
   }
 
@@ -486,7 +495,7 @@ class _Work {
 
   void _scheduleKnown(String key) {
     final row = _rows[key];
-    if (!_isKnown(key) || row!.isInheritanceOnly) return;
+    if (!_isKnown(key) || row!.metadata.recordType == RecordType.friendInheritance) return;
     if (_cancelled.contains(row.id)) {
       final previous = _entries[key];
       final campaignReady = previous?.projection != null;
@@ -513,7 +522,9 @@ class _Work {
     await _serial(() async {
       final key = '$activeShelf/$id';
       final row = _rows[key];
-      if (row == null || row.metadata.capturedDate != date || row.isInheritanceOnly) return;
+      if (row == null || row.metadata.capturedDate != date || row.metadata.recordType == RecordType.friendInheritance) {
+        return;
+      }
       cancelInspection();
       await _save(known: {..._known, id: date}, cancelled: {..._cancelled}..remove(id));
       if (session != null && identical(session, captureSession())) _sessionAdmissions[id] = date;
@@ -573,7 +584,7 @@ class _Work {
       var campaignEligible = previous?.eligible ?? false;
       var numeric = previous?.numeric ?? NumericQueueResult(eligible);
       var greenSkill = previous?.greenSkill ?? GreenSkillQueueResult(eligible);
-      if (row.isInheritanceOnly) {
+      if (row.metadata.recordType == RecordType.friendInheritance) {
         status = 'incompatible';
         detail = '계승 전용 기록';
         numeric = NumericQueueResult(status);
@@ -592,8 +603,10 @@ class _Work {
           }
         }
 
-        numeric = await inspect(numeric, _numericRuntime);
-        greenSkill = await inspect(greenSkill, _greenSkillRuntime);
+        if (!row.isInheritanceOnly) {
+          numeric = await inspect(numeric, _numericRuntime);
+          greenSkill = await inspect(greenSkill, _greenSkillRuntime);
+        }
         if (previous?.projection == null) {
           try {
             await _runtime().checkEligible(row.id, _capture(key));
@@ -634,12 +647,16 @@ class _Work {
       final accepted = <String, CharaDetailRecord>{};
       for (final key in keys) {
         final row = _rows[key];
-        if (row == null || row.isInheritanceOnly || (!_isKnown(key) && !confirmKorean)) continue;
+        if (row == null ||
+            row.metadata.recordType == RecordType.friendInheritance ||
+            (!_isKnown(key) && !confirmKorean)) {
+          continue;
+        }
         final entry = _entries[key];
         if (_running == key ||
             (entry?.status == 'current' &&
-                entry?.numeric.status == 'current' &&
-                entry?.greenSkill.status == 'current')) {
+                (row.isInheritanceOnly ||
+                    (entry?.numeric.status == 'current' && entry?.greenSkill.status == 'current')))) {
           continue;
         }
         accepted[key] = row;
@@ -653,7 +670,7 @@ class _Work {
         _explicit.add(key);
         _nextReader.remove(key);
         // Repair identified problems without forcing a good partial sibling through OCR.
-        if (_ReaderStage.values.any((stage) => _history[_pair(key, stage)] == 'check')) {
+        if (_stages(accepted[key]!).any((stage) => _history[_pair(key, stage)] == 'check')) {
           _scheduleKnown(key);
           continue;
         }
@@ -771,7 +788,7 @@ class _Work {
           await _serial(() => _save());
           if (_closed || _epochs[key] != epoch) continue;
         }
-        if (stage == _ReaderStage.greenSkill) {
+        if (stage == _stages(row).last) {
           _jobs.remove(key);
           _nextReader.remove(key);
           _explicit.remove(key);
@@ -974,7 +991,10 @@ class _Work {
     if (_closed || _inspecting || _working || _jobs.isNotEmpty) return;
     final keys = _rows.keys
         .where(
-          (key) => _isKnown(key) && !_rows[key]!.isInheritanceOnly && (selection == null || selection.contains(key)),
+          (key) =>
+              _isKnown(key) &&
+              _rows[key]!.metadata.recordType != RecordType.friendInheritance &&
+              (selection == null || selection.contains(key)),
         )
         .toList();
     if (_ready.length != 2 || !_journalReady || keys.isEmpty || capturePriority() != KrCapturePriority.idle) {
@@ -985,13 +1005,14 @@ class _Work {
     _error = null;
     _inspecting = true;
     _stop = false;
-    _remaining = keys.length * _ReaderStage.values.length;
+    _remaining = keys.fold(0, (count, key) => count + _stages(_rows[key]!).length);
     _summary = null;
     _emit();
     var failures = 0;
     try {
       for (final key in keys) {
-        for (final stage in _ReaderStage.values) {
+        if (_closed || _stop) return;
+        for (final stage in _stages(_rows[key]!)) {
           if (_closed || _stop) return;
           final row = _rows[key]!;
           final pair = _pair(key, stage);
