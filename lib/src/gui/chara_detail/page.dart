@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/chara_detail/storage.dart';
+import '/src/chara_detail/spec/reviewed_factors.dart';
 import '/src/gui/chara_detail/data_table_widget.dart';
 import '/src/gui/common.dart';
 
@@ -25,6 +26,7 @@ class _CharaDetailPageState extends ConsumerState<CharaDetailPage> with AutoRout
 
   void _refreshQuarantine() {
     ref.invalidate(charaDetailQuarantineCountProvider);
+    if (useReviewedFactors) ref.invalidate(reviewedFactorsLoader);
   }
 
   @override
