@@ -200,14 +200,17 @@ def publish_manifest(path, raw):
     require(not path.is_symlink() and path.read_bytes() == raw, "Manifest readback mismatch")
 
 
-def certify(plan, target, package, selected, runtime, reports):
+def certify(plan, target, package, selected, runtime, reports, *, publish=True):
     require(target.read_bytes() == package, "Package first with the same plan")
     manifest, result = project(plan, package, plan.get("training_reviews", {}), selected, runtime)
     result["ocr_diagnostic"] = pixel_metrics(manifest["fields"], manifest["reviews"], reports)
     raw = encode(manifest)
     digest = sha256(raw)
     path = target.with_name(f"handoff-manifest-{digest}.json")
-    publish_manifest(path, raw)
+    if publish:
+        publish_manifest(path, raw)
+    else:
+        require(not path.is_symlink() and path.read_bytes() == raw, "Missing or changed finalized manifest")
     return dict(stage="supplier_checked", manifest=str(path), manifest_sha256=digest, **result)
 
 

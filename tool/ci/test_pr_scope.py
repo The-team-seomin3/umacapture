@@ -322,7 +322,12 @@ class GitScopeTests(unittest.TestCase):
         routes("windows")
         self.write(test, "tests")
         routes("portable")
-        for path in (guide, reader, test):
+        entry = "tool/kr_capture_handoff/__main__.py"
+        self.write("README.md", "finalization instructions\n")
+        routes("windows")
+        self.write(entry, "CLI")
+        routes("portable")
+        for path in (guide, reader, test, entry, "README.md"):
             self.git("update-index", "--chmod=+x", path)
             self.git("commit", "-qm", "Executable mode")
             with patch.object(pr_scope, "git", lambda *args: subprocess.check_output(["git", *args], cwd=self.root)):
