@@ -98,6 +98,12 @@ valid. Either verified field can display independently. Both must resolve for a
 complete inheritance result. Reopening restores the report without a derived JSON
 record. Select a partial result to retry. Friend inheritance remains ineligible.
 
+The KR scenario picker and filter tooltip use the first Korean alias for each
+exact module title, even before any campaign has been read. Unmapped titles keep
+their module text. The selection still uses the original scenario IDs. A translated
+option does not verify a record. An unknown scenario stays visible with all
+options enabled and does not match a restricted selection.
+
 ### Standard campaign values
 
 In the Hall of Fame table, fans, scenario and training date can be verified independently.
@@ -425,7 +431,9 @@ These are CLI options; the Flutter settings and UI are unchanged.
 Under **전당 입성 관리 → 새 열 추가 → 인자**, add **녹색 백인자**.
 It starts with a zero star minimum so every otherwise eligible row remains
 visible. Use the subject control to include parents or count only the trainee.
-Raise the minimum to one to require a known match. Existing filters still apply
+Raise the minimum to one to require a known match. Switching to the combined
+star and count condition caps the per-holder minimum at three stars immediately,
+even if the previous star sum was higher. Existing filters still apply
 even when hidden. **초록 스킬** filters learned skills and can exclude
 inheritance-only rows. Remove that filter or use a separate preset to view both types.
 

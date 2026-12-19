@@ -200,7 +200,7 @@ class SimpleLabelColumnSpec extends ColumnSpec<int> with SimpleLabelColumnSpecMa
     if (labelKey == LabelKeys.raceStrategy && isKoreanFactorApp) {
       return [for (final index in labels.length.range()) strategyDisplayName(labels, index, korean: true)];
     }
-    return campaignScenarioOptions(ref, this, labels);
+    return campaignScenarioOptions(this, labels);
   }
 
   @override

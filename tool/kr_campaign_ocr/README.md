@@ -21,6 +21,9 @@ The producer does not use the capture date or stored training date for that
 field. Standard preserves the previous `trained_date` report and derivative
 behavior (the historical campaign reader used the same visible registration
 label); the explicit registration field is separate for management display.
+The InheritanceOnly layout accepts the exact visible `선택 시나리오` label
+as well as `육성 시나리오`; duplicate scenario labels, including one of
+each, remain unresolved. The Standard label interpretation is unchanged.
 A confirmed scenario ID of 0 is valid, including for InheritanceOnly. An
 unresolved scenario carries null, including when the native record's ID is 0.
 

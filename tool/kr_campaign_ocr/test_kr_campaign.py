@@ -99,6 +99,7 @@ class CampaignProducerRegistrationTest(unittest.TestCase):
         from contextlib import redirect_stdout
         import io
         import json
+        import sys
         from unittest.mock import patch
 
         before = {p: p.read_bytes() for p in [*self.capture.iterdir(), *self.module.iterdir(),
@@ -118,8 +119,11 @@ class CampaignProducerRegistrationTest(unittest.TestCase):
                 patch.object(self.campaign, "read_strategies", return_value=[None],
                              side_effect=None if standard else AssertionError("No inheritance strategy read")):
             stream = io.StringIO()
-            with redirect_stdout(stream):
-                code = self.campaign.run(self.args)
+            cli_args = [self.campaign.__file__]
+            for key, value in vars(self.args).items():
+                cli_args.extend(("--" + key.replace("_", "-"), str(value)))
+            with redirect_stdout(stream), patch.object(sys, "argv", cli_args):
+                code = self.campaign.main()
         self.assertIsNone(next(readings, None))
         report = json.loads((self.args.output / "campaign-review.json").read_text())
         self.assertEqual({p: p.read_bytes() for p in before}, before)
@@ -130,7 +134,7 @@ class CampaignProducerRegistrationTest(unittest.TestCase):
     def test_inheritance_island_and_registration_different_from_capture(self):
         self.prepare("InheritanceOnly", [10, 30, 50, 90])
         code, report, stdout = self.run_case([
-            "통산 성적", "획득 팬 수", "육성 시나리오", "등록일",
+            "통산 성적", "획득 팬 수", "선택 시나리오", "등록일",
             "무인도에 어서 오세요", "-DESIGN YOUR ISLAND-", "2026/11/30",
         ])
         self.assertEqual(code, 0)
@@ -138,6 +142,7 @@ class CampaignProducerRegistrationTest(unittest.TestCase):
         self.assertEqual(stdout, {"complete": True, "record_type": "InheritanceOnly"})
         self.assertEqual(set(report["fields"]), {"scenario", "registration_date"})
         self.assertEqual(report["fields"]["scenario"]["value"], self.island)
+        self.assertEqual(report["fields"]["scenario"]["evidence"][0]["text"], "선택 시나리오")
         self.assertEqual(report["fields"]["registration_date"]["value"], "2026/11/30")
         self.assertEqual(report["fields"]["registration_date"]["evidence"][0]["text"], "등록일")
         self.assertFalse((self.args.output / "record-kr-campaign.json").exists())
@@ -154,11 +159,36 @@ class CampaignProducerRegistrationTest(unittest.TestCase):
     def test_inheritance_conflicting_titles_and_invalid_registration(self):
         self.prepare("InheritanceOnly", [20, 62])
         code, report, _ = self.run_case([
-            "육성시나리오", "등록일", "Make a new track!!", "-DESIGN YOUR ISLAND-", "2026/02/30",
+            "선택시나리오", "등록일", "Make a new track!!", "-DESIGN YOUR ISLAND-", "2026/02/30",
         ])
         self.assertEqual(code, 2)
         self.assertTrue(all(v["status"] == "unresolved" for v in report["fields"].values()))
         self.assertFalse((self.args.output / "record-kr-campaign.json").exists())
+
+    def test_inheritance_selected_scenario_positive_zero(self):
+        self.prepare("InheritanceOnly", [20, 40])
+        code, report, _ = self.run_case(["선택 시나리오", "등록일", "Make a new track!!", "2026/11/30"])
+        self.assertEqual(code, 0)
+        self.assertEqual(report["fields"]["scenario"]["value"], 0)
+        self.assertEqual(report["fields"]["scenario"]["status"], "resolved")
+        self.assertEqual(report["fields"]["registration_date"]["value"], "2026/11/30")
+        self.assertFalse((self.args.output / "record-kr-campaign.json").exists())
+
+    def test_inheritance_mixed_scenario_labels_are_duplicate(self):
+        self.prepare("InheritanceOnly", [10, 30, 50])
+        code, report, _ = self.run_case(["육성 시나리오", "선택 시나리오", "등록일", "2026/11/30"])
+        self.assertEqual(code, 2)
+        self.assertEqual(report["fields"]["scenario"]["reason"], "duplicate_label")
+        self.assertIsNone(report["fields"]["scenario"]["value"])
+        self.assertEqual(report["fields"]["registration_date"]["value"], "2026/11/30")
+
+    def test_inheritance_missing_scenario_label_never_uses_native_zero(self):
+        self.prepare("InheritanceOnly", [20, 40])
+        code, report, _ = self.run_case(["선택", "등록일", "2026/11/30"])
+        self.assertEqual(code, 2)
+        self.assertEqual(report["fields"]["scenario"]["reason"], "missing_label")
+        self.assertIsNone(report["fields"]["scenario"]["value"])
+        self.assertEqual(report["fields"]["registration_date"]["value"], "2026/11/30")
 
     def test_standard_keeps_existing_result_and_exact_registration_read(self):
         import json
