@@ -240,6 +240,43 @@ does not negate a green icon. Older reports cannot supply discarded readings.
 Race strategy stores a class without raw OCR text, so its raw result is unavailable.
 Opening the preview and switching modes only displays existing evidence.
 
+### Reviewed factors in Hall of Fame management
+
+For an owned Standard or InheritanceOnly record, register a completed review
+against its current KR library. An agent can register the CLI result directly.
+Use the KR data root and the capture folder under its active or archive shelf.
+
+```powershell
+& $Python tool/kr_factor_ocr/register_reviewed_factors.py --root $KrRoot --capture $Capture --review $Review --output $RecordKr --receipt $Comparison
+```
+
+For a verified handoff package use `--package $Package --package-sha256 $Sha256`
+in place of the output and receipt arguments. To replace an existing registration,
+supply its current registration digest with `--replace-sha256`. A rejected replacement
+leaves the previous selection in effect. Keep the private registrations under
+`kr-results/reviewed-factors` with the library.
+
+Open **전당 입성 관리** or use **검수 인자 새로고침** after registration or an
+external input change. Wait for verification to finish before filtering or exporting.
+**검수** uses all three registered groups. **원본** uses the saved capture while
+checking, when registration is absent, or when the registration conflicts, cannot
+be read, or no longer matches the capture or module. Hover over the source for details.
+The counts cover the selected shelf before filtering. A review draft or a raw OCR
+preview alone supplies no reviewed groups.
+
+When the KR desktop app archives a capture, it keeps a digest receipt alongside
+the registrations. Both archive options still discard the original prediction
+and either remove images or resize them. The receipt links the original inputs
+to the remaining archive files so an existing selection survives and an agent
+can register a compatible completed review later. Keep this receipt with the
+library. If earlier archiving already discarded inputs without a receipt, or
+if a retained file changes, the grid falls back to **원본**. No lost pixels
+are recovered and no additional copy of the original images is kept.
+
+The factor columns, available choices, comparisons, scripts and grid CSV use
+the same selection. Statistics, ancestry matching, enhancement merge, learned
+skills, raw previews and original JSON/ZIP exports continue to use their existing inputs.
+
 ### Factor readings from the local workflow
 
 Use **한국어 OCR 실행** on an owned three-tab record in the active KR library.

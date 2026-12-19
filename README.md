@@ -18,6 +18,10 @@ The built-in game recognizer remains Japanese. The optional
 OCR, explicit pixel review and safe export after the ordinary three-tab capture.
 The [offline OCR and reviewed JSON export](tool/kr_factor_ocr/README.md) verifies
 factors. Copied non-factor values remain unverified.
+After [registering a completed KR review](tool/kr_factor_ocr/README.md#register-a-reviewed-factor-result-for-hall-of-fame-management),
+the KR Hall of Fame grid uses the reviewed factors for display, filtering,
+sorting, scripts and grid CSV. Records without a compatible registration
+show labeled native values. Registration preserves the original capture.
 The [private Python handoff](tool/kr_capture_handoff/README.md) resumes reviewed KR batches
 and packages representative evidence for Evaluator. It can additionally
 [check private KR load receipts](tool/kr_capture_handoff/README.md#representative-load-receipts)

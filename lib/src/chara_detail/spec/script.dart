@@ -17,10 +17,10 @@ import 'package:uuid/uuid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/reviewed_factors.dart';
 import '/src/chara_detail/spec/item_cell_text.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/spec/script_facade.dart';
-import '/src/chara_detail/storage.dart';
 import '/src/core/utils.dart';
 import '/src/gui/chara_detail/code_highlight_field.dart';
 import '/src/gui/chara_detail/column_spec_dialog.dart';
@@ -209,7 +209,7 @@ class _Enricher {
     };
   }
 
-  Map<String, dynamic> enrich(CharaDetailRecord record) {
+  Map<String, dynamic> enrich(CharaDetailRecord record, FactorSet factors) {
     final status = record.status;
     return {
       'id': record.id,
@@ -229,8 +229,8 @@ class _Enricher {
       },
       'aptitudes': _aptitudes(record.aptitudes),
       'skills': _skills(record.skills),
-      'factors': _factors(record.factors),
-      'factorGroups': _factorGroups(record.factors),
+      'factors': _factors(factors),
+      'factorGroups': _factorGroups(factors),
       'races': _races(record.races),
       'supportCards': _supportCards(record.supportCards),
       'scenario': {
@@ -288,7 +288,7 @@ class _RecordNotes {
 }
 
 final _recordIndexProvider = Provider<Map<String, CharaDetailRecord>>((ref) {
-  return {for (final r in ref.watch(charaDetailRecordStorageProvider)) r.id: r};
+  return {for (final r in ref.watch(managementRecordsProvider)) r.id: r};
 });
 
 /// The enriched plain Map for one record, cached and shared across script
@@ -297,7 +297,7 @@ final _recordIndexProvider = Provider<Map<String, CharaDetailRecord>>((ref) {
 final enrichedRecordProvider = Provider.family<Map<String, dynamic>, String>((ref, recordId) {
   final record = ref.watch(_recordIndexProvider)[recordId];
   if (record == null) return const <String, dynamic>{};
-  return ref.watch(_enricherProvider).enrich(record);
+  return ref.watch(_enricherProvider).enrich(record, ref.watch(managementFactorsProvider).forRecord(record));
 });
 
 // --- Compilation ------------------------------------------------------------
@@ -584,6 +584,7 @@ class ScriptColumnSpec extends ColumnSpec<ScriptCellResult> with ScriptColumnSpe
     // The module data every record is enriched with, watched once for the column: the per-record maps below are
     // read, so without this a module install would leave a hidden script filter's rows as they were.
     ref.watch(_enricherProvider);
+    ref.watch(managementFactorsProvider);
     // Production has no hard per-call timeout: dart_eval exposes no instruction
     // hook, so a single runaway record cannot be interrupted here. The save-time
     // check runs the whole record set under [_previewExecutionBudget], which is what
@@ -1337,7 +1338,7 @@ class _ScriptColumnSelectorState extends ConsumerState<ScriptColumnSelector> {
     // the grid.
     final notes = _RecordNotes(ref.base.readOnly);
     final records = ref
-        .read(charaDetailRecordStorageProvider)
+        .read(managementRecordsProvider)
         .map((r) => notes.attach(r.id, ref.read(enrichedRecordProvider(r.id))))
         .toList();
     final result = await runScriptPreview(source, records, tables: ref.read(scriptCodeTablesProvider));
@@ -1429,7 +1430,7 @@ class _ScriptColumnSelectorState extends ConsumerState<ScriptColumnSelector> {
             if (_result != null)
               _PreviewPanel(
                 result: _result!,
-                recordCount: ref.read(charaDetailRecordStorageProvider).length,
+                recordCount: ref.read(managementRecordsProvider).length,
                 title: title,
                 refBase: ref.base,
               ),

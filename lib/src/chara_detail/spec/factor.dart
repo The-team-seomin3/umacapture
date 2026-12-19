@@ -424,6 +424,7 @@ mixin FactorItemsColumnSpec on ItemColumnSpec<FactorSet> {
       return [];
     }
     final ids = query.isNotEmpty ? query : factorSet.uniqueIds;
+    if (ids.isEmpty) return [];
     return QueriedFactor.extract(ids, factorSet, traineeOnly).where((e) => !e.isEmpty).toList();
   }
 
