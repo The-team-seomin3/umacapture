@@ -35,6 +35,7 @@ class ParserMapper extends ClassMapperBase<Parser> {
       FactorSetParserMapper.ensureInitialized();
       FansParserMapper.ensureInitialized();
       TrainedDateParserMapper.ensureInitialized();
+      RegistrationDateParserMapper.ensureInitialized();
       CapturedDateParserMapper.ensureInitialized();
       RaceWinningCountParserMapper.ensureInitialized();
       RecordTypeParserMapper.ensureInitialized();
@@ -1333,6 +1334,65 @@ mixin TrainedDateParserMappable {
   Map<String, dynamic> toMap() {
     return TrainedDateParserMapper.ensureInitialized()
         .encodeMap<TrainedDateParser>(this as TrainedDateParser);
+  }
+}
+
+class RegistrationDateParserMapper
+    extends SubClassMapperBase<RegistrationDateParser> {
+  RegistrationDateParserMapper._();
+
+  static RegistrationDateParserMapper? _instance;
+  static RegistrationDateParserMapper ensureInitialized() {
+    if (_instance == null) {
+      MapperContainer.globals.use(_instance = RegistrationDateParserMapper._());
+      ParserMapper.ensureInitialized().addSubMapper(_instance!);
+    }
+    return _instance!;
+  }
+
+  @override
+  final String id = 'RegistrationDateParser';
+
+  @override
+  final MappableFields<RegistrationDateParser> fields = const {};
+
+  @override
+  final String discriminatorKey = 'type';
+  @override
+  final dynamic discriminatorValue = 'RegistrationDateParser';
+  @override
+  late final ClassMapperBase superMapper = ParserMapper.ensureInitialized();
+
+  @override
+  DecodingContext inherit(DecodingContext context) {
+    return context.inherit(args: () => []);
+  }
+
+  static RegistrationDateParser _instantiate(DecodingData data) {
+    return RegistrationDateParser();
+  }
+
+  @override
+  final Function instantiate = _instantiate;
+
+  static RegistrationDateParser fromMap(Map<String, dynamic> map) {
+    return ensureInitialized().decodeMap<RegistrationDateParser>(map);
+  }
+
+  static RegistrationDateParser fromJson(String json) {
+    return ensureInitialized().decodeJson<RegistrationDateParser>(json);
+  }
+}
+
+mixin RegistrationDateParserMappable {
+  String toJson() {
+    return RegistrationDateParserMapper.ensureInitialized()
+        .encodeJson<RegistrationDateParser>(this as RegistrationDateParser);
+  }
+
+  Map<String, dynamic> toMap() {
+    return RegistrationDateParserMapper.ensureInitialized()
+        .encodeMap<RegistrationDateParser>(this as RegistrationDateParser);
   }
 }
 

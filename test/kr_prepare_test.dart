@@ -528,7 +528,41 @@ void main() {
     expect(alternate.readAsStringSync(), 'alias input');
   }, skip: Platform.isWindows);
 
-  test('unconfirmed, cancelled, and inheritance-only captures are blocked', () async {
+  test('confirmed owned inheritance prepares only campaign and reuses complete and partial reports', () async {
+    record('a', type: 'InheritanceOnly');
+    record('b', shelf: archiveShelf, type: 'InheritanceOnly');
+    transport.completeCampaignIds.add('a');
+    final before = originals();
+    final plan = await run();
+    expect(plan.exit, 0, reason: plan.error);
+    expect(plan.data['pairs'], hasLength(2));
+    expect(plan.data['counts']['campaign']['missing'], 2);
+    expect(pointers(), isEmpty);
+    final applied = await run(digest: digest(plan.data));
+    expect(applied.exit, 0, reason: applied.error);
+    expect(transport.calls, ['a/campaign', 'b/campaign']);
+    expect(pointers(), hasLength(2));
+    final runtime = KrCorrectionRuntimes(paths, config, transport: transport).campaign();
+    final complete = await runtime.cached('a', paths.capturePath(activeShelf, 'a'));
+    expect(complete!.complete, isTrue);
+    expect(complete.registrationDate, DateTime(2026, 11, 26));
+    expect(complete.scenarioSid, 0);
+    expect(complete.trainedDate, isNull);
+    expect(complete.g1Wins, isNull);
+    final partial = await runtime.cached('b', paths.capturePath(archiveShelf, 'b'));
+    expect(partial!.complete, isFalse);
+    expect(partial.scenarioSid, 0);
+    expect(partial.registrationDate, isNull);
+    expect(correctionFiles().keys.where((path) => path.endsWith('record-kr-campaign.json')), isEmpty);
+    final repeat = await run();
+    expect(repeat.data['counts']['campaign']['reusable_complete'], 1);
+    expect(repeat.data['counts']['campaign']['reusable_partial'], 1);
+    expect((await run(digest: digest(repeat.data))).exit, 0);
+    expect(transport.calls, hasLength(2));
+    expect(originals(), before);
+  });
+
+  test('unconfirmed, cancelled, and friend inheritance captures are blocked', () async {
     record('c', type: 'FriendInheritance');
     journal(known: {'a': 'wrong date', 'b': '2026/12/01', 'c': '2026/12/01'}, cancelled: {'b'});
     final plan = await run();

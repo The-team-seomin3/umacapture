@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
+import 'green_factor_catalog_io.dart' if (dart.library.js_interop) 'green_factor_catalog_web.dart';
+import '/src/chara_detail/spec/loader.dart';
+import '/src/chara_detail/spec/spec_tree.dart';
 import '/src/chara_detail/storage.dart';
 import '/src/core/app_variant.dart';
 import '/src/core/providers.dart';
@@ -110,6 +113,11 @@ class FactorReviewStatus extends ConsumerWidget {
     if (ref.watch(selectionModeProvider) != null) return const SizedBox.shrink();
     final records = ref.watch(displayedRecordsProvider);
     if (records.isEmpty) return const SizedBox.shrink();
+    final hasSkillFilter =
+        records.any((r) => r.isInheritanceOnly) &&
+        flattenForest(
+          ref.watch(currentColumnSpecsLoaderProvider).asData?.value ?? const [],
+        ).any((spec) => spec.builderId == 'skill_status_up');
     final factors = ref.watch(managementFactorsProvider);
     final reviewed = records.where((r) => factors.source(r) == FactorSource.reviewed).length;
     final conflict = records.where((r) => factors.source(r) == FactorSource.conflict).length;
@@ -123,12 +131,16 @@ class FactorReviewStatus extends ConsumerWidget {
               '원본 ${records.length - reviewed}건',
               if (conflict > 0) '충돌 $conflict건',
               if (invalid > 0) '확인 필요 $invalid건',
+              if (hasSkillFilter) '초록 스킬 조건으로 계승 전용 기록이 제외될 수 있습니다. 인자는 녹색 백인자 열에서 확인하세요.',
             ].join(' · '),
           ),
         ),
         IconButton(
           tooltip: '검수 인자 새로고침',
-          onPressed: () => ref.invalidate(reviewedFactorsLoader),
+          onPressed: () {
+            ref.invalidate(greenSkillIconsProvider);
+            ref.invalidate(reviewedFactorsLoader);
+          },
           icon: const Icon(Icons.refresh),
         ),
       ],

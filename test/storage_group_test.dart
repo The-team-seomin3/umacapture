@@ -116,6 +116,7 @@ const readOnlyPathExemptions = {
   (file: 'kr_factor_preview_io.dart', base: 'diagnostics', segment: 'crops'),
   (file: 'kr_root_selection_io.dart', base: 'documentsDirectory', segment: 'umacapture'),
   (file: 'kr_root_selection_io.dart', base: 'supportDirectory', segment: 'umacapture'),
+  (file: 'green_factor_catalog_io.dart', base: 'paths', segment: 'tool'),
   (file: 'campaign_queue_io.dart', base: 'paths', segment: 'tool'),
   (file: 'kr_correction_paths.dart', base: 'executableDirectory', segment: 'tool'),
   (file: 'kr_prepare_io.dart', base: 'entry', segment: 'record.json'),

@@ -12,6 +12,7 @@ import 'package:trina_grid/trina_grid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/green_factor.dart';
 import '/src/chara_detail/spec/reviewed_factors.dart';
 import '/src/chara_detail/spec/script.dart';
 import '/src/chara_detail/spec/campaign_column.dart';
@@ -1103,7 +1104,8 @@ Grid _buildGrid(
   final parsedById = <String, List>{};
   for (final spec in displaySpecs) {
     if (!spec.acceptsChildren) {
-      parsedById[spec.id] = factorValues != null && spec is ColumnSpec<FactorSet>
+      parsedById[spec.id] =
+          factorValues != null && spec is ColumnSpec<FactorSet> && spec.builderId != greenFactorBuilderId
           ? factorValues
           : spec.parse(ref, recordList);
     }
@@ -1149,7 +1151,9 @@ Grid _buildGrid(
       final render = column.renderer!;
       column.renderer = (context) {
         final record = context.row.getUserData<CharaDetailRecord>()!;
-        return FactorSourceLabel(source: reviews.source(record), child: render(context));
+        final source = reviews.source(record);
+        if (spec.builderId == greenFactorBuilderId && source != FactorSource.reviewed) return render(context);
+        return FactorSourceLabel(source: source, child: render(context));
       };
     }
     return column;
@@ -1202,7 +1206,10 @@ Grid _buildGrid(
     final record = recordList[rowIndex];
     if (reviews != null && spec is ColumnSpec<FactorSet>) {
       final data = native.getUserData<ItemCellData>()!;
-      native.setUserData(data.withSource(reviews.source(record).name));
+      final source = reviews.source(record);
+      if (spec.builderId != greenFactorBuilderId || source == FactorSource.reviewed) {
+        native.setUserData(data.withSource(source.name));
+      }
     }
     return greenColumns[spec.id]?.cell(record, native) ?? campaignColumns[spec.id]?.cell(record, native) ?? native;
   }

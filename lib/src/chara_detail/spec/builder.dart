@@ -1,8 +1,10 @@
 import 'package:collection/collection.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/green_factor.dart';
 import '/src/chara_detail/spec/chara_rank.dart';
 import '/src/chara_detail/spec/character.dart';
 import '/src/chara_detail/spec/datetime.dart';
@@ -205,7 +207,9 @@ final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
       // display group is editable (selection + mode hidden).
       hiddenElements: {SkillDialogElements.selection, SkillDialogElements.mode},
       builderId: "skill_status_up",
-      presetDescription: "$tr_columns.skill.shortcuts.status_up.description".tr(),
+      presetDescription: isKoreanFactorApp
+          ? '습득한 초록 스킬로 필터링합니다. 계승 전용 기록에는 습득 스킬이 없습니다. 인자는 녹색 백인자 열을 사용하세요.'
+          : "$tr_columns.skill.shortcuts.status_up.description".tr(),
     ),
     FilteredSkillColumnBuilder(
       title: "$tr_columns.skill.shortcuts.consolidation.title".tr(),
@@ -228,6 +232,17 @@ final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
       category: ColumnCategory.factor,
       parser: FactorSetParser(),
     ),
+    if (isKoreanFactorApp)
+      FilteredFactorColumnBuilder(
+        title: '녹색 백인자',
+        category: ColumnCategory.factor,
+        parser: FactorSetParser(),
+        isFilterColumn: false,
+        builderId: greenFactorBuilderId,
+        initialIds: const {},
+        initialStar: 0,
+        presetDescription: '검수한 인자 중 한국판 녹색 스킬에 연결된 백인자입니다. 초록 스킬 필터는 별도로 적용됩니다.',
+      ),
     FactorDifferenceColumnBuilder(
       title: "$tr_columns.factor.difference.title".tr(),
       category: ColumnCategory.factor,
@@ -354,6 +369,8 @@ final columnBuilderProvider = Provider<List<ColumnBuilder>>((ref) {
       category: ColumnCategory.campaign,
       parser: TrainedDateParser(),
     ),
+    if (isKoreanFactorApp && !kIsWeb)
+      DateTimeColumnBuilder(title: '등록일', category: ColumnCategory.campaign, parser: RegistrationDateParser()),
     SimpleLabelColumnBuilder(
       title: "$tr_columns.record_type.title".tr(),
       category: ColumnCategory.metadata,

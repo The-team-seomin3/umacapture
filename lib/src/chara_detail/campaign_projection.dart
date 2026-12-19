@@ -8,6 +8,7 @@ class CampaignProjection {
   final int? scenarioSid;
   final String? scenarioLabel;
   final DateTime? trainedDate;
+  final DateTime? registrationDate;
   final int? g1Wins;
   final KrRawEvidence? raw;
 
@@ -22,24 +23,27 @@ class CampaignProjection {
       scenarioSid = null,
       scenarioLabel = null,
       trainedDate = null,
+      registrationDate = null,
       g1Wins = null,
       raw = null,
       strategy = null,
       _g1WinningTitles = const [],
       _g1Sids = const {};
 
-  CampaignProjection._(
-    this.complete,
+  CampaignProjection._({
+    required this.complete,
+    required this.scenarioSid,
+    required this.scenarioLabel,
+    required this.registrationDate,
     this.fans,
-    this.scenarioSid,
-    this.scenarioLabel,
     this.trainedDate,
     this.g1Wins,
     this.strategy,
-    this._g1WinningTitles,
-    this._g1Sids,
+    List<int?> winningTitles = const [],
+    Set<int> g1Sids = const {},
     this.raw,
-  );
+  }) : _g1WinningTitles = List.unmodifiable(winningTitles),
+       _g1Sids = Set.unmodifiable(g1Sids);
 
   /// The caller verifies file identity/digests and passes references from those same inputs.
   factory CampaignProjection.fromReport(
@@ -50,12 +54,17 @@ class CampaignProjection {
     required List<String> scenarioLabels,
     required Map<String, dynamic> scenarioAliases,
     String? rawImageDigest,
+    bool inheritanceOnly = false,
   }) {
     if (report['schema_version'] is! int ||
         report['schema_version'] != 1 ||
         report['complete'] is! bool ||
         report['fields'] is! Map ||
-        report['races'] is! List) {
+        (inheritanceOnly
+            ? report['record_type'] != 'InheritanceOnly' ||
+                  report.containsKey('races') ||
+                  report.containsKey('derived_sha256')
+            : report['races'] is! List || report['record_type'] == 'InheritanceOnly')) {
       throw const FormatException('Invalid campaign report header');
     }
     final fields = report['fields'] as Map;
@@ -68,25 +77,46 @@ class CampaignProjection {
       throw FormatException('Invalid campaign field: $name');
     }
 
-    final fans = field('fans');
-    final scenario = field('scenario');
-    if (fans != null && (fans is! int || fans < 0) ||
-        scenario != null && (scenario is! int || scenario < 0 || scenario >= scenarioLabels.length)) {
-      throw const FormatException('Invalid campaign fans or scenario');
-    }
-    final date = field('trained_date');
-    DateTime? trainedDate;
-    if (date != null) {
+    DateTime? calendarDay(String name) {
+      final date = field(name);
+      if (date == null) return null;
       final match = date is String ? RegExp(r'^(\d{4})/(\d{2})/(\d{2})$').firstMatch(date) : null;
-      if (match == null) throw const FormatException('Invalid campaign date');
+      if (match == null) throw FormatException('Invalid campaign date: $name');
       final year = int.parse(match[1]!);
       final month = int.parse(match[2]!);
       final day = int.parse(match[3]!);
-      trainedDate = DateTime(year, month, day);
-      if (trainedDate.year != year || trainedDate.month != month || trainedDate.day != day) {
-        throw const FormatException('Invalid campaign calendar day');
+      final parsed = DateTime(year, month, day);
+      if (year == 0 || parsed.year != year || parsed.month != month || parsed.day != day) {
+        throw FormatException('Invalid campaign calendar day: $name');
       }
+      return parsed;
     }
+
+    final scenario = field('scenario');
+    if (scenario != null && (scenario is! int || scenario < 0 || scenario >= scenarioLabels.length)) {
+      throw const FormatException('Invalid campaign scenario');
+    }
+    final canonical = scenario == null ? null : scenarioLabels[scenario as int];
+    final names = scenarioAliases[canonical];
+    final label = names is List && names.isNotEmpty && names.first is String ? names.first as String : canonical;
+    final registrationDate = inheritanceOnly || fields.containsKey('registration_date')
+        ? calendarDay('registration_date')
+        : null;
+    if (inheritanceOnly) {
+      final complete = scenario != null && registrationDate != null;
+      if (report['complete'] != complete || fields.length != 2) {
+        throw const FormatException('Invalid inheritance campaign coverage');
+      }
+      return CampaignProjection._(
+        complete: complete,
+        scenarioSid: scenario as int?,
+        scenarioLabel: label,
+        registrationDate: registrationDate,
+      );
+    }
+    final fans = field('fans');
+    if (fans != null && (fans is! int || fans < 0)) throw const FormatException('Invalid campaign fans');
+    final trainedDate = calendarDay('trained_date');
     final races = report['races'] as List;
     if (races.length != nativePlacings.length) throw const FormatException('Campaign race length mismatch');
     var unknownWinningGrades = 0;
@@ -153,20 +183,18 @@ class CampaignProjection {
         report['complete'] != complete) {
       throw const FormatException('Inconsistent campaign coverage or totals');
     }
-    final canonical = scenario == null ? null : scenarioLabels[scenario as int];
-    final names = scenarioAliases[canonical];
-    final label = names is List && names.isNotEmpty && names.first is String ? names.first as String : canonical;
     return CampaignProjection._(
-      complete,
-      fans as int?,
-      scenario as int?,
-      label,
-      trainedDate,
-      g1Wins,
-      covered ? firstStrategy : null,
-      List.unmodifiable(winningTitles),
-      Set.unmodifiable(g1Sids),
-      rawImageDigest == null ? null : krCampaignEvidence(report, rawImageDigest),
+      complete: complete,
+      fans: fans as int?,
+      scenarioSid: scenario as int?,
+      scenarioLabel: label,
+      trainedDate: trainedDate,
+      registrationDate: registrationDate,
+      g1Wins: g1Wins,
+      strategy: covered ? firstStrategy : null,
+      winningTitles: winningTitles,
+      g1Sids: g1Sids,
+      raw: rawImageDigest == null ? null : krCampaignEvidence(report, rawImageDigest),
     );
   }
 

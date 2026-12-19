@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
+import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
+import 'package:umacapture/src/chara_detail/spec/builder.dart';
+import 'support/localization.dart';
 import 'package:umacapture/src/chara_detail/spec/base.dart';
 import 'package:umacapture/src/chara_detail/spec/campaign_column.dart';
 import 'package:umacapture/src/chara_detail/spec/datetime.dart';
@@ -83,6 +86,97 @@ Grid _grid(CampaignProjection projection, List<ColumnSpec> specs) {
 
 void main() {
   setUpAll(initializeMappers);
+  test('registration column follows its own label, shelf filters and saved predicate', () {
+    loadAppTranslations();
+    CampaignProjection inheritance(int? sid, String? date) => CampaignProjection.fromReport(
+      {
+        'schema_version': 1,
+        'record_type': 'InheritanceOnly',
+        'complete': sid != null && date != null,
+        'fields': {'scenario': _field(sid), 'registration_date': _field(date)},
+      },
+      inheritanceOnly: true,
+      nativePlacings: [],
+      titleGids: {},
+      g1Sids: {},
+      scenarioLabels: labels,
+      scenarioAliases: {
+        'Native': ['뉴 트랙'],
+        'Island': ['무인도'],
+      },
+    );
+    expect(() => inheritance(0, '2026/02/29'), throwsFormatException);
+    final standard = _report([]);
+    standard['fields']['registration_date'] = _field('2026/07/01');
+    final projections = {
+      'standard': _decode(standard),
+      'zero': inheritance(0, '2026/02/28'),
+      'missing': inheritance(1, null),
+      'unknown': inheritance(null, '2026/03/02'),
+      'legacy': _decode(_report([])),
+    };
+    final records = [
+      for (final id in [...projections.keys, 'unconfirmed'])
+        makeRecord(
+          id: id,
+          card: 1,
+          recordType: ['standard', 'legacy'].contains(id) ? RecordType.standard : RecordType.inheritanceOnly,
+        ),
+    ];
+    List<ColumnSpec> selected = [];
+    final container = ProviderContainer.test(
+      overrides: [
+        displayedRecordsProvider.overrideWithValue(records),
+        currentColumnSpecsProvider.overrideWith((ref) => selected),
+        labelMapProvider.overrideWithValue({LabelKeys.campaignScenario: labels, LabelKeys.raceStrategy: <String>[]}),
+        campaignProjectionsProvider.overrideWithValue(projections),
+        factorInfoProvider.overrideWithValue([]),
+        charaDetailRecordRatingStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+        charaDetailRecordMemoStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+      ],
+    );
+    container.read(pinnedRecordIdsProvider.notifier).set({});
+    final options = container.read(columnBuilderProvider).where((item) => item.title == '등록일');
+    expect(options.length, isKoreanFactorApp ? 1 : 0);
+    if (!isKoreanFactorApp) return;
+    final ref = container.read(containerRefProvider);
+    final date = options.single.build(ref) as DateTimeColumnSpec;
+    final scenario = campaignTestSpecs()[1] as SimpleLabelColumnSpec;
+    Grid grid(List<ColumnSpec> columns) {
+      selected = columns;
+      container.invalidate(currentColumnSpecsProvider);
+      return container.read(currentGridProvider);
+    }
+
+    final rows = {
+      for (final row in grid([scenario, date]).rows) row.getUserData<CharaDetailRecord>()!.id: row.cells,
+    };
+    expect(rows.length, 6);
+    expect(rows['zero']!['scenario']!.value, '뉴 트랙');
+    expect(rows['missing']!['scenario']!.value, '무인도');
+    for (final id in ['unconfirmed', 'unknown']) {
+      expect(rows[id]!['scenario']!.getUserData<CampaignGridCellData>()!.display, '미확인');
+    }
+    for (final id in ['legacy', 'unconfirmed', 'missing']) {
+      final cell = rows[id]![date.id]!;
+      expect(cell.value, '');
+      expect(cell.getUserData<CampaignGridCellData>()!.csv, '');
+    }
+    expect(rows['standard']![date.id]!.value, '2026-07-01');
+    expect(rows['zero']![date.id]!.value, '2026-02-28');
+    expect(rows['unknown']![date.id]!.value, '2026-03-02');
+    expect(campaignFilterValues(ref, date)..sort(), [
+      DateTime(2026, 2, 28),
+      DateTime(2026, 3, 2),
+      DateTime(2026, 7, 1),
+    ]);
+    final filter = date.copyWith(predicate: IsInRangeDateTimePredicate(max: DateTime(2026, 3, 2)));
+    final saved = ColumnSpecMapper.fromMap(filter.toMap());
+    expect(grid([saved]).rows.map((r) => r.getUserData<CharaDetailRecord>()!.id), unorderedEquals(['zero', 'unknown']));
+    final onlyZero = scenario.copyWith(predicate: SimpleLabelPredicate(rejects: {1}));
+    expect(grid([onlyZero]).rows.single.getUserData<CharaDetailRecord>()!.id, 'zero');
+  });
+
   test('only a covered first strategy counts, independently of title resolution', () {
     final later = _row('G3')..['strategy'] = 3;
     final first = _row('G1', 1)..['strategy'] = 0;

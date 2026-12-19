@@ -154,6 +154,14 @@ class TrainedDateParser extends Parser<DateTime> with TrainedDateParserMappable 
   }
 }
 
+/// Registration exists only in the bound KR report. The typed grid needs
+/// a placeholder while CampaignGridColumn supplies the nullable effective value.
+@MappableClass(discriminatorValue: 'RegistrationDateParser')
+class RegistrationDateParser extends Parser<DateTime> with RegistrationDateParserMappable {
+  @override
+  DateTime parse(CharaDetailRecord record) => DateTime(0);
+}
+
 @MappableClass(discriminatorValue: 'CapturedDateParser')
 class CapturedDateParser extends Parser<DateTime> with CapturedDateParserMappable {
   @override

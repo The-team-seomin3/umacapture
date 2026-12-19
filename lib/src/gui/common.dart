@@ -327,12 +327,11 @@ class _IntStepperFieldState extends State<IntStepperField> {
 
   void _commit() {
     final parsed = int.tryParse(_controller.text);
-    if (parsed != null) {
-      _emit(parsed);
-    }
-    // Snap the field back to a valid number for invalid, empty, or out-of-range
-    // input.
-    _controller.text = "$_clampedValue";
+    // Enter can also cause focus loss before the parent rebuilds. Keep the
+    // submitted value so the blur callback cannot restore the old widget value.
+    final value = parsed == null ? _clampedValue : Math.clamp(widget.min, parsed, widget.max);
+    if (parsed != null) widget.onChanged(value);
+    _controller.text = "$value";
   }
 
   @override

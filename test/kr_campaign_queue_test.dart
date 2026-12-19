@@ -458,6 +458,56 @@ void main() {
     return (locations, settings, transport, runtimes);
   }
 
+  test(
+    'owned inheritance live and archive admission, inspection and restore skip both skill readers',
+    () async {
+      final (locations, settings, transport, runtimes) = realReaders();
+      void capture(String id, int card, {bool archive = false}) {
+        write(id, card, type: RecordType.inheritanceOnly, archived: archive);
+        final directory = locations.capturePath(archive ? archiveShelf : activeShelf, id);
+        for (final name in ['prediction.json', 'campaign.json', 'campaign.png']) {
+          put(p.join(directory, name), 'fixture');
+        }
+      }
+
+      capture('older', 10, archive: true);
+      final store = await boot(runtimes: runtimes);
+      await store.queue.configure(settings);
+      await store.queue.inventory();
+      const older = 'archive/older';
+      const live = 'active/child';
+      expect(store.state.entries[older]!.eligible, isTrue);
+      await store.queue.enqueue([older], confirmKorean: false);
+      expect(transport.calls, isEmpty);
+      capture('child', 20);
+      store.finish('child');
+      await waitFor(() => store.state.entries[live]?.status == 'current' && !store.state.busy, 'live inheritance');
+      expect(store.state.entries[live]!.projection!.registrationDate, DateTime(2026, 11, 26));
+      expect(store.state.entries[live]!.canProcess, isFalse);
+      await store.queue.enqueue([older], confirmKorean: true);
+      await waitFor(() => store.state.entries[older]?.status == 'partial' && !store.state.busy, 'archive inheritance');
+      expect(transport.calls, ['child/campaign', 'older/campaign']);
+      for (final key in [live, older]) {
+        expect(store.state.entries[key]!.numeric.status, 'notApplicable');
+        expect(store.state.entries[key]!.greenSkill.status, 'notApplicable');
+      }
+      await store.queue.inspect();
+      expect(store.state.lastFullCheck, isNotNull);
+      expect(store.state.remaining, 0);
+      stores.remove(store);
+      store.dispose();
+      final next = await boot(runtimes: runtimes);
+      await waitFor(() => next.state.verifiedResultCount == 2 && !next.state.busy, 'reopened inheritance');
+      expect(next.state.entries[older]!.projection!.registrationDate, isNull);
+      expect(transport.calls, ['child/campaign', 'older/campaign']);
+      transport.completeCampaignIds.add('older');
+      await next.queue.enqueue([older], confirmKorean: false);
+      await waitFor(() => next.state.entries[older]?.status == 'current' && !next.state.busy, 'explicit retry');
+      expect(transport.calls, ['child/campaign', 'older/campaign', 'older/campaign']);
+    },
+    skip: !isKoreanFactorApp,
+  );
+
   for (final scenario in ['proof-only upgrade', 'missing campaign', 'damaged campaign', 'malformed pointer']) {
     test('startup restores partial siblings without extra OCR: $scenario', () async {
       final (locations, settings, transport, runtimes) = realReaders();
@@ -1077,7 +1127,7 @@ void main() {
   }, skip: isKoreanFactorApp);
 
   test(
-    'automatic live admission and retained replay exclude failed, duplicate, imported and inheritance captures',
+    'automatic live admission and retained replay exclude failed, duplicate, imported and friend inheritance captures',
     () async {
       write('stored', 1);
       final store = await boot(

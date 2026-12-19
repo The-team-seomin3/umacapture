@@ -58,6 +58,15 @@ def make_result(record, fields, races):
     return report, derived
 
 
+def inheritance_result(fields):
+    """Field-only result. No race, fans or derivative claims apply to this layout."""
+    return {
+        "schema_version": 1, "record_type": "InheritanceOnly",
+        "complete": all(fields[key]["status"] == "resolved" for key in ("scenario", "registration_date")),
+        "fields": fields,
+    }
+
+
 def run(args):
     import cv2
     import numpy as np
@@ -81,12 +90,12 @@ def run(args):
     version = read_json(paths["version_info.json"])
     if any(record["metadata"][key] != version[key] for key in ("region", "recognizer_version")):
         raise ValueError("Module and native record version do not agree")
-    if record["metadata"].get("record_type") == "InheritanceOnly":
-        raise ValueError("Campaign recognition requires a full capture")
+    inheritance_only = record["metadata"].get("record_type") == "InheritanceOnly"
     predictions = read_json(paths["prediction.json"])["campaign_tab"]
-    native_titles = [r["prediction"]["label"] for r in predictions if r["model"] == "race_title"]
-    if native_titles != [r["title"] for r in record["races"]]:
-        raise ValueError("Race title history does not correspond to the native record")
+    if not inheritance_only:
+        native_titles = [r["prediction"]["label"] for r in predictions if r["model"] == "race_title"]
+        if native_titles != [r["title"] for r in record["races"]]:
+            raise ValueError("Race title history does not correspond to the native record")
     image = cv2.imdecode(np.frombuffer(paths["campaign.png"].read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("Cannot decode campaign image")
@@ -100,14 +109,18 @@ def run(args):
         return korean_ocr.recognize(crops, paths["model"])
 
     fields = read_fields(
-        image, predictions, read_json(paths["config"]), ocr, read_json(paths["labels.json"])["scenario.name"]
+        image, predictions, read_json(paths["config"]), ocr, read_json(paths["labels.json"])["scenario.name"],
+        inheritance_only=inheritance_only,
     )
-    race_info = read_json(paths["race_title_info.json"])
-    races = read_races(image, predictions, race_info, paths["master"], ocr)
-    strategies = read_strategies(image, predictions, record["races"])
-    for row, strategy in zip(races, strategies, strict=True):
-        row["strategy"] = strategy
-    report, derived = make_result(record, fields, races)
+    if inheritance_only:
+        report, derived = inheritance_result(fields), None
+    else:
+        race_info = read_json(paths["race_title_info.json"])
+        races = read_races(image, predictions, race_info, paths["master"], ocr)
+        strategies = read_strategies(image, predictions, record["races"])
+        for row, strategy in zip(races, strategies, strict=True):
+            row["strategy"] = strategy
+        report, derived = make_result(record, fields, races)
     report["inputs_sha256"] = before
     if derived is not None:
         eligible = {item["sid"] for item in race_info if "grade_g1" in item["tags"]}
@@ -121,6 +134,9 @@ def run(args):
         write_new(target / "record-kr-campaign.json", derived)
         report["derived_sha256"] = korean_ocr.digest(target / "record-kr-campaign.json")
     write_new(target / "campaign-review.json", report)
+    if inheritance_only:
+        print(json.dumps({"complete": report["complete"], "record_type": "InheritanceOnly"}))
+        return 0 if report["complete"] else 2
     print(json.dumps({"complete": report["complete"], "races": len(races), "g1_wins": report["g1_wins"]}))
     return 0 if derived is not None else 2
 
