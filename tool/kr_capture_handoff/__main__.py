@@ -183,11 +183,20 @@ def events(directory, digest):
     return current
 
 
-def status(directory, args, delivery=None):
+def ledger_snapshot(directory):
     target = directory / "handoff.zip"
     app.no_links(target)
     digest = sha256(pinned(target))
     stage = events(directory, digest)
+    upload = (directory / "upload_pending.json").read_bytes() if stage != "packaged" else None
+    return digest, stage, upload
+
+
+def status(directory, args, delivery=None, *, snapshot=None):
+    target = directory / "handoff.zip"
+    current = ledger_snapshot(directory)
+    require(snapshot is None or current == snapshot, "Ledger changed, reload")
+    digest, stage, _ = current
     if args.command == "record":
         require(args.sha256 == digest and nonempty(args.evidence), "Need matching ZIP hash and evidence")
         require(STAGES.index(args.stage) == STAGES.index(stage) + 1, "Unexpected milestone")
@@ -204,6 +213,7 @@ def status(directory, args, delivery=None):
         staged = Path(stream.name)
         require(staged.read_bytes() == event, "Incomplete event")
         destination = directory / (stage + ".json")
+        require(ledger_snapshot(directory) == current, "Ledger changed, reload")
         if os.name == "nt":
             # Windows rename fails when the destination exists. POSIX rename overwrites.
             staged.rename(destination)
@@ -257,13 +267,11 @@ def finalize_package(plan, target, data, selected, runtime, predictions, *, vali
                 ocr_diagnostic=supplier["ocr_diagnostic"])
 
 
-def delivery_gate(plan, directory, args):
+def delivery_gate(plan, directory, args, snapshot):
     """Bind a new intent to ready bytes; preserve pre-existing legacy ledger events."""
     target = directory / "handoff.zip"
-    digest = sha256(pinned(target))
-    stage = events(directory, digest)
-    upload = directory / "upload_pending.json"
-    recorded = read(upload).get("delivery") if upload.exists() else None
+    digest, stage, upload = snapshot
+    recorded = json.loads(upload).get("delivery") if upload is not None else None
     new_intent = args.command == "record" and args.stage == "upload_pending"
     pending = stage in ("upload_pending", "delivery_pending")
     next_intent = args.command == "record" and args.stage == "delivery_pending"
@@ -274,8 +282,10 @@ def delivery_gate(plan, directory, args):
         delivery = dict(mode=mode, reason=plan["factor_identity_only_reason"])
     else:
         check_args = argparse.Namespace(command="finalize", plan=args.plan, validate_only=True)
-        ready = execute(check_args)
+        ready = execute(check_args, plan=plan)
         require(ready["stage"] == "handoff_ready", "Certified delivery requires current finalization")
+        require(ready["batch"] == directory.name and ready["sha256"] == digest
+                and Path(ready["archive"]) == target, "Finalization belongs to another package")
         delivery = dict(mode=mode, manifest_sha256=ready["manifest_sha256"],
                         finalization_sha256=ready["finalization_sha256"])
     require(recorded is None or encode(recorded) == encode(delivery), "Delivery intent changed")
@@ -358,8 +368,9 @@ def verify_runtime(plan, requests):
     return {"runtime_receipts_verified": len(requests)}
 
 
-def execute(args):
-    plan = read(args.plan)
+def execute(args, *, plan=None):
+    if plan is None:
+        plan = read(args.plan)
     if args.command == "check-fields":
         return verification.check(plan, args.sha256)
     state = Path(plan["state"])
@@ -377,8 +388,9 @@ def execute(args):
     target = directory / "handoff.zip"
     app.no_links(target)
     if command in ("record", "status"):
-        delivery = delivery_gate(plan, directory, args)
-        return status(directory, args, delivery)
+        ledger = ledger_snapshot(directory)
+        delivery = delivery_gate(plan, directory, args, ledger)
+        return status(directory, args, delivery, snapshot=ledger)
     previous = existing(state)
     found, skipped = discover(active, previous)
     if command == "discover":

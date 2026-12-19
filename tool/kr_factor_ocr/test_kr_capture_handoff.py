@@ -546,6 +546,85 @@ class Handoff(unittest.TestCase):
         self.call("record", 2, *flags, "delivery_pending")
         self.call("record", 0, *flags, "delivered")
 
+    def test_upload_gate_does_not_reload_a_replaced_plan(self):
+        self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        target = Path(self.plan["archive"])
+        digest = cli.app.kr.digest(target)
+        other = Handoff()
+        other.setUp()
+        self.addCleanup(other.doCleanups)
+        record = cli.read(other.source / "record.json")
+        record["metadata"]["record_id"]["self"] = "other-batch"
+        (other.source / "record.json").write_bytes(cli.encode(record))
+        other.source_key, = other.call("discover")["captures"]
+        other.plan["sources"] = [other.source_key]
+        other.field_case()
+        other.plan["delivery_mode"] = "certified"
+        ready = other.call("finalize")
+        self.assertNotEqual(ready["batch"], target.parent.name)
+        original_gate = cli.delivery_gate
+
+        def replace_plan(plan, directory, args, *snapshot):
+            self.path.write_bytes(cli.encode(other.plan))
+            return original_gate(plan, directory, args, *snapshot)
+
+        with patch.object(cli, "delivery_gate", side_effect=replace_plan):
+            self.call("record", 1, "--stage", "upload_pending", "--sha256", digest,
+                      "--evidence", "fixture")
+        self.assertFalse((target.parent / "upload_pending.json").exists())
+        self.assertFalse((Path(ready["archive"]).parent / "upload_pending.json").exists())
+
+    def test_adjacent_milestone_race_cannot_skip_certified_validation(self):
+        key, row = self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        ready = self.call("finalize")
+        good_plan = self.root / "good-plan.json"
+        good_plan.write_bytes(cli.encode(self.plan))
+        target = Path(ready["archive"])
+        flags = ["--sha256", ready["sha256"], "--evidence", "fixture", "--stage"]
+        self.plan["training_reviews"] = {key: dict(row, checked=row["checked"] + 1)}
+        original_gate = cli.delivery_gate
+
+        def concurrent_intent(plan, directory, args, *snapshot):
+            delivery = original_gate(plan, directory, args, *snapshot)
+            if args.stage == "uploaded":
+                winner = cli.execute(cli.argparse.Namespace(command="record", stage="upload_pending",
+                    sha256=ready["sha256"], evidence="competing fixture", plan=good_plan))
+                self.assertEqual(winner["stage"], "upload_pending")
+            return delivery
+
+        with patch.object(cli, "delivery_gate", side_effect=concurrent_intent):
+            self.call("record", 1, *flags, "uploaded")
+        self.assertFalse((target.parent / "uploaded.json").exists())
+        self.assertEqual(cli.read(target.parent / "upload_pending.json")["delivery"]["manifest_sha256"],
+                         ready["manifest_sha256"])
+        self.call("status", 1)
+        self.plan["training_reviews"] = {key: row}
+        self.call("record", 0, *flags, "uploaded")
+
+    def test_status_does_not_report_a_concurrently_added_unchecked_intent(self):
+        key, row = self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        ready = self.call("finalize")
+        good_plan = self.root / "good-plan.json"
+        good_plan.write_bytes(cli.encode(self.plan))
+        self.plan["training_reviews"] = {key: dict(row, checked=row["checked"] + 1)}
+        original_gate = cli.delivery_gate
+
+        def concurrent_intent(plan, directory, args, *snapshot):
+            delivery = original_gate(plan, directory, args, *snapshot)
+            if args.command == "status":
+                cli.execute(cli.argparse.Namespace(command="record", stage="upload_pending",
+                    sha256=ready["sha256"], evidence="competing fixture", plan=good_plan))
+            return delivery
+
+        with patch.object(cli, "delivery_gate", side_effect=concurrent_intent):
+            self.assertIn("Ledger changed", self.call("status", 1)["reason"])
+        self.call("status", 1)
+        self.plan["training_reviews"] = {key: row}
+        self.assertEqual(self.call("status", 2)["stage"], "upload_pending")
+
     def test_missing_explicit_declaration_and_interrupted_finalization(self):
         key, row = self.field_case()
         self.plan["delivery_mode"] = "certified"

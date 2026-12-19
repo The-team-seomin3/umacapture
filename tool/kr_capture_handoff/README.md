@@ -173,7 +173,9 @@ of external services. Do not include credentials. In order:
    certificate and local finalization receipt, and binds the intent to their
    digests. Include the archive and detached manifest in the delivery and
    communicate the approved manifest digest separately. Recheck on
-   pending-intent continuation. Explicit limited delivery records its reason.
+   pending-intent continuation. Each invocation uses one parsed plan and
+   a consistent ledger snapshot. A concurrent milestone change requires
+   reloading and retrying with the current intent. Explicit limited delivery records its reason.
    Earlier milestones retain their original semantics. Record `upload_pending` before upload. With authorization verify the
    destination and permissions, upload privately and read back the hash
    before recording `uploaded`.
