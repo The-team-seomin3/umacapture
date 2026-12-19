@@ -98,6 +98,12 @@ valid. Either verified field can display independently. Both must resolve for a
 complete inheritance result. Reopening restores the report without a derived JSON
 record. Select a partial result to retry. Friend inheritance remains ineligible.
 
+The KR scenario picker and filter tooltip use the first Korean alias for each
+exact module title, even before any campaign has been read. Unmapped titles keep
+their module text. The selection still uses the original scenario IDs. A translated
+option does not verify a record. An unknown scenario stays visible with all
+options enabled and does not match a restricted selection.
+
 ### Standard campaign values
 
 In the Hall of Fame table, fans, scenario and training date can be verified independently.

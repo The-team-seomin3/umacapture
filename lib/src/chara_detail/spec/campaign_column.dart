@@ -259,13 +259,24 @@ List<T> campaignFilterValues<T>(RefBase ref, ColumnSpec<T> spec) {
   return column?.filterValues(records, native) ?? native;
 }
 
-/// Use verified labels for the same bound scenario SIDs the predicate accepts.
-List<String> campaignScenarioOptions(RefBase ref, SimpleLabelColumnSpec spec, List<String> labels) {
+// Synchronous picker and tooltip labels. The parity test checks every first
+// alias in tool/kr_campaign_ocr/scenario_aliases.v1.json. Titles, not module
+// positions or the currently visible records, identify scenarios here.
+const _scenarioNames = {
+  "Make a new track!!\n～クライマックス開幕～": "Make a new track!!\n~클라이맥스 개막~",
+  "新設！URAファイナルズ": "신설! URA 파이널스!!",
+  "アオハル杯\n～輝け、チームの絆～": "아오하루배 ~빛나라 팀의 인연~",
+  "つなげ、照らせ、ひかれ。\n私たちのグランドライブ": "이어라, 비춰라, 빛나라.\n우리의 그랜드 라이브",
+  "グランドマスターズ\n-継ぐ者達へ-": "그랜드 마스터즈\n-이어가는 자들에게-",
+  "Reach for the stars\nプロジェクトL'Arc": "Reach for the stars\nProject L'Arc",
+  "U.A.F. Ready GO! \n～アスリートのキラメキ～": "U.A.F. Ready GO! \n~애슬리트의 반짝임~",
+  "収穫ッ！満腹ッ！\n大豊食祭": "수확! 만복!\n대풍식제",
+  "走れ！メカウマ娘\n-夢繋ぐ発明-": "달려라! 메카 우마무스메\n-꿈을 잇는 발명-",
+  "The Twinkle Legends": "The Twinkle Legends",
+  "無人島へようこそ\n-DESIGN YOUR ISLAND-": "무인도에 어서 오세요\n-DESIGN YOUR ISLAND-",
+};
+
+List<String> campaignScenarioOptions(SimpleLabelColumnSpec spec, List<String> labels) {
   if (!isKoreanFactorApp || kIsWeb || spec.parser is! CampaignScenarioParser) return labels;
-  final projections = ref.watch(campaignProjectionsProvider);
-  final bySid = {
-    for (final p in projections.values)
-      if (p.scenarioSid != null && p.scenarioLabel != null) p.scenarioSid!: p.scenarioLabel!,
-  };
-  return [for (final (sid, label) in labels.indexed) bySid[sid] ?? label];
+  return [for (final title in labels) _scenarioNames[title] ?? title];
 }

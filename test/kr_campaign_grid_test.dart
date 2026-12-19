@@ -1,3 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:umacapture/src/gui/chara_detail/column_spec_dialog.dart';
+import 'support/riverpod.dart' show pumpWithContainer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
@@ -86,6 +92,45 @@ Grid _grid(CampaignProjection projection, List<ColumnSpec> specs) {
 
 void main() {
   setUpAll(initializeMappers);
+  test('scenario picker follows the checked-in first aliases in arbitrary module order', () {
+    final aliases = jsonDecode(File('tool/kr_campaign_ocr/scenario_aliases.v1.json').readAsStringSync()) as Map;
+    final titles = ['Unmapped', ...aliases.keys.cast<String>().toList().reversed];
+    expect(campaignScenarioOptions(campaignTestSpecs()[1] as SimpleLabelColumnSpec, titles), [
+      for (final title in titles) isKoreanFactorApp && aliases.containsKey(title) ? aliases[title].first : title,
+    ]);
+  });
+
+  testWidgets('scenario chips need no projections and preserve the Island SID through a saved filter', (tester) async {
+    loadAppTranslations();
+    const island = '無人島へようこそ\n-DESIGN YOUR ISLAND-';
+    const titles = ['Unmapped', island];
+    final spec = campaignTestSpecs()[1] as SimpleLabelColumnSpec;
+    final clone = specCloneProvider(spec.id);
+    final container = ProviderContainer(
+      overrides: [
+        clone.overrideWithBuild((ref, notifier) => spec),
+        labelMapProvider.overrideWithValue({LabelKeys.campaignScenario: titles}),
+        campaignProjectionsProvider.overrideWithValue({}),
+      ],
+    );
+    final notify = ChangeNotifier();
+    addTearDown(notify.dispose);
+    await pumpWithContainer(
+      tester,
+      container,
+      MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: spec.selector(notify))),
+      ),
+    );
+    final name = isKoreanFactorApp ? '무인도에 어서 오세요 -DESIGN YOUR ISLAND-' : island.replaceAll('\n', ' ');
+    expect(find.widgetWithText(FilterChip, name), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilterChip, 'Unmapped'));
+    await tester.pumpAndSettle();
+    final saved = ColumnSpecMapper.fromMap(container.read(clone).toMap()) as SimpleLabelColumnSpec;
+    expect(saved.predicate.rejects, {0});
+    expect(saved.tooltip(container.read(containerRefProvider)), contains(name));
+  });
+
   test('registration column follows its own label, shelf filters and saved predicate', () {
     loadAppTranslations();
     CampaignProjection inheritance(int? sid, String? date) => CampaignProjection.fromReport(
@@ -173,6 +218,11 @@ void main() {
     final filter = date.copyWith(predicate: IsInRangeDateTimePredicate(max: DateTime(2026, 3, 2)));
     final saved = ColumnSpecMapper.fromMap(filter.toMap());
     expect(grid([saved]).rows.map((r) => r.getUserData<CharaDetailRecord>()!.id), unorderedEquals(['zero', 'unknown']));
+    final onlyIsland = scenario.copyWith(predicate: SimpleLabelPredicate(rejects: {0}));
+    expect(
+      grid([onlyIsland]).rows.map((row) => row.getUserData<CharaDetailRecord>()!.id),
+      unorderedEquals(['missing', 'standard', 'legacy']),
+    );
     final onlyZero = scenario.copyWith(predicate: SimpleLabelPredicate(rejects: {1}));
     expect(grid([onlyZero]).rows.single.getUserData<CharaDetailRecord>()!.id, 'zero');
   });
@@ -326,7 +376,7 @@ void main() {
       final ref = container.read(containerRefProvider).readOnly;
       expect(campaignFilterValues(ref, specs[0] as RangedIntegerColumnSpec), [0, 15]);
       expect(campaignFilterValues(ref, specs[2] as DateTimeColumnSpec), [DateTime(2026, 6, 1)]);
-      expect(campaignScenarioOptions(ref, specs[1] as SimpleLabelColumnSpec, labels), ['Native', '무인도']);
+      expect(campaignScenarioOptions(specs[1] as SimpleLabelColumnSpec, labels), labels);
       final grid = container.read(currentGridProvider);
       final legacyCells = grid.rows.singleWhere((r) => r.cells['fans']!.value == 15).cells;
       final missing = legacyCells['date']!.getUserData<CampaignGridCellData>()!;
