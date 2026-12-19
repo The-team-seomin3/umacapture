@@ -60,5 +60,21 @@ class CampaignFieldsTest(unittest.TestCase):
         self.assertTrue(all(row["value"] is None for row in result.values()))
 
 
+    def test_inheritance_duplicate_registration_label_and_unrelated_date(self):
+        image = np.full((100, 200, 3), 32, dtype=np.uint8)
+        rows = [{"model": "campaign_field",
+                 "rect": {"top_left": {"x": 5, "y": y}, "bottom_right": {"x": 50, "y": y + 10}}}
+                for y in (10, 30, 50)]
+        def ocr(crops):
+            self.assertEqual(len(crops), 3)
+            return [("등록일", 1), ("등 록 일", 1), ("육성일", 1)]
+        result = read_fields(image, rows, {"campaign_tab": {"campaign_record": {}}},
+                             ocr, [], inheritance_only=True)
+        self.assertEqual(set(result), {"scenario", "registration_date"})
+        self.assertEqual(result["registration_date"]["reason"], "duplicate_label")
+        self.assertIsNone(result["registration_date"]["value"])
+        self.assertEqual(result["scenario"]["reason"], "missing_label")
+
+
 if __name__ == "__main__":
     unittest.main()
