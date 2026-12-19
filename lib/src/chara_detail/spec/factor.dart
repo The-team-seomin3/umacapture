@@ -1087,9 +1087,16 @@ class _ModeSelector extends ConsumerWidget {
           : {FactorSearchElementMode.countOnly, FactorSearchElementMode.starAndCount},
       onSelected: (value) {
         _clonedSpecProvider.update(ref, specId, (spec) {
-          return spec.copyWith(
-            predicate: spec.predicate.copyWith(element: spec.predicate.element.copyWith(mode: value)),
-          );
+          final next = spec.predicate.copyWith(element: spec.predicate.element.copyWith(mode: value));
+          // A family star sum becomes a per-holder minimum in combined mode.
+          if (spec.builderId == greenFactorBuilderId &&
+              value == FactorSearchElementMode.starAndCount &&
+              next.element.star > next.starMaxLimit) {
+            return spec.copyWith(
+              predicate: next.copyWith(element: next.element.copyWith(star: next.starMaxLimit)),
+            );
+          }
+          return spec.copyWith(predicate: next);
         });
       },
     );

@@ -425,7 +425,9 @@ These are CLI options; the Flutter settings and UI are unchanged.
 Under **전당 입성 관리 → 새 열 추가 → 인자**, add **녹색 백인자**.
 It starts with a zero star minimum so every otherwise eligible row remains
 visible. Use the subject control to include parents or count only the trainee.
-Raise the minimum to one to require a known match. Existing filters still apply
+Raise the minimum to one to require a known match. Switching to the combined
+star and count condition caps the per-holder minimum at three stars immediately,
+even if the previous star sum was higher. Existing filters still apply
 even when hidden. **초록 스킬** filters learned skills and can exclude
 inheritance-only rows. Remove that filter or use a separate preset to view both types.
 

@@ -216,5 +216,36 @@ void main() {
         expect(saved.evaluate(c.read(containerRefProvider), rows), [true, false]);
       }
     }
+
+    // Reproduce the installed preset transition without a second stepper click.
+    c
+        .read(clone.notifier)
+        .update(
+          (_) => source.copyWith(
+            predicate: source.predicate.copyWith(
+              element: FactorSearchElement(mode: FactorSearchElementMode.starOnly, star: 14, count: 1),
+            ),
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(tester.widget<IntStepperField>(find.byType(IntStepperField).first).value, 14);
+    await tester.tap(find.byType(PopupMenuButton<FactorSearchElementMode>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuItem<FactorSearchElementMode>).last);
+    await tester.pumpAndSettle();
+    final edited = c.read(clone) as FactorColumnSpec;
+    expect(edited.predicate.element.mode, FactorSearchElementMode.starAndCount);
+    expect(edited.predicate.element.star, 3);
+    expect(tester.widget<IntStepperField>(find.byType(IntStepperField).first).value, 3);
+    save.notifyListeners();
+    final restored = ColumnSpecMapper.fromMap(c.read(clone).toMap()) as FactorColumnSpec;
+    expect(restored.predicate.element.star, 3);
+    expect(
+      restored.evaluate(c.read(containerRefProvider), const [
+        FactorSet([Factor(0, 3)], [], []),
+        FactorSet([Factor(0, 2)], [], []),
+      ]),
+      [true, false],
+    );
   });
 }
