@@ -100,11 +100,14 @@ def read_fields(image, predictions, config, ocr, scenario_labels, scenario_alias
     rectangles = sorted((rectangle(r) for r in predictions if r["model"] == "campaign_field"), key=lambda b: b[1])
     label_boxes = [(x, y - 2, right, bottom + 3) for x, y, right, bottom in rectangles]
     labels = read_boxes(image, label_boxes, ocr)
+    # The inheritance screen names the same field 선택 시나리오.
+    # Both exact labels share one field so duplicate evidence stays unresolved.
+    field_labels = {**FIELD_LABELS, "선택시나리오": "scenario"} if inheritance_only else FIELD_LABELS
     fields = {}
     for field, key in FIELD_CONFIG.items():
         if inheritance_only and field not in ("scenario", "registration_date"):
             continue
-        found = [i for i, (s, _) in enumerate(labels) if FIELD_LABELS.get(label_key(s)) == field]
+        found = [i for i, (s, _) in enumerate(labels) if field_labels.get(label_key(s)) == field]
         result = {"status": "unresolved", "value": None, "evidence": []}
         fields[field] = result
         if len(found) != 1:

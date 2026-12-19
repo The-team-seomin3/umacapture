@@ -76,5 +76,22 @@ class CampaignFieldsTest(unittest.TestCase):
         self.assertEqual(result["scenario"]["reason"], "missing_label")
 
 
+    def test_selected_scenario_label_is_scoped_to_inheritance(self):
+        image = np.full((100, 200, 3), 32, dtype=np.uint8)
+        rows = [{"model": "campaign_field",
+                 "rect": {"top_left": {"x": 5, "y": y}, "bottom_right": {"x": 50, "y": y + 10}}}
+                for y in (10, 30)]
+        def ocr(crops):
+            self.assertEqual(len(crops), 2)
+            return [("선택 시나리오", 1), ("선택시나리오", 1)]
+        config = {"campaign_tab": {"campaign_record": {}}}
+        inheritance = read_fields(image, rows, config, ocr, [], inheritance_only=True)
+        standard = read_fields(image, rows, config, ocr, [])
+        self.assertEqual(inheritance["scenario"]["reason"], "duplicate_label")
+        self.assertEqual(standard["scenario"]["reason"], "missing_label")
+        self.assertIsNone(inheritance["scenario"]["value"])
+        self.assertIsNone(standard["scenario"]["value"])
+
+
 if __name__ == "__main__":
     unittest.main()
