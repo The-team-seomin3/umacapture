@@ -14,6 +14,7 @@ import kr_factor_export as exporter
 
 GROUPS = ("self", "parent1", "parent2")
 SOURCE_FILES = ("record.json", "prediction.json", "factor.json", "factor.png")
+RETAINED_FILES = (*SOURCE_FILES, "factor.jpg")
 MODULE_FILES = ("factor_info.json", "version_info.json")
 PACKAGE_FILES = (*SOURCE_FILES, "skill.json", "skill.png", "campaign.json", "campaign.png", "trainee.jpg")
 
@@ -66,6 +67,56 @@ def source_key(capture):
     return digest((json.dumps(pins, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n").encode())
 
 
+def sha256_pin(value):
+    return (isinstance(value, str) and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value))
+
+
+def retained_hashes(capture):
+    result = {}
+    for name in RETAINED_FILES:
+        path = capture / name
+        no_links(path)
+        result[name] = digest(read(path)) if path.exists() else None
+    return result
+
+
+def capture_binding(root, capture, *, need_package):
+    """Read the full original or the archive executor's exact disposition proof."""
+    if capture.parent.name == "archive":
+        proof_path = root / "kr-results" / "reviewed-factors" / ("archive-" + key_for(capture.name) + ".json")
+        no_links(proof_path)
+        if proof_path.exists():
+            raw = read(proof_path)
+            proof = parse(raw)
+            require(type(proof) is dict
+                    and set(proof) == {"version", "record_id", "source_sha256",
+                                       "retained_sha256", "package_source_sha256"}
+                    and type(proof["version"]) is int and proof["version"] == 1
+                    and proof["record_id"] == capture.name, "Invalid or foreign archive proof")
+            source = proof["source_sha256"]
+            retained = proof["retained_sha256"]
+            package_key = proof["package_source_sha256"]
+            require(type(source) is dict and set(source) == set(SOURCE_FILES)
+                    and all(sha256_pin(value) for value in source.values()),
+                    "Invalid original archive source pins")
+            require(type(retained) is dict and set(retained) == set(RETAINED_FILES)
+                    and all(value is None or sha256_pin(value) for value in retained.values())
+                    and retained["record.json"] == source["record.json"]
+                    and retained["prediction.json"] is None,
+                    "Invalid retained archive source pins")
+            require(package_key is None or sha256_pin(package_key), "Invalid archive package source pin")
+            require(retained_hashes(capture) == retained, "Retained archive bytes differ from proof")
+            require(not need_package or package_key is not None,
+                    "Archive proof lacks original package source pin")
+            return source, package_key if need_package else None, digest(raw)
+        require(all((capture / name).is_file() for name in SOURCE_FILES),
+                "Archive original source files unavailable; disposition proof required")
+    # Existing full-source captures (including an unchanged archive) retain
+    # the original byte-based path. A disposed archive cannot use this fallback.
+    return hashes(capture, SOURCE_FILES), source_key(capture) if need_package else None, None
+
+
 def review_identity(review_raw, source_pins, module_pins, *, legacy_export=False):
     review = parse(review_raw)
     require(type(review.get("review_version")) is int and review["review_version"] == 1,
@@ -113,12 +164,11 @@ def member(z, name, max_size):
     return z.read(matches[0])
 
 
-def completed_package(package, package_sha256, review_path, capture, source_pins, module_pins):
+def completed_package(package, package_sha256, review_path, key, source_pins, module_pins):
     # The package receipt binds reviewed bytes to the full source snapshot.
     # The retained exact review supplies the module bindings absent from old packages.
     raw = read(package)
     require(digest(raw) == package_sha256, "Package digest mismatch")
-    key = source_key(capture)
     with zipfile.ZipFile(io.BytesIO(raw)) as outer:
         receipt = parse(member(outer, "owner-identity-receipt.json", 4 * 1024 * 1024))
         records = member(outer, "records.zip", 8 * 1024 * 1024)
@@ -176,7 +226,8 @@ def registration(args):
     require(root.resolve() == root and capture.resolve() == capture, "Use canonical local paths")
     require(capture.parent.parent == root / "storage" / "chara_detail"
             and capture.parent.name in ("active", "archive"), "Capture must belong to the selected local library")
-    source_pins = hashes(capture, SOURCE_FILES)
+    binding = capture_binding(root, capture, need_package=args.package is not None)
+    source_pins, package_source_key, _ = binding
     record_raw = read(capture / "record.json")
     require(digest(record_raw) == source_pins["record.json"], "Source changed")
     record = parse(record_raw)
@@ -191,13 +242,11 @@ def registration(args):
     version = parse(read(modules / "version_info.json"))
     require(all(version[k] == meta[k] for k in ("region", "recognizer_version")),
             "Current module identity differs from source")
-    package_source_key = None
     if args.package is not None:
         require(args.package_sha256 is not None and args.output is None and args.receipt is None,
                 "Select one completed package and its exact digest")
-        package_source_key = source_key(capture)
         raw, review, review_sha, supplier_sha = completed_package(
-            args.package, args.package_sha256, args.review, capture, source_pins, module_pins)
+            args.package, args.package_sha256, args.review, package_source_key, source_pins, module_pins)
         supplier_kind = "handoff_package"
     else:
         require(args.output is not None and args.receipt is not None and args.package_sha256 is None,
@@ -225,8 +274,8 @@ def registration(args):
     encoded = exporter.encoded(value)
     with exporter.output_lock(target):
         existing = read(target) if target.exists() else None
-        require(hashes(capture, SOURCE_FILES) == source_pins and hashes(modules, MODULE_FILES) == module_pins
-                and (package_source_key is None or source_key(capture) == package_source_key),
+        require(capture_binding(root, capture, need_package=args.package is not None) == binding
+                and hashes(modules, MODULE_FILES) == module_pins,
                 "Source or module changed during registration")
         if existing == encoded:
             return {"status": "registered", "registration_sha256": digest(encoded)}

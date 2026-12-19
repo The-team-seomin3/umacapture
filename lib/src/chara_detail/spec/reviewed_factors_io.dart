@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '/const.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/storage.dart';
+import '/src/chara_detail/review_archive_io.dart';
 import '/src/core/providers.dart';
 import '/src/core/path_entity.dart';
 import '/src/core/fs/record_id_safety.dart';
@@ -78,7 +79,32 @@ Future<ManagementFactors> loadReviewedFactors(
         _require(data['module_sha256'][file] == digest);
       }
       final capture = recordDirOf(canonical, shelf, record);
-      for (final file in ['record.json', 'prediction.json', 'factor.json', 'factor.png']) {
+      final proofPath = p.join(directory, 'archive-${p.basename(path)}');
+      final disposed =
+          shelf == RecordSource.archive &&
+          await FileSystemEntity.type(proofPath, followLinks: false) != FileSystemEntityType.notFound;
+      if (disposed) {
+        final proof = jsonDecode(utf8.decode(await _read(proofPath, root))) as Map;
+        const equal = DeepCollectionEquality();
+        _require(proof['version'] is int && proof['version'] == 1 && proof['record_id'] == id);
+        final source = proof['source_sha256'] as Map;
+        _require(
+          source.length == 4 &&
+              [
+                'record.json',
+                'factor.json',
+                'factor.png',
+                'prediction.json',
+              ].every((name) => _hex.hasMatch(source[name] as String)),
+        );
+        _require(equal.equals(source, data['source_sha256']));
+        _require(proof['retained_sha256']['prediction.json'] == null);
+        _require(equal.equals(proof['retained_sha256'], await retainedFactorHashes(capture.path)));
+      }
+      for (final file in [
+        'record.json',
+        if (!disposed) ...['prediction.json', 'factor.json', 'factor.png'],
+      ]) {
         if (!current()) return const ManagementFactors({});
         final input = await _read(capture.filePath(file).path, root);
         _require(data['source_sha256'][file] == _digest(input));

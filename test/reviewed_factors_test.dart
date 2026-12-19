@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
 import 'package:umacapture/src/chara_detail/exporter.dart';
@@ -57,7 +58,7 @@ void main() {
     self: [const Factor(1, 1)],
   );
 
-  File register(CharaDetailRecord record, RecordSource shelf) {
+  File register(CharaDetailRecord record, RecordSource shelf, {bool pixels = false}) {
     final capture = recordDirOf(paths, shelf, record);
     String write(String name, List<int> bytes) {
       final file = File(name);
@@ -74,8 +75,32 @@ void main() {
       'record_type': record.isInheritanceOnly ? 'InheritanceOnly' : 'Standard',
       'source_sha256': {
         'record.json': write(capture.filePath('record.json').path, record.toRecordJsonBytes()),
-        for (final name in ['prediction.json', 'factor.json', 'factor.png'])
-          name: write(capture.filePath(name).path, [1]),
+        'prediction.json': write(capture.filePath('prediction.json').path, [1]),
+        'factor.json': write(
+          capture.filePath('factor.json').path,
+          pixels
+              ? utf8.encode(
+                  jsonEncode({
+                    'intersection': {
+                      'top_left': {
+                        'x': 0,
+                        'y': 0,
+                        'anchor': {'h': 'ScreenStart', 'v': 'ScreenStart'},
+                      },
+                      'bottom_right': {
+                        'x': 800,
+                        'y': 100,
+                        'anchor': {'h': 'ScreenStart', 'v': 'ScreenStart'},
+                      },
+                    },
+                  }),
+                )
+              : [1],
+        ),
+        'factor.png': write(
+          capture.filePath('factor.png').path,
+          pixels ? img.encodePng(img.Image(width: 800, height: 100)) : [1],
+        ),
       },
       'module_sha256': {
         for (final name in ['factor_info.json', 'version_info.json'])
@@ -160,51 +185,133 @@ void main() {
     }
   });
 
+  ProviderContainer gridFor(
+    List<CharaDetailRecord> records,
+    CharaDetailRecord archived,
+    List<ColumnSpec> Function() specs,
+  ) {
+    final container = ProviderContainer.test(
+      overrides: [
+        pathInfoLoader.overrideWith((ref) async => paths),
+        moduleVersionLoader.overrideWith((ref) async => null),
+        charaDetailRecordStorageProvider.overrideWithValue(records),
+        charaDetailArchiveStorageLoaderProvider.overrideWith(() => _Archive(archived)),
+        currentColumnSpecsProvider.overrideWith((ref) => specs()),
+        labelMapProvider.overrideWithValue({
+          LabelKeys.factor: ['blue', 'red', 'white'],
+          LabelKeys.raceStrategy: <String>[],
+        }),
+        skillInfoProvider.overrideWithValue([]),
+        charaRankBorderProvider.overrideWithValue([0]),
+        charaCardInfoProvider.overrideWithValue([]),
+        factorDisplayLabelsProvider.overrideWithValue(['blue', 'red', 'white']),
+        factorInfoProvider.overrideWithValue([
+          for (final (id, name) in ['blue', 'red', 'white'].indexed)
+            FactorInfo(
+              sid: id,
+              sortKey: id,
+              names: [name],
+              descriptions: [],
+              tags: [
+                {'factor_status'},
+                {'factor_aptitude'},
+                {'factor_normal_skill'},
+              ][id],
+            ),
+        ]),
+        charaDetailRecordRatingStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+        charaDetailRecordMemoStorageDataProvider.overrideWithBuild((ref, notifier) => []),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(pinnedRecordIdsProvider.notifier).set({});
+    return container;
+  }
+
+  if (useReviewedFactors) {
+    for (final record in [standard, inheritance]) {
+      for (final option in ArchiveImageOption.values) {
+        test('native archive ${record.id} ${option.name} retains the reviewed grid after reopen', () async {
+          final registration = register(record, RecordSource.active, pixels: true);
+          final src = recordDirOf(paths, RecordSource.active, record);
+          final dst = recordDirOf(paths, RecordSource.archive, record);
+          Directory(dst.parent.path).createSync(recursive: true);
+          List<ColumnSpec> selected = [];
+          Future<ProviderContainer> open() async {
+            final c = gridFor([record], record, () => selected);
+            await c.read(pathInfoLoader.future);
+            await c.read(moduleVersionLoader.future);
+            await c.read(charaDetailArchiveStorageLoaderProvider.future);
+            return c;
+          }
+
+          final first = await open();
+          await first.read(reviewedFactorsLoader.future);
+          expect(first.read(managementFactorsProvider).source(record), FactorSource.reviewed);
+          final blue =
+              first
+                      .read(columnBuilderProvider)
+                      .singleWhere((b) => b.builderId == 'factor_status')
+                      .build(first.read(containerRefProvider))
+                  as FactorColumnSpec;
+          final script = ScriptColumnSpec(
+            id: 'stars',
+            title: 'stars',
+            source:
+                'bool filter(CharaRecord r) => true;\ndynamic display(CharaRecord r) => r.factorGroups.where((g) => g.name == "blue").map((g) => g.totalStar).sum.toInt();',
+          );
+          selected = [
+            blue.copyWith(predicate: blue.predicate.copyWith(element: blue.predicate.element.copyWith(star: 1))),
+            script,
+          ];
+          first.invalidate(currentColumnSpecsProvider);
+          expect(await archiveRecordOnNative(ArchiveRecordArgs(src.path, dst.path, option)), isTrue);
+          expect(File(dst.filePath('prediction.json').path).existsSync(), isFalse);
+          expect(File(dst.filePath('factor.png').path).existsSync(), isFalse);
+          expect(File(dst.filePath('factor.jpg').path).existsSync(), option == ArchiveImageOption.resizedJpeg);
+          for (final c in [first, await open()]) {
+            c.read(recordSourceProvider.notifier).set(RecordSource.archive);
+            c.invalidate(reviewedFactorsLoader);
+            await c.read(reviewedFactorsLoader.future);
+            expect(c.read(managementFactorsProvider).source(record), FactorSource.reviewed);
+            expect(c.read(availableFactorInfoProvider).map((e) => e.sid), [0, 2]);
+            final grid = c.read(currentGridProvider);
+            expect(grid.rows.single.cells[script.id]!.getUserData<ScriptCellData>()!.csv, '4');
+            final csv = CsvExporter(
+              'test',
+              'test',
+              c.read(containerRefProvider),
+              {record.id},
+              RecordSource.archive,
+              CharCodec.utf8Bom,
+              grid,
+            );
+            expect(utf8.decode(csv.buildBytes()), contains('blue'));
+          }
+          Future<void> expectFallback() async {
+            final result = await loadReviewedFactors(paths, RecordSource.archive, [record], () => true);
+            expect(result.source(record), FactorSource.incompatible);
+          }
+
+          final proof = File(p.join(registration.parent.path, 'archive-${p.basename(registration.path)}'));
+          final bytes = proof.readAsBytesSync();
+          proof.deleteSync();
+          await expectFallback();
+          proof.writeAsBytesSync(bytes);
+          File(dst.filePath('factor.jpg').path).writeAsBytesSync([7]);
+          await expectFallback();
+        });
+      }
+    }
+  }
+
   test('real grid, picker, script cache and CSV refresh from the same registration', () async {
     final records = [standard, inheritance];
     final file = register(standard, RecordSource.active);
     final original = File(recordDirOf(paths, RecordSource.active, standard).filePath('record.json').path);
     final before = original.readAsBytesSync();
     List<ColumnSpec> selected = [];
-    ProviderContainer open() {
-      final container = ProviderContainer.test(
-        overrides: [
-          pathInfoLoader.overrideWith((ref) async => paths),
-          moduleVersionLoader.overrideWith((ref) async => null),
-          charaDetailRecordStorageProvider.overrideWithValue(records),
-          charaDetailArchiveStorageLoaderProvider.overrideWith(() => _Archive(inheritance)),
-          currentColumnSpecsProvider.overrideWith((ref) => selected),
-          labelMapProvider.overrideWithValue({
-            LabelKeys.factor: ['blue', 'red', 'white'],
-            LabelKeys.raceStrategy: <String>[],
-          }),
-          skillInfoProvider.overrideWithValue([]),
-          charaRankBorderProvider.overrideWithValue([0]),
-          charaCardInfoProvider.overrideWithValue([]),
-          factorDisplayLabelsProvider.overrideWithValue(['blue', 'red', 'white']),
-          factorInfoProvider.overrideWithValue([
-            for (final (id, name) in ['blue', 'red', 'white'].indexed)
-              FactorInfo(
-                sid: id,
-                sortKey: id,
-                names: [name],
-                descriptions: [],
-                tags: [
-                  {'factor_status'},
-                  {'factor_aptitude'},
-                  {'factor_normal_skill'},
-                ][id],
-              ),
-          ]),
-          charaDetailRecordRatingStorageDataProvider.overrideWithBuild((ref, notifier) => []),
-          charaDetailRecordMemoStorageDataProvider.overrideWithBuild((ref, notifier) => []),
-        ],
-      );
-      addTearDown(container.dispose);
-      container.read(pinnedRecordIdsProvider.notifier).set({});
-      return container;
-    }
-
+    ProviderContainer open() => gridFor(records, inheritance, () => selected);
     final container = open();
     await container.read(pathInfoLoader.future);
     await container.read(moduleVersionLoader.future);

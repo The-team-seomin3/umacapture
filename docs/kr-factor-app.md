@@ -264,6 +264,15 @@ be read, or no longer matches the capture or module. Hover over the source for d
 The counts cover the selected shelf before filtering. A review draft or a raw OCR
 preview alone supplies no reviewed groups.
 
+When the KR desktop app archives a capture, it keeps a digest receipt alongside
+the registrations. Both archive options still discard the original prediction
+and either remove images or resize them. The receipt links the original inputs
+to the remaining archive files so an existing selection survives and an agent
+can register a compatible completed review later. Keep this receipt with the
+library. If earlier archiving already discarded inputs without a receipt, or
+if a retained file changes, the grid falls back to **원본**. No lost pixels
+are recovered and no additional copy of the original images is kept.
+
 The factor columns, available choices, comparisons, scripts and grid CSV use
 the same selection. Statistics, ancestry matching, enhancement merge, learned
 skills, raw previews and original JSON/ZIP exports continue to use their existing inputs.

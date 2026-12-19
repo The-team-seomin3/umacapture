@@ -304,14 +304,21 @@ have the required artifacts. A draft alone cannot register. The command checks
 source/module/readability and published output/review bindings, without loading
 the OCR model or repeating the pixel/master review. It does not change the source,
 the review or the export. The same source can move between active and archive.
+After ordinary app archiving has removed or converted original files, registration
+requires the archive executor's original-and-retained byte proof for that
+record. An unchanged full-source archive also remains usable. A disposed archive
+without valid proof cannot be registered, and a proof does not replace the
+actual original files for active captures.
 
 An existing completed handoff package can be registered using its pinned local
 ZIP and the exact original saved review. Substitute `--package /private/handoff.zip
 --package-sha256 <verified-package-digest>` for the output and receipt options.
 The package must bind the full local capture snapshot, selected record bytes and
 review digest. The saved review supplies the matching factor and version module
-pins. A historical package without that review or exact source cannot register;
-do not infer it from a capture date or filename.
+pins. For a disposed archive the app's proof must also contain the original
+full package source key. A historical package without that review and matching
+original or proven archive source cannot register; do not infer it from a capture
+date or filename.
 
 Repeated registration of the identical result succeeds without rewriting it.
 For a different result explicitly supply `--replace-sha256 <current-registration-sha256>`

@@ -362,6 +362,29 @@ incompatible results as unavailable, and label the native fallback. Do not mix
 factor sources across groups. Other native record data and raw preview remain
 on their existing paths.
 
+For ordinary archive disposal the app preserves a proof under
+`ROOT/kr-results/reviewed-factors/archive-<same hashed record ID>.json`.
+The proof is written by the archive executor, and contains exactly these fields:
+
+| Key | Value |
+| --- | --- |
+| `version` | Integer 1 |
+| `record_id` | Original record ID |
+| `source_sha256` | Four full original digests as above, before disposal |
+| `retained_sha256` | All five keys `record.json`, `prediction.json`, `factor.json`, `factor.png`, `factor.jpg`; each exact retained digest or null if absent |
+| `package_source_sha256` | The original full package source key calculated before disposal, or null if unavailable |
+
+The retained record digest must equal the original record digest, and
+`prediction.json` must be null after disposal. A null pin requires the
+corresponding file to be absent. On archived input the registration CLI checks
+the proof's ID, exact original/review pins and all retained file states, then
+checks the proof and current module again under the registration lock. It uses
+the original source pins for the registration. Package import after disposal
+also requires the original package source key to match its receipt. A full
+unchanged archive still supports the original full-source route; absent or
+incompatible proof cannot authorize a disposed archive. Active inputs always
+require the four actual original files.
+
 Publish the registration after checking the original/module pins under the
 registration file's exclusive lock. Identical bytes are idempotent; a different
 registration requires explicit `--replace-sha256` with the previous

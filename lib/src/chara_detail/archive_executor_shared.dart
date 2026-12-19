@@ -7,6 +7,7 @@ import '/src/core/storage/long_read_registry.dart';
 import '/src/core/utils.dart';
 
 import 'archive_executor_types.dart';
+import 'review_archive_io.dart' if (dart.library.js_interop) 'review_archive_web.dart';
 
 const _archiveImageNames = ['skill.png', 'factor.png', 'campaign.png'];
 
@@ -32,7 +33,18 @@ Future<bool> archiveRecordOnNative(ArchiveRecordArgs args) async {
     }
     final dstDir = srcDir.moveSyncSafe(DirectoryPath(args.dstDirPath));
     if (dstDir == null) return false;
+    Future<void> Function()? finish;
+    try {
+      finish = await prepareFactorArchive(dstDir.path);
+    } catch (error, stack) {
+      logger.w('Could not bind the original KR factor inputs.', error, stack);
+    }
     await _disposeArchivedImagesAsync(dstDir, args.option);
+    try {
+      await finish?.call();
+    } catch (error, stack) {
+      logger.w('Could not bind the archived KR factor inputs.', error, stack);
+    }
     return true;
   } catch (error, stackTrace) {
     logger.e('Failed to archive record ${args.srcDirPath}.', error, stackTrace);

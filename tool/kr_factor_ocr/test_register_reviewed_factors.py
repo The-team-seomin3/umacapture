@@ -7,11 +7,34 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import kr_factor_export as exporter
 import register_reviewed_factors as register
 import test_kr_factor_app as fixture
 import test_kr_capture_handoff as handoff_fixture
+
+
+def dispose_archive(root, capture, keep_images, *, package_key=None):
+    """Synthetic archive disposition following the agreed App proof schema."""
+    source = register.hashes(capture, register.SOURCE_FILES)
+    archived = capture.parent.parent / "archive" / capture.name
+    archived.parent.mkdir(exist_ok=True)
+    capture.rename(archived)
+    (archived / "prediction.json").unlink()
+    (archived / "factor.png").unlink()
+    if keep_images:
+        (archived / "factor.json").write_bytes(b'{"rescaled":true}')
+        (archived / "factor.jpg").write_bytes(b"synthetic retained JPEG bytes")
+    else:
+        (archived / "factor.json").unlink()
+    proof = {"version": 1, "record_id": archived.name, "source_sha256": source,
+             "retained_sha256": register.retained_hashes(archived),
+             "package_source_sha256": package_key}
+    path = root / "kr-results" / "reviewed-factors" / ("archive-" + register.key_for(archived.name) + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(exporter.encoded(proof))
+    return archived, path, proof
 
 
 class Registration(unittest.TestCase):
@@ -85,6 +108,84 @@ class Registration(unittest.TestCase):
                 args.capture.rename(archived)
                 args.capture = archived
                 self.assertEqual(register.registration(args), result)
+
+    def test_archive_disposition_both_layouts_and_image_options(self):
+        for layout in ("Standard", "InheritanceOnly"):
+            for keep in (False, True):
+                with self.subTest(layout=layout, keep_images=keep):
+                    args = self.completed(layout, f"{layout}-{keep}")
+                    original = (args.capture / "record.json").read_bytes()
+                    # Exercise both registering before archive and first registering afterward.
+                    previous = register.registration(args) if keep else None
+                    args.capture, _, proof = dispose_archive(self.root, args.capture, keep)
+                    result = register.registration(args)
+                    if previous is not None:
+                        self.assertEqual(result, previous)
+                    value = exporter.read_json(self.target(args))
+                    self.assertEqual(value["source_sha256"], proof["source_sha256"])
+                    self.assertEqual(value["factors"],
+                                     {g: [{"id": 0, "star": 2}] for g in register.GROUPS})
+                    self.assertEqual((args.capture / "record.json").read_bytes(), original)
+
+    def test_archive_proof_fail_closed(self):
+        args = self.completed("InheritanceOnly", "disposed")
+        args.capture, path, proof = dispose_archive(self.root, args.capture, True)
+        saved = path.read_bytes()
+        target = self.target(args)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "disposition proof required"):
+            register.registration(args)
+        path.write_bytes(saved)
+        for key, invalid in (
+            ("version", True), ("record_id", "foreign"),
+            ("source_sha256", {**proof["source_sha256"], "factor.png": "0" * 64}),
+            ("retained_sha256", {**proof["retained_sha256"], "factor.jpg": None}),
+            ("retained_sha256", {k: v for k, v in proof["retained_sha256"].items() if k != "factor.jpg"}),
+            ("retained_sha256", {**proof["retained_sha256"], "record.json": "0" * 64}),
+            ("package_source_sha256", "invalid"),
+        ):
+            with self.subTest(key=key, invalid=invalid):
+                path.write_bytes(exporter.encoded({**proof, key: invalid}))
+                with self.assertRaises(ValueError):
+                    register.registration(args)
+                self.assertFalse(target.exists())
+        path.write_bytes(saved)
+        result = register.registration(args)
+        registered = target.read_bytes()
+        # Stale retained file or an unexpected file where null was attested.
+        for name in ("factor.jpg", "record.json", "prediction.json", "factor.png"):
+            p = args.capture / name
+            old = p.read_bytes() if p.exists() else None
+            p.write_bytes(b"changed")
+            try:
+                with self.assertRaisesRegex(ValueError, "Retained archive bytes"):
+                    register.registration(args)
+                self.assertEqual(target.read_bytes(), registered)
+            finally:
+                if old is None:
+                    p.unlink()
+                else:
+                    p.write_bytes(old)
+        self.assertEqual(register.registration(args), result)
+        project = register.factor_projection
+
+        def changed_proof(*values):
+            projected = project(*values)
+            path.write_bytes(saved + b"\n")
+            return projected
+
+        with patch.object(register, "factor_projection", side_effect=changed_proof):
+            with self.assertRaisesRegex(ValueError, "Source or module changed"):
+                register.registration(args)
+        self.assertEqual(target.read_bytes(), registered)
+        path.write_bytes(saved)
+        # An archive proof cannot legitimize a disposed active input.
+        active = args.capture.parent.parent / "active" / args.capture.name
+        args.capture.rename(active)
+        args.capture = active
+        with self.assertRaises(OSError):
+            register.registration(args)
+        self.assertEqual(target.read_bytes(), registered)
 
     def test_conflict_requires_exact_pin_and_preserves_supplier_results(self):
         first = self.completed("Standard", "record")
@@ -213,6 +314,16 @@ class PackageRegistration(unittest.TestCase):
         self.assertEqual(value["factors"], {g: [{"id": 0, "star": 2}] for g in register.GROUPS})
         self.assertEqual({p: p.read_bytes() for p in capture.iterdir()}, inputs)
         before = target.read_bytes()
+        package_source = register.source_key(capture)
+        args.capture, proof_path, proof = dispose_archive(root, capture, False, package_key=package_source)
+        self.assertEqual(register.registration(args)["status"], "registered")
+        self.assertEqual(target.read_bytes(), before)
+        for invalid in (None, "0" * 64):
+            proof_path.write_bytes(exporter.encoded({**proof, "package_source_sha256": invalid}))
+            with self.assertRaises(ValueError):
+                register.registration(args)
+            self.assertEqual(target.read_bytes(), before)
+        proof_path.write_bytes(exporter.encoded(proof))
         args.package_sha256 = "0" * 64
         with self.assertRaisesRegex(ValueError, "Package digest mismatch"):
             register.registration(args)
