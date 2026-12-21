@@ -37,7 +37,8 @@ class Handoff(unittest.TestCase):
         self.path = f.root / "plan.json"
         config = f.root / "config.json"
         config.write_bytes(cli.encode(self.adapter.request))
-        self.plan = dict(active=str(self.active), state=str(self.state), config=str(config))
+        self.plan = dict(active=str(self.active), state=str(self.state), config=str(config),
+                         delivery_mode="factor_identity_only", factor_identity_only_reason="fixture limited use")
         # Runtime packages are checked separately by the adapter suite.
         preflight = patch.dict(cli.app.cli.PINS, {}, clear=True)
         preflight.start()
@@ -95,7 +96,7 @@ class Handoff(unittest.TestCase):
         self.assertFalse(list(self.state.glob("*/handoff.zip")))
         result = self.call("package")
         self.assertEqual(result["sha256"], verified["sha256"])
-        self.assertEqual(self.call("run"), result)
+        self.assertEqual(self.call("run")["stage"], "factor_identity_ready")
         self.assertEqual(self.adapter.inference.call_count, calls)
         with zipfile.ZipFile(result["archive"]) as z:
             self.assertEqual(len(z.namelist()), 5)
@@ -219,7 +220,8 @@ class Handoff(unittest.TestCase):
         originals = {p: p.read_bytes() for p in self.active.glob("*/*")}
         self.source_key, = set(self.call("discover")["captures"]) - {standard}
         self.plan = dict(state=str(self.state), config=self.plan["config"],
-                         active=str(self.active), sources=[self.source_key])
+                         active=str(self.active), sources=[self.source_key],
+                         delivery_mode="factor_identity_only", factor_identity_only_reason="fixture limited use")
         self.review()
         self.field_dependencies()
         self.plan["sources"].append(standard)
@@ -263,6 +265,12 @@ class Handoff(unittest.TestCase):
         self.assertEqual(result["counts"], {"unverified": 1, "inapplicable": 1})
         self.plan["training_reviews"] = {"sha256:" + digest: {}}
         self.assertIn("InheritanceOnly", self.call("certify", 1)["reason"])
+        key = "sha256:" + standard_digest
+        value = cli.read(first / "record.json")["evaluation_value"]
+        self.plan["training_reviews"] = {key: dict(source_sha256=standard, field="evaluation_value",
+                                                 native=value, checked=value, basis="pixels", use="display")}
+        self.plan["delivery_mode"] = "certified"
+        self.assertEqual(self.call("run")["counts"], {"verified": 1, "inapplicable": 1})
 
     def test_history(self):
         self.review()
@@ -340,6 +348,16 @@ class Handoff(unittest.TestCase):
         issued = self.call("certify")
         self.plan["require_runtime"] = True
         self.assertEqual(self.receive(issued)["stage"], "fields_checked")
+        value = self.adapter.fixture.record["evaluation_value"]
+        key = "sha256:" + self.row["record_sha256"]
+        self.plan["training_reviews"] = {key: dict(source_sha256=self.source_key, field="evaluation_value",
+                                                 native=value, checked=value, basis="pixels", use="display")}
+        self.plan["delivery_mode"] = "certified"
+        ready = self.call("finalize")
+        self.assertEqual(ready["runtime_receipts_verified"], 1)
+        saved = self.plan.pop("runtime_receipts")
+        self.assertIn("runtime coverage", self.call("finalize", 1)["reason"])
+        self.plan["runtime_receipts"] = saved
         path.write_bytes(path.read_bytes() + b" ")
         self.call("verify", 1)
         write(cli.encode(receipt))
@@ -486,6 +504,146 @@ class Handoff(unittest.TestCase):
     def receive(self, issued, code=0):
         self.plan.update(manifest=issued["manifest"], records_sha256=issued["records_sha256"])
         return self.call("check-fields", code, "--sha256", issued["manifest_sha256"])
+
+    def test_normal_certified_finalization_and_delivery_gate(self):
+        key, row = self.field_case()
+        self.plan.pop("delivery_mode")
+        self.plan.pop("factor_identity_only_reason")
+        path = Path(self.plan["archive"])
+        original = path.read_bytes()
+        flags = ["--sha256", cli.sha256(original), "--evidence", "fixture", "--stage"]
+        self.call("record", 1, *flags, "upload_pending")
+        row["checked"] += 1
+        report = self.root / "partial.json"
+        report.write_bytes(cli.encode(dict(complete=False, inputs_sha256={
+            k: cli.app.kr.digest(self.source / k) for k in ("record.json", "prediction.json", "skill.png")})))
+        self.plan["numeric_reports"] = {self.source_key: dict(path=str(report), sha256=cli.app.kr.digest(report))}
+        result = self.call("run")
+        self.assertEqual(result["stage"], "handoff_ready")
+        self.assertEqual(result["counts"], {"corrected": 1})
+        self.assertEqual(result["receiver"]["display_corrections"], {key: row})
+        self.assertEqual(self.call("finalize"), result)
+        self.assertEqual(path.read_bytes(), original)
+        receipt = Path(result["finalization"])
+        raw = receipt.read_bytes()
+        receipt.write_bytes(b"changed")
+        self.call("record", 1, *flags, "upload_pending")
+        receipt.write_bytes(raw)
+        self.call("record", 2, *flags, "upload_pending")
+        self.call("status", 2)
+        with patch.dict(row, {"checked": row["checked"] + 1}):
+            self.call("finalize")
+            self.call("record", 1, *flags, "uploaded")
+        with patch.dict(self.plan, {"delivery_mode": "factor_identity_only",
+                                   "factor_identity_only_reason": "changed"}):
+            self.call("record", 1, *flags, "uploaded")
+        manifest = Path(result["manifest"])
+        raw = manifest.read_bytes()
+        manifest.write_bytes(b"changed")
+        self.call("status", 1)
+        manifest.write_bytes(raw)
+        self.call("record", 0, *flags, "uploaded")
+        self.call("record", 2, *flags, "delivery_pending")
+        self.call("record", 0, *flags, "delivered")
+
+    def test_upload_gate_does_not_reload_a_replaced_plan(self):
+        self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        target = Path(self.plan["archive"])
+        digest = cli.app.kr.digest(target)
+        other = Handoff()
+        other.setUp()
+        self.addCleanup(other.doCleanups)
+        record = cli.read(other.source / "record.json")
+        record["metadata"]["record_id"]["self"] = "other-batch"
+        (other.source / "record.json").write_bytes(cli.encode(record))
+        other.source_key, = other.call("discover")["captures"]
+        other.plan["sources"] = [other.source_key]
+        other.field_case()
+        other.plan["delivery_mode"] = "certified"
+        ready = other.call("finalize")
+        self.assertNotEqual(ready["batch"], target.parent.name)
+        original_gate = cli.delivery_gate
+
+        def replace_plan(plan, directory, args, *snapshot):
+            self.path.write_bytes(cli.encode(other.plan))
+            return original_gate(plan, directory, args, *snapshot)
+
+        with patch.object(cli, "delivery_gate", side_effect=replace_plan):
+            self.call("record", 1, "--stage", "upload_pending", "--sha256", digest,
+                      "--evidence", "fixture")
+        self.assertFalse((target.parent / "upload_pending.json").exists())
+        self.assertFalse((Path(ready["archive"]).parent / "upload_pending.json").exists())
+
+    def test_adjacent_milestone_race_cannot_skip_certified_validation(self):
+        key, row = self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        ready = self.call("finalize")
+        good_plan = self.root / "good-plan.json"
+        good_plan.write_bytes(cli.encode(self.plan))
+        target = Path(ready["archive"])
+        flags = ["--sha256", ready["sha256"], "--evidence", "fixture", "--stage"]
+        self.plan["training_reviews"] = {key: dict(row, checked=row["checked"] + 1)}
+        original_gate = cli.delivery_gate
+
+        def concurrent_intent(plan, directory, args, *snapshot):
+            delivery = original_gate(plan, directory, args, *snapshot)
+            if args.stage == "uploaded":
+                winner = cli.execute(cli.argparse.Namespace(command="record", stage="upload_pending",
+                    sha256=ready["sha256"], evidence="competing fixture", plan=good_plan))
+                self.assertEqual(winner["stage"], "upload_pending")
+            return delivery
+
+        with patch.object(cli, "delivery_gate", side_effect=concurrent_intent):
+            self.call("record", 1, *flags, "uploaded")
+        self.assertFalse((target.parent / "uploaded.json").exists())
+        self.assertEqual(cli.read(target.parent / "upload_pending.json")["delivery"]["manifest_sha256"],
+                         ready["manifest_sha256"])
+        self.call("status", 1)
+        self.plan["training_reviews"] = {key: row}
+        self.call("record", 0, *flags, "uploaded")
+
+    def test_status_does_not_report_a_concurrently_added_unchecked_intent(self):
+        key, row = self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        ready = self.call("finalize")
+        good_plan = self.root / "good-plan.json"
+        good_plan.write_bytes(cli.encode(self.plan))
+        self.plan["training_reviews"] = {key: dict(row, checked=row["checked"] + 1)}
+        original_gate = cli.delivery_gate
+
+        def concurrent_intent(plan, directory, args, *snapshot):
+            delivery = original_gate(plan, directory, args, *snapshot)
+            if args.command == "status":
+                cli.execute(cli.argparse.Namespace(command="record", stage="upload_pending",
+                    sha256=ready["sha256"], evidence="competing fixture", plan=good_plan))
+            return delivery
+
+        with patch.object(cli, "delivery_gate", side_effect=concurrent_intent):
+            self.assertIn("Ledger changed", self.call("status", 1)["reason"])
+        self.call("status", 1)
+        self.plan["training_reviews"] = {key: row}
+        self.assertEqual(self.call("status", 2)["stage"], "upload_pending")
+
+    def test_missing_explicit_declaration_and_interrupted_finalization(self):
+        key, row = self.field_case()
+        self.plan["delivery_mode"] = "certified"
+        self.plan["training_reviews"] = {}
+        self.assertIn("declaration", self.call("run", 1)["reason"])
+        self.plan["training_reviews"] = {key: dict(row, checked=None, use="unresolved", basis="conflict")}
+        original = cli.verification.publish_manifest
+
+        def interrupt(path, raw):
+            if path.name.startswith("handoff-finalization-"):
+                raise OSError("interrupted")
+            original(path, raw)
+
+        with patch.object(cli.verification, "publish_manifest", side_effect=interrupt):
+            self.assertIn("interrupted", self.call("run", 1)["reason"])
+        result = self.call("finalize")
+        self.assertFalse(result["training_complete"])
+        self.assertEqual(result["counts"], {"unresolved": 1})
+        self.assertEqual(self.call("run"), result)
 
     def test_receiver_needs_only_approved_claims_and_batch(self):
         key, row = self.field_case()
@@ -690,7 +848,8 @@ class Handoff(unittest.TestCase):
         (self.source / "record.json").write_bytes(cli.encode(record))
         self.source_key, = self.call("discover")["captures"]
         self.plan = dict(state=str(self.state), config=self.plan["config"],
-                         active=str(self.active), sources=[self.source_key])
+                         active=str(self.active), sources=[self.source_key],
+                         delivery_mode="factor_identity_only", factor_identity_only_reason="fixture limited use")
         self.review()
         result = self.call("package", 2)
         match = result["possible_repeats"][self.source_key]
