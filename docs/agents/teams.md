@@ -38,6 +38,7 @@ mentioned in passing does not establish ownership.
 | --- | --- |
 | Shared guidance, repository integration or hosted CI | `General` |
 | Capture, OCR or factor correctness, native record production | `Recognition` |
+| Windows source evidence verification, capture/version bindings, hashes or correspondence to original records or images | `Capture Data` |
 | Flutter UI, local storage, statistics or export | `App` |
 | Windows desktop build, packaging, package verification or delivery | `Windows Build` |
 
@@ -48,9 +49,16 @@ contribution, such as a new OCR field (`Recognition`) and its display (`App`).
 Consultation alone does not qualify.
 
 Leave team labels empty if responsibility is unclear or no label fits.
-A Windows evidence transfer alone, including work by Capture Data or Collabo,
-does not establish a build, reader or UI deliverable. Labels help people find
-work. They do not assign work, route requests or authorize implementation.
+Use `Capture Data` when verification of original Windows source evidence is
+the primary deliverable; Recognition retains technical acceptance of that
+evidence. Evidence transfer alone, including work by Capture Data or Collabo,
+does not establish a team-label deliverable. Labels help people find work.
+They do not assign work, route requests or authorize implementation.
+
+Use `#355C7D` for implementation-team label definitions, including new team
+labels. Keep this color distinct from the colors of GitHub default and shared
+organization routing labels. Preserve those existing default and routing-label
+definitions.
 
 ### Local evidence by task stage
 
