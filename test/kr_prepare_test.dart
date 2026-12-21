@@ -146,6 +146,11 @@ void main() {
   File pointer(String id, KrCorrectionReader reader) =>
       File(p.join(paths.resultsPath(reader), '${sha256.convert(utf8.encode(id))}.json'));
 
+  Map<String, String> correctionFiles() => {
+    for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
+      entity.path: _hash(entity.path),
+  };
+
   Map<String, String> pointers() => {
     for (final reader in KrCorrectionReader.values)
       for (final id in ['a', 'b'])
@@ -193,11 +198,6 @@ void main() {
       for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
         if (p.split(entity.path).any((part) => part.startsWith('attempt-'))) entity.path: _hash(entity.path),
     };
-    Map<String, String> correctionFiles() => {
-      for (final entity in Directory(paths.correctionDirectory).listSync(recursive: true).whereType<File>())
-        entity.path: _hash(entity.path),
-    };
-
     final origin = [for (final file in receipts) decode(file)..remove('record_proof')];
     for (final (index, file) in receipts.indexed) {
       file.writeAsStringSync(jsonEncode(origin[index]));
@@ -391,6 +391,31 @@ void main() {
     expect(pointers(), prepared);
   });
 
+  test('display skips large inputs but manual checks still detect an unannounced change', () async {
+    final plan = await run();
+    expect((await run(digest: digest(plan.data))).exit, 0);
+    final app = KrCorrectionRuntimes(paths, config, transport: transport);
+    final before = correctionFiles();
+    transport.calls.clear();
+    for (final (shelf, id) in [(activeShelf, 'a'), (archiveShelf, 'b')]) {
+      final capture = paths.capturePath(shelf, id);
+      for (final name in ['skill.png', 'campaign.png']) {
+        File(p.join(capture, name)).writeAsStringSync('changed offline');
+      }
+      const date = '2026/12/01';
+      expect((await app.campaign().restore(id, capture, date))?.complete, isFalse);
+      expect((await app.numeric().restore(id, capture, date))?.projection?.score, 10);
+      expect((await app.greenSkills().restore(id, capture, date))?.complete, isTrue);
+      expect((await app.campaign().inspect(id, capture)).changedKeys, ['campaign.png']);
+      expect((await app.numeric().inspect(id, capture)).changedKeys, ['skill.png']);
+      expect((await app.greenSkills().inspect(id, capture)).changedKeys, ['skill.png']);
+      await expectLater(app.campaign().restore(id, capture, 'other date'), throwsFormatException);
+      await expectLater(app.numeric().restore(id, capture, 'other date'), throwsFormatException);
+    }
+    expect(transport.calls, isEmpty);
+    expect(correctionFiles(), before);
+  });
+
   test('a reader-only change and an absent pointer select their own record/reader pairs', () async {
     final initial = await run();
     expect((await run(digest: digest(initial.data))).exit, 0);
@@ -503,7 +528,41 @@ void main() {
     expect(alternate.readAsStringSync(), 'alias input');
   }, skip: Platform.isWindows);
 
-  test('unconfirmed, cancelled, and inheritance-only captures are blocked', () async {
+  test('confirmed owned inheritance prepares only campaign and reuses complete and partial reports', () async {
+    record('a', type: 'InheritanceOnly');
+    record('b', shelf: archiveShelf, type: 'InheritanceOnly');
+    transport.completeCampaignIds.add('a');
+    final before = originals();
+    final plan = await run();
+    expect(plan.exit, 0, reason: plan.error);
+    expect(plan.data['pairs'], hasLength(2));
+    expect(plan.data['counts']['campaign']['missing'], 2);
+    expect(pointers(), isEmpty);
+    final applied = await run(digest: digest(plan.data));
+    expect(applied.exit, 0, reason: applied.error);
+    expect(transport.calls, ['a/campaign', 'b/campaign']);
+    expect(pointers(), hasLength(2));
+    final runtime = KrCorrectionRuntimes(paths, config, transport: transport).campaign();
+    final complete = await runtime.cached('a', paths.capturePath(activeShelf, 'a'));
+    expect(complete!.complete, isTrue);
+    expect(complete.registrationDate, DateTime(2026, 11, 26));
+    expect(complete.scenarioSid, 0);
+    expect(complete.trainedDate, isNull);
+    expect(complete.g1Wins, isNull);
+    final partial = await runtime.cached('b', paths.capturePath(archiveShelf, 'b'));
+    expect(partial!.complete, isFalse);
+    expect(partial.scenarioSid, 0);
+    expect(partial.registrationDate, isNull);
+    expect(correctionFiles().keys.where((path) => path.endsWith('record-kr-campaign.json')), isEmpty);
+    final repeat = await run();
+    expect(repeat.data['counts']['campaign']['reusable_complete'], 1);
+    expect(repeat.data['counts']['campaign']['reusable_partial'], 1);
+    expect((await run(digest: digest(repeat.data))).exit, 0);
+    expect(transport.calls, hasLength(2));
+    expect(originals(), before);
+  });
+
+  test('unconfirmed, cancelled, and friend inheritance captures are blocked', () async {
     record('c', type: 'FriendInheritance');
     journal(known: {'a': 'wrong date', 'b': '2026/12/01', 'c': '2026/12/01'}, cancelled: {'b'});
     final plan = await run();

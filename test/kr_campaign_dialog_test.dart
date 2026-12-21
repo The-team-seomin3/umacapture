@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:umacapture/src/core/campaign_queue.dart';
@@ -21,8 +22,34 @@ class _Queue extends CampaignQueue {
           shelf: 'active',
           knownKr: true,
           status: phase,
-          numeric: NumericQueueResult(phase),
-          greenSkill: GreenSkillQueueResult(phase),
+          numeric: NumericQueueResult(phase == 'current' ? 'notApplicable' : phase),
+          greenSkill: GreenSkillQueueResult(phase == 'current' ? 'notApplicable' : phase),
+        ),
+      },
+    );
+  }
+
+  final inspections = <Set<String>?>[];
+  @override
+  Future<void> inspect([Set<String>? selection]) async {
+    inspections.add(selection);
+  }
+
+  void completed() {
+    state = const CampaignQueueState(
+      entries: {
+        'active/12345678-1234-4234-8234-123456789abc': CampaignQueueEntry(
+          id: '12345678-1234-4234-8234-123456789abc',
+          shelf: 'active',
+          knownKr: true,
+          status: 'current',
+          numeric: NumericQueueResult('current'),
+          greenSkill: GreenSkillQueueResult('current'),
+        ),
+        'archive/12345678-1234-4234-8234-123456789def': CampaignQueueEntry(
+          id: '12345678-1234-4234-8234-123456789def',
+          shelf: 'archive',
+          status: 'incompatible',
         ),
       },
     );
@@ -94,6 +121,45 @@ Future<void> _open(WidgetTester tester, _Queue queue) async {
 }
 
 void main() {
+  testWidgets('completed rows can be inspected and UUID copy is independent even on disabled archives', (tester) async {
+    final queue = _Queue();
+    await _open(tester, queue);
+    queue.completed();
+    await tester.pumpAndSettle();
+    const a = '12345678-1234-4234-8234-123456789abc';
+    const b = '12345678-1234-4234-8234-123456789def';
+    final copied = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add(call.arguments);
+        if (copied.length == 3) throw PlatformException(code: 'denied');
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.tap(find.byKey(const ValueKey('active/$a')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(find.byKey(const ValueKey('archive/$b'))).onChanged, isNull);
+    for (final index in [0, 1, 1]) {
+      await tester.tap(find.byTooltip('캡처 UUID 복사').at(index));
+      await tester.pumpAndSettle();
+      expect(find.text(copied.length == 3 ? '캡처 UUID를 복사하지 못했습니다.' : '캡처 UUID를 복사했습니다.'), findsOneWidget);
+    }
+    expect(copied, [
+      {'text': a},
+      {'text': b},
+      {'text': b},
+    ]);
+    expect(queue.inspections, isEmpty);
+    await tester.tap(find.text('선택 검사 (1)'));
+    await tester.tap(find.text('전체 검사'));
+    expect(queue.inspections, [
+      {'active/$a'},
+      null,
+    ]);
+    expect(queue.batches, isEmpty);
+  });
+
   testWidgets('all reader labels distinguish receipt checking, OCR and result validation', (tester) async {
     final queue = _Queue();
     await _open(tester, queue);
@@ -108,6 +174,9 @@ void main() {
       expect(find.text('확인된 결과 1개'), findsOneWidget);
       expect(find.text('캠페인 $label · 평가점·스탯 $label · 녹색 스킬 $label'), findsOneWidget);
     }
+    queue.showPhase('current');
+    await tester.pump();
+    expect(find.textContaining('평가점·스탯 해당 없음 · 녹색 스킬 해당 없음'), findsOneWidget);
   });
   testWidgets('inventory limits bulk processing to known KR and confirms individually selected legacy records', (
     tester,

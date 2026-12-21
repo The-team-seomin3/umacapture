@@ -70,7 +70,7 @@ After ordinary live three-tab capture, a record accepted into KR storage is queu
 OCR. Continue capturing while it runs. Under **기존 기록**, check progress and input errors.
 To process existing records:
 
-1. Choose **새로고침** to check the active and archive shelves. An eligible full capture needs
+1. Choose **새로고침** to check the active and archive shelves. An eligible campaign capture needs
    its native record, prediction history, stitched campaign PNG and geometry, plus matching
    local references. A record-only export cannot supply these inputs.
 2. Use **확인된 KR 기록 모두 처리** for eligible records whose KR provenance is known.
@@ -80,6 +80,31 @@ To process existing records:
 3. Fix missing or incompatible inputs, refresh and select the affected eligible records to retry.
    **대기 작업 취소** cancels waiting records between runs. Reopening the KR app reuses current
    bound results and lets you retry incomplete work.
+
+### Registration date and owned inheritance records
+
+In **전당 입성 관리**, add **등록일** from the campaign columns. This date comes
+only from the explicit **등록일** field in 육성 정보. It can differ from both the
+training date and capture time. Sort by the column or set a calendar range and save
+the preset. A missing, disputed or unreadable registration date displays **미확인**,
+has an empty CSV cell and does not pass an active date range. An older Standard
+report without this field supplies no registration date.
+
+An owned **InheritanceOnly** capture follows the same live KR admission or
+explicit historical confirmation above. The queue runs Campaign alone. Evaluation
+and stats, and learned green skills, show **해당 없음**. A scenario needs positive
+reader evidence even when the stored scenario index is zero. A resolved zero is
+valid. Either verified field can display independently. Both must resolve for a
+complete inheritance result. Reopening restores the report without a derived JSON
+record. Select a partial result to retry. Friend inheritance remains ineligible.
+
+The KR scenario picker and filter tooltip use the first Korean alias for each
+exact module title, even before any campaign has been read. Unmapped titles keep
+their module text. The selection still uses the original scenario IDs. A translated
+option does not verify a record. An unknown scenario stays visible with all
+options enabled and does not match a restricted selection.
+
+### Standard campaign values
 
 In the Hall of Fame table, fans, scenario and training date can be verified independently.
 Unrestricted G1 wins requires complete race/win coverage and classified winning grades.
@@ -102,15 +127,59 @@ above. Old campaign receipts do not contain verified strategy evidence.
 
 The KR data root stores the local queue and bound results under `storage/kr_campaign/`.
 The reader keeps the original capture and its native record. A partial diagnostic can supply
-verified display fields; only a complete campaign result can produce a derived record.
+verified display fields. Only a complete Standard campaign result can produce a derived record.
 Factor review and its export gate operate separately.
 
-On reopening, **저장 결과 확인 중** means the app is checking a saved result and its
-inputs. A valid complete or partial result reappears without starting its OCR reader.
+### Restore and inspect saved corrections
+
+On reopening, **저장 결과 확인 중** checks the capture ID and date, record,
+small reader and configuration inputs, master pin, model change hints and
+saved outputs. **저장됨 (완료)** and **저장됨 (부분)** identify previous results.
+The normal display path skips hashing the stitched images, raw master and
+unchanged model. It assumes the owner keeps the originals intact. It does
+not certify offline edits. Unresolved fields stay unknown. New captures and
+unfinished readers continue through normal processing. A missing previously
+recorded result or a damaged report needs attention. Other readers can still
+supply their values.
+
+In **전당 기록 보정 → 기존 기록**:
+
+- **캡처 UUID 복사** copies only the displayed ID, even for disabled and
+  archived records. Check the success or failure message. Copying does not
+  select the row or start work.
+- **선택 검사** checks selected confirmed KR records, including completed rows.
+  **전체 검사** covers confirmed Standard and owned InheritanceOnly records
+  on both shelves. An owned inheritance record contributes one Campaign pair.
+  Wait until startup work and capture finish. Inspection checks the full
+  bindings and saved outputs without running OCR or repairing results.
+  **검사 취소** stops the sweep at a reader boundary. The pending count is
+  in reader/record pairs. Only a successful full sweep advances
+  **마지막 전체 검사 성공**. Valid partial results count as checked.
+  Older results that pass all checks and need only a proof upgrade stay
+  visible and count as checked. Inspection leaves their receipts unchanged.
+- For **확인 필요**, review the affected reader and inputs before choosing
+  **선택한 기록 처리**. When startup flags a missing or damaged result, you
+  can use this action directly. Repair preserves valid partial results from
+  the other readers. This action can run OCR. Processing a partial result
+  explicitly can retry unresolved values. **새로고침** inventories records.
+
+For an approved model or master replacement, including at the same path,
+close the app before deployment. Update the approved master pin if needed.
+Use the [packaged preflight](windows-kr-prepare.md) against the intended
+root before relying on scores and apply only authorized work. Alternatively
+run **전체 검사** after reopening and explicitly process affected records.
+This signal matters for older receipts and replacements that preserve size
+and modification time. The path, size and time hint on newer model receipts
+only schedules checks. Reader changes affect their own bindings. An app
+version change alone does not request OCR. Real OCR and publication retain
+full input verification.
+
 If only parent links or the relation bonus change, Campaign, Numeric and Green Skills
 can reuse saved results when their receipts prove that all other record data and
-reader inputs match. Exact-match older receipts get this proof as they are reused.
-For a complete Campaign result, the app can refresh the derived record with the
+reader inputs match. The app can display an exact-match older receipt without
+writing a proof. Use guarded preparation to add the proof before changing
+parent links. A change without the required proof still needs full validation.
+For a complete Standard Campaign result, the app can refresh the derived record with the
 current parent metadata without changing the original OCR report or its output.
 A partial result remains partial and does not produce a complete derived record.
 An explicit partial-result retry shows **재시도 준비 중** during setup.
@@ -196,6 +265,43 @@ The position number starts at one and follows the capture order. A missing name
 does not negate a green icon. Older reports cannot supply discarded readings.
 Race strategy stores a class without raw OCR text, so its raw result is unavailable.
 Opening the preview and switching modes only displays existing evidence.
+
+### Reviewed factors in Hall of Fame management
+
+For an owned Standard or InheritanceOnly record, register a completed review
+against its current KR library. An agent can register the CLI result directly.
+Use the KR data root and the capture folder under its active or archive shelf.
+
+```powershell
+& $Python tool/kr_factor_ocr/register_reviewed_factors.py --root $KrRoot --capture $Capture --review $Review --output $RecordKr --receipt $Comparison
+```
+
+For a verified handoff package use `--package $Package --package-sha256 $Sha256`
+in place of the output and receipt arguments. To replace an existing registration,
+supply its current registration digest with `--replace-sha256`. A rejected replacement
+leaves the previous selection in effect. Keep the private registrations under
+`kr-results/reviewed-factors` with the library.
+
+Open **전당 입성 관리** or use **검수 인자 새로고침** after registration or an
+external input change. Wait for verification to finish before filtering or exporting.
+**검수** uses all three registered groups. **원본** uses the saved capture while
+checking, when registration is absent, or when the registration conflicts, cannot
+be read, or no longer matches the capture or module. Hover over the source for details.
+The counts cover the selected shelf before filtering. A review draft or a raw OCR
+preview alone supplies no reviewed groups.
+
+When the KR desktop app archives a capture, it keeps a digest receipt alongside
+the registrations. Both archive options still discard the original prediction
+and either remove images or resize them. The receipt links the original inputs
+to the remaining archive files so an existing selection survives and an agent
+can register a compatible completed review later. Keep this receipt with the
+library. If earlier archiving already discarded inputs without a receipt, or
+if a retained file changes, the grid falls back to **원본**. No lost pixels
+are recovered and no additional copy of the original images is kept.
+
+The factor columns, available choices, comparisons, scripts and grid CSV use
+the same selection. Statistics, ancestry matching, enhancement merge, learned
+skills, raw previews and original JSON/ZIP exports continue to use their existing inputs.
 
 ### Factor readings from the local workflow
 
@@ -320,7 +426,34 @@ For explicit CLI reuse of saved App settings, read-only preflight and opt-in loc
 receipts, see the [adapter protocol](../tool/kr_factor_ocr/APP_PROTOCOL.md#explicit-cli-settings-reuse-and-read-only-preflight).
 These are CLI options; the Flutter settings and UI are unchanged.
 
+## Green-skill white factors
+
+Under **전당 입성 관리 → 새 열 추가 → 인자**, add **녹색 백인자**.
+It starts with a zero star minimum so every otherwise eligible row remains
+visible. Use the subject control to include parents or count only the trainee.
+Raise the minimum to one to require a known match. Switching to the combined
+star and count condition caps the per-holder minimum at three stars immediately,
+even if the previous star sum was higher. Existing filters still apply
+even when hidden. **초록 스킬** filters learned skills and can exclude
+inheritance-only rows. Remove that filter or use a separate preset to view both types.
+
+[Register the reviewed factor result](#reviewed-factors-in-hall-of-fame-management)
+and configure the campaign reader with the installed module directory and pinned
+raw KR master. The column reads the KR skill icon through the linked skill ID
+for normal skill factors only. Unique factors are excluded. **미확인** means the
+review or mapping is unavailable. A named list can show known matches alongside
+that warning. An incomplete total remains unknown. Use **검수 인자 새로고침**
+after registration or to retry the lookup. This lookup runs locally and does
+not rerun OCR.
+
 ## Record-management display names
+
+In **전당 입성 관리 → 새 열 추가**, **청색 인자** and **적색 인자** start
+with a minimum star sum of zero. Adding either or both keeps records with
+no matching factor visible, including 계승 records. Other filters still apply.
+Existing presets retain their saved thresholds. To show all otherwise matching
+records, open each affected column and set **판정 기준** to **별 합계** and
+**별 개수** to **0**. Resetting a shortcut's filter also restores its new default.
 
 The KR record table shows Korean names in factor cells, factor selection and column tooltips.
 The shared statistics widget labels its four strategy slots 도주, 선행, 선입 and 추입.

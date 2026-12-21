@@ -90,11 +90,17 @@ class DateTimeColumnSpec extends ColumnSpec<DateTime> with DateTimeColumnSpecMap
     required this.id,
     required this.title,
     required this.parser,
-    required this.predicate,
+    required IsInRangeDateTimePredicate predicate,
     this.hidden = false,
     this.description,
     this.width,
-  });
+  }) : predicate = parser is RegistrationDateParser
+           ? IsInRangeDateTimePredicate(min: _calendarUtc(predicate.min), max: _calendarUtc(predicate.max))
+           : predicate;
+
+  // Presets serialize instants as UTC. Preserve the selected calendar day
+  // across a save/reopen even when local midnight falls on the previous UTC day.
+  static DateTime? _calendarUtc(DateTime? date) => date == null ? null : DateTime.utc(date.year, date.month, date.day);
 
   @override
   ColumnDescription get typeDescription => _typeDescription(parser);

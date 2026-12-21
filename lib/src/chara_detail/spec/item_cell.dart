@@ -183,7 +183,8 @@ class ItemCellData implements RenderedCellData {
   final String csv;
 
   ItemCellData({required List<CellItem> items, this.summary, required this.csv})
-    : items = List.unmodifiable(items),
+    : _source = null,
+      items = List.unmodifiable(items),
       assert(summary == null || items.isEmpty);
 
   /// A difference-display cell: the record's [own] items against the compared rows' tally, as
@@ -196,11 +197,19 @@ class ItemCellData implements RenderedCellData {
     DifferencePlaceholders placeholders, {
     required bool hideCommon,
     required this.csv,
-  }) : items = _DifferenceItems(own, placeholders, hideCommon: hideCommon),
+  }) : _source = null,
+       items = _DifferenceItems(own, placeholders, hideCommon: hideCommon),
        summary = null;
 
   @override
-  Object get paintState => this;
+  Object get paintState => _source == null ? this : (this, _source);
+
+  final String? _source;
+  ItemCellData._withSource(ItemCellData data, this._source)
+    : items = data.items,
+      summary = data.summary,
+      csv = data.csv;
+  ItemCellData withSource(String source) => ItemCellData._withSource(this, source);
 
   @override
   CellSelectedCallback? get onSelected => null;

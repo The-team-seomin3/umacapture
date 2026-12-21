@@ -86,8 +86,8 @@ class CampaignRuntime {
     if (metadata is! Map ||
         metadata['record_id'] is! Map ||
         metadata['record_id']['self'] != id ||
-        const {'InheritanceOnly', 'FriendInheritance'}.contains(metadata['record_type'])) {
-      throw const FormatException('이 기록은 선택한 ID의 전체 캡처가 아닙니다.');
+        metadata['record_type'] == 'FriendInheritance') {
+      throw const FormatException('선택한 기록의 ID 또는 캡처 유형을 확인하세요.');
     }
     for (final key in ['region', 'recognizer_version']) {
       if (metadata[key] is! String || metadata[key] != version[key]) {
@@ -106,6 +106,17 @@ class CampaignRuntime {
     final record = await _snapshot(id, captureDirectory, binding, null);
     final receipt = await _inspectReceipt(id, captureDirectory, binding, record);
     return receipt.update == null ? receipt.projection : null;
+  }
+
+  /// Display-only path. Never publishes a proof, derivative or new result.
+  Future<KrReceiptInspection<CampaignProjection>?> restore(String id, String captureDirectory, String date) async {
+    final pointer = _pointer(id);
+    if (!await pointer.exists()) return KrReceiptInspection(KrReceiptStatus.missing);
+    await _checkInputs(id, captureDirectory);
+    final binding = await krDisplayBinding(pointer, {..._inputs(captureDirectory), ..._readerFiles});
+    if (binding == null || binding['master'] != masterSha256.toLowerCase()) return null;
+    final record = await _snapshot(id, captureDirectory, binding, date);
+    return _inspectReceipt(id, captureDirectory, binding, record);
   }
 
   Future<KrReceiptInspection<CampaignProjection>> inspect(
@@ -159,8 +170,15 @@ class CampaignRuntime {
     String id,
     String captureDirectory, {
     bool force = false,
+    String? expectedCapturedDate,
     void Function(bool running)? onReaderExecution,
-  }) => _process(id, captureDirectory, force: force, onReaderExecution: onReaderExecution);
+  }) => _process(
+    id,
+    captureDirectory,
+    force: force,
+    expectedCapturedDate: expectedCapturedDate,
+    onReaderExecution: onReaderExecution,
+  );
 
   Future<CampaignProjection> processPlanned(
     String id,
@@ -192,7 +210,7 @@ class CampaignRuntime {
         metadata['record_id'] is! Map ||
         metadata['record_id']['self'] != id ||
         (expectedCapturedDate != null && metadata['captured_date'] != expectedCapturedDate) ||
-        const {'InheritanceOnly', 'FriendInheritance'}.contains(metadata['record_type'])) {
+        metadata['record_type'] == 'FriendInheritance') {
       throw const FormatException('The capture identity does not match the queue journal.');
     }
     final version = await _boundJson(paths, binding, 'version_info.json');
@@ -284,6 +302,7 @@ class CampaignRuntime {
         'attempt': p.basename(attempt.path),
         'exit': result.exitCode,
         'binding': before,
+        'model_hint': await krModelHint(model),
         'report_sha256': parsed.reportDigest,
         'record_proof': ?record.proof,
       }),
@@ -311,12 +330,16 @@ class CampaignRuntime {
       throw const FormatException('캠페인 결과의 버전, 완료 상태 또는 입력 해시가 일치하지 않습니다.');
     }
     final native = record.record;
-    final nativeRaces = (native['races'] as List).cast<Map<String, dynamic>>();
+    final inheritance = native['metadata']['record_type'] == 'InheritanceOnly';
+    final nativeRaces = inheritance
+        ? const <Map<String, dynamic>>[]
+        : (native['races'] as List).cast<Map<String, dynamic>>();
     final titles = (await _boundJson(paths, origin, 'race_title_info.json') as List).cast<Map<String, dynamic>>();
     final aliases = await _boundJson(paths, origin, 'scenario_aliases') as Map<String, dynamic>;
     final labels = await _boundJson(paths, origin, 'labels.json') as Map<String, dynamic>;
     final projection = CampaignProjection.fromReport(
       report,
+      inheritanceOnly: inheritance,
       nativePlacings: [for (final race in nativeRaces) race['position'] as int],
       titleGids: {for (final title in titles) title['sid'] as int: title['gid'] as int},
       g1Sids: {
@@ -329,7 +352,7 @@ class CampaignRuntime {
     );
     final derivedFile = File(p.join(output, 'record-kr-campaign.json'));
     List<int>? currentDerived;
-    if (code == 0) {
+    if (code == 0 && !inheritance) {
       final data = await derivedFile.readAsBytes();
       if (sha256.convert(data).toString() != report['derived_sha256']) throw const FormatException('파생 기록 해시 불일치');
       // A complete receipt may change only these native fields and race titles.
@@ -354,7 +377,7 @@ class CampaignRuntime {
         currentDerived = utf8.encode(jsonEncode(corrected));
       }
     } else if (report.containsKey('derived_sha256') || await derivedFile.exists()) {
-      throw const FormatException('부분 판독 결과에 예기치 않은 파생 기록이 있습니다.');
+      throw const FormatException('예기치 않은 캠페인 파생 기록이 있습니다.');
     }
     return (projection: projection, reportDigest: sha256.convert(bytes).toString(), derived: currentDerived);
   }

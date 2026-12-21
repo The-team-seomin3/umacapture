@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+import copy
 import json
 from pathlib import Path
 import re
@@ -10,8 +11,8 @@ import unicodedata
 import numpy as np
 
 
-FIELD_LABELS = {"통산성적": "race_summary", "획득팬수": "fans", "육성시나리오": "scenario", "등록일": "trained_date"}
-FIELD_CONFIG = {"race_summary": "fans_value", "fans": "fans_value", "scenario": "scenario", "trained_date": "trained_date"}
+FIELD_LABELS = {"통산성적": "race_summary", "획득팬수": "fans", "육성시나리오": "scenario", "등록일": "registration_date"}
+FIELD_CONFIG = {"race_summary": "fans_value", "fans": "fans_value", "scenario": "scenario", "registration_date": "trained_date"}
 
 
 def label_key(text):
@@ -89,7 +90,7 @@ def read_boxes(image, boxes, ocr):
     return values
 
 
-def read_fields(image, predictions, config, ocr, scenario_labels, scenario_aliases=None):
+def read_fields(image, predictions, config, ocr, scenario_labels, scenario_aliases=None, *, inheritance_only=False):
     """Return resolved values or explicit unknowns plus OCR evidence for each field."""
     if scenario_aliases is None:
         # Lookup by exact canonical title, never by a cross-region numeric scenario ID.
@@ -99,9 +100,14 @@ def read_fields(image, predictions, config, ocr, scenario_labels, scenario_alias
     rectangles = sorted((rectangle(r) for r in predictions if r["model"] == "campaign_field"), key=lambda b: b[1])
     label_boxes = [(x, y - 2, right, bottom + 3) for x, y, right, bottom in rectangles]
     labels = read_boxes(image, label_boxes, ocr)
+    # The inheritance screen names the same field 선택 시나리오.
+    # Both exact labels share one field so duplicate evidence stays unresolved.
+    field_labels = {**FIELD_LABELS, "선택시나리오": "scenario"} if inheritance_only else FIELD_LABELS
     fields = {}
     for field, key in FIELD_CONFIG.items():
-        found = [i for i, (s, _) in enumerate(labels) if FIELD_LABELS.get(label_key(s)) == field]
+        if inheritance_only and field not in ("scenario", "registration_date"):
+            continue
+        found = [i for i, (s, _) in enumerate(labels) if field_labels.get(label_key(s)) == field]
         result = {"status": "unresolved", "value": None, "evidence": []}
         fields[field] = result
         if len(found) != 1:
@@ -142,4 +148,9 @@ def read_fields(image, predictions, config, ocr, scenario_labels, scenario_alias
             result["reason"] = "unresolved_value"
         else:
             result.update(status="resolved", value=value)
+    if not inheritance_only:
+        # Standard's historical correction used this visible label as trained_date.
+        # Preserve its existing output contract and independently expose the label
+        # reading as registration_date, never deriving it from stored metadata.
+        fields["trained_date"] = copy.deepcopy(fields["registration_date"])
     return fields

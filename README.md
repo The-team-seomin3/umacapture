@@ -18,14 +18,19 @@ The built-in game recognizer remains Japanese. The optional
 OCR, explicit pixel review and safe export after the ordinary three-tab capture.
 The [offline OCR and reviewed JSON export](tool/kr_factor_ocr/README.md) verifies
 factors. Copied non-factor values remain unverified.
+After [registering a completed KR review](tool/kr_factor_ocr/README.md#register-a-reviewed-factor-result-for-hall-of-fame-management),
+the KR Hall of Fame grid uses the reviewed factors for display, filtering,
+sorting, scripts and grid CSV. Records without a compatible registration
+show labeled native values. Registration preserves the original capture.
 The [private Python handoff](tool/kr_capture_handoff/README.md) resumes reviewed KR batches
 and packages representative evidence for Evaluator. It can additionally
 [check private KR load receipts](tool/kr_capture_handoff/README.md#representative-load-receipts)
 against the registered installation before packaging.
 [Resolve the designated SID mapping](tool/kr_capture_handoff/README.md#resolve-a-designated-mapping-for-scout-and-evaluator)
 from the public catalog for Scout and Evaluator using the private batch pins.
-The optional [field verification procedure](tool/kr_capture_handoff/README.md#supplier-field-verification-and-receiver-check)
-binds pixel-reviewed training values to the exact batch without rewriting records.
+The [certified handoff finalization procedure](tool/kr_capture_handoff/README.md#supplier-field-verification-and-receiver-check)
+binds pixel-reviewed training values to the exact batch without rewriting records
+and checks the detached certificate before recording certified upload intent.
 Automatic Korean factor OCR currently has low recognition accuracy. AI models are
 being used to supplement recognition while this workflow is being refined.
 The automatic OCR diagnostic pass covered **14 captures** and **1,234 factor rows**,

@@ -1973,7 +1973,10 @@ class CharaDetailRecordStorage extends AsyncNotifier<List<CharaDetailRecord>>
           notifyDuplicate: notifyDuplicate,
           initialCapture: liveCapture && isKoreanFactorApp && !record.isInheritanceOnly && getBy(id: id) == null,
         );
-        if (admitted && liveCapture && isKoreanFactorApp && !record.isInheritanceOnly) {
+        if (admitted &&
+            liveCapture &&
+            isKoreanFactorApp &&
+            record.metadata.recordType != RecordType.friendInheritance) {
           admitCampaignCapture(ref, record.id, record.metadata.capturedDate, captureSession);
         }
       case RecordQuarantined():

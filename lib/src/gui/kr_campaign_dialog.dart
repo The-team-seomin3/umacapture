@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/src/core/campaign_queue.dart';
@@ -14,6 +15,7 @@ const _fieldLabels = {
 };
 
 const _statusLabels = {
+  'attention': '확인 필요',
   'eligible': '처리 가능',
   'current': '최신',
   'partial': '부분 확인',
@@ -23,6 +25,7 @@ const _statusLabels = {
   'running': '보정 중',
   'validating': '판독 결과 확인 중',
   'missing': '입력 누락',
+  'notApplicable': '해당 없음',
   'incompatible': '호환되지 않음',
   'error': '처리 실패',
   'cancelled': '취소됨',
@@ -180,12 +183,27 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
     ],
   );
 
+  Future<void> _copy(String id) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: id));
+      if (mounted) setState(() => _message = '캡처 UUID를 복사했습니다.');
+    } catch (_) {
+      if (mounted) setState(() => _message = '캡처 UUID를 복사하지 못했습니다.');
+    }
+  }
+
   Widget _records(CampaignQueueState state) {
     final entries = state.entries;
     final eligible = entries.keys.where((key) => entries[key]!.canProcess).toList();
     final selected = eligible.where(_selected.contains).toList();
     final known = eligible.where((key) => entries[key]!.knownKr).toList();
     final rows = entries.entries.toList();
+    final queue = ref.read(campaignQueueProvider.notifier);
+    final selectable = entries.keys
+        .where((k) => entries[k]!.knownKr && (entries[k]!.canProcess || entries[k]!.status == 'current'))
+        .toSet();
+    final checking = _selected.intersection(selectable);
+    final disabled = state.busy || _refreshing || _saving || state.inspecting;
     return Column(
       children: [
         Padding(
@@ -195,16 +213,26 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
             runSpacing: 4,
             children: [
               TextButton.icon(
-                onPressed: _refreshing ? null : _refresh,
+                onPressed: _refreshing || state.inspecting ? null : _refresh,
                 icon: const Icon(Icons.refresh),
                 label: const Text('새로고침'),
               ),
+              OutlinedButton(
+                onPressed: disabled || checking.isEmpty ? null : () => queue.inspect(checking),
+                child: Text('선택 검사 (${checking.length})'),
+              ),
+              OutlinedButton(
+                onPressed: disabled || !entries.values.any((row) => row.knownKr) ? null : () => queue.inspect(),
+                child: const Text('전체 검사'),
+              ),
+              if (state.inspecting)
+                TextButton(onPressed: queue.cancelInspection, child: Text('검사 취소 (남은 ${state.remaining}건)')),
               FilledButton(
-                onPressed: selected.isEmpty || _refreshing ? null : () => _enqueue(selected),
+                onPressed: selected.isEmpty || _refreshing || state.inspecting ? null : () => _enqueue(selected),
                 child: Text('선택한 기록 처리 (${selected.length})'),
               ),
               OutlinedButton(
-                onPressed: known.isEmpty || _refreshing ? null : () => _enqueue(known),
+                onPressed: known.isEmpty || _refreshing || state.inspecting ? null : () => _enqueue(known),
                 child: Text('확인된 KR 기록 모두 처리 (${known.length})'),
               ),
               if (state.busy || entries.values.any((entry) => entry.status == 'queued'))
@@ -212,6 +240,8 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
             ],
           ),
         ),
+        Text('마지막 전체 검사 성공 · ${state.lastFullCheck?.toLocal().toString().split('.').first ?? '없음'}'),
+        if (state.summary != null) Text(state.summary!),
         if (state.restorePaused) const Text('캡처가 끝나면 기존 기록 확인을 계속합니다.'),
         if (state.busy) Text('확인된 결과 ${state.verifiedResultCount}개'),
         if (_refreshing) const LinearProgressIndicator(),
@@ -223,29 +253,47 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
                   itemBuilder: (context, index) {
                     final row = rows[index];
                     final entry = row.value;
+                    final canSelect = entry.canProcess || selectable.contains(row.key);
+                    String label(String stage, String status) {
+                      final saved = state.saved.contains('${row.key}/$stage');
+                      if (saved) return status == 'partial' ? '저장됨 (부분)' : '저장됨 (완료)';
+                      return _statusLabels[status] ?? status;
+                    }
+
                     final details = [
-                      '캠페인 ${_statusLabels[entry.status] ?? entry.status}',
-                      '평가점·스탯 ${_statusLabels[entry.numeric.status] ?? entry.numeric.status}',
+                      '캠페인 ${label('campaign', entry.status)}',
+                      '평가점·스탯 ${label('numeric', entry.numeric.status)}',
                       if (entry.numeric.detail.isNotEmpty) entry.numeric.detail,
-                      '녹색 스킬 ${_statusLabels[entry.greenSkill.status] ?? entry.greenSkill.status}',
+                      '녹색 스킬 ${label('greenSkill', entry.greenSkill.status)}',
                       if (entry.greenSkill.detail.isNotEmpty) entry.greenSkill.detail,
                       if (!entry.knownKr) '캡처 언어 미확인',
                       if (entry.detail.isNotEmpty) entry.detail,
                     ].join(' · ');
-                    return CheckboxListTile(
-                      key: ValueKey(row.key),
-                      title: Text('${entry.shelf == 'archive' ? '보관' : '활성'} · ${entry.id}'),
-                      subtitle: Text(details),
-                      value: entry.canProcess && _selected.contains(row.key),
-                      onChanged: entry.canProcess
-                          ? (value) => setState(() {
-                              if (value == true) {
-                                _selected.add(row.key);
-                              } else {
-                                _selected.remove(row.key);
-                              }
-                            })
-                          : null,
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: CheckboxListTile(
+                            key: ValueKey(row.key),
+                            title: Text('${entry.shelf == 'archive' ? '보관' : '활성'} · ${entry.id}'),
+                            subtitle: Text(details),
+                            value: canSelect && _selected.contains(row.key),
+                            onChanged: canSelect && !state.inspecting
+                                ? (value) => setState(() {
+                                    if (value == true) {
+                                      _selected.add(row.key);
+                                    } else {
+                                      _selected.remove(row.key);
+                                    }
+                                  })
+                                : null,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '캡처 UUID 복사',
+                          icon: const Icon(Icons.copy),
+                          onPressed: () => _copy(entry.id),
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -284,8 +332,8 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
                   Tab(text: '보정 설정'),
                 ],
               ),
-              if (state.error != null || _message != null)
-                Padding(padding: const EdgeInsets.all(8), child: SelectableText(state.error ?? _message!)),
+              if (state.error != null) Text(state.error!, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (_message != null) Padding(padding: const EdgeInsets.all(8), child: SelectableText(_message!)),
               Expanded(child: TabBarView(children: [_records(state), _settings()])),
             ],
           ),

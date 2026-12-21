@@ -299,17 +299,18 @@ void main() {
     }
   });
 
-  test('preflight rejects a different record or module, inheritance, missing evidence and unsafe output', () async {
+  test('preflight allows owned inheritance and rejects friend inheritance, wrong input and unsafe output', () async {
     await expectLater(runtime().checkEligible('x', capture), throwsFormatException);
     await expectLater(runtime(cachePath: p.join(capture, 'results')).process('r', capture), throwsFormatException);
     expect(Directory(p.join(capture, 'results')).existsSync(), isFalse);
     await expectLater(runtime(pin: '0' * 64).process('r', capture), throwsFormatException);
     final native = jsonDecode(File(p.join(capture, 'record.json')).readAsStringSync());
-    for (final type in ['InheritanceOnly', 'FriendInheritance']) {
-      native['metadata']['record_type'] = type;
-      write('active/r/record.json', native);
-      await expectLater(runtime().checkEligible('r', capture), throwsFormatException);
-    }
+    native['metadata']['record_type'] = 'InheritanceOnly';
+    write('active/r/record.json', native);
+    await runtime().checkEligible('r', capture);
+    native['metadata']['record_type'] = 'FriendInheritance';
+    write('active/r/record.json', native);
+    await expectLater(runtime().checkEligible('r', capture), throwsFormatException);
     native['metadata']['record_type'] = 'FriendStandard';
     write('active/r/record.json', native);
     write('modules/version_info.json', {'region': 'JPN', 'recognizer_version': 'other'});

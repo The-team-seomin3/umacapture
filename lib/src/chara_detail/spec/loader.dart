@@ -12,6 +12,9 @@ import 'package:trina_grid/trina_grid.dart';
 
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/green_factor.dart';
+import '/src/chara_detail/spec/reviewed_factors.dart';
+import '/src/chara_detail/spec/script.dart';
 import '/src/chara_detail/spec/campaign_column.dart';
 import '/src/chara_detail/spec/green_skill_column.dart';
 import '/src/chara_detail/spec/item_cell.dart';
@@ -259,8 +262,9 @@ final factorMasterRankProvider = Provider<Map<int, int>>((ref) {
 });
 
 final availableFactorInfoProvider = Provider<List<FactorInfo>>((ref) {
-  final records = ref.watch(charaDetailRecordStorageProvider);
-  final ids = records.map((r) => r.factors.flattened.map((f) => f.id)).flattened.toSet();
+  final records = ref.watch(managementRecordsProvider);
+  final reviews = ref.watch(managementFactorsProvider);
+  final ids = {for (final record in records) ...reviews.forRecord(record).uniqueIds};
   return ref.watch(factorInfoProvider).where((e) => ids.contains(e.sid)).toList();
 });
 
@@ -1081,6 +1085,12 @@ Grid _buildGrid(
   // container columns show a pass/fail cell), so flatten the forest for display.
   final displaySpecs = flattenForest(specList);
 
+  final reviews =
+      useReviewedFactors && displaySpecs.any((spec) => spec is ColumnSpec<FactorSet> || spec is ScriptColumnSpec)
+      ? ref.watch(managementFactorsProvider)
+      : null;
+
+  final factorValues = reviews == null ? null : recordList.map(reviews.forColumn).toList();
   final campaignColumns = <String, CampaignGridColumn>{
     for (final spec in displaySpecs) spec.id: ?CampaignGridColumn.forSpec(ref, spec),
   };
@@ -1094,7 +1104,10 @@ Grid _buildGrid(
   final parsedById = <String, List>{};
   for (final spec in displaySpecs) {
     if (!spec.acceptsChildren) {
-      parsedById[spec.id] = spec.parse(ref, recordList);
+      parsedById[spec.id] =
+          factorValues != null && spec is ColumnSpec<FactorSet> && spec.builderId != greenFactorBuilderId
+          ? factorValues
+          : spec.parse(ref, recordList);
     }
   }
 
@@ -1134,6 +1147,15 @@ Grid _buildGrid(
   final columns = visibleSpecs.map((spec) {
     final column = spec.plutoColumn(ref);
     if (campaignColumns.containsKey(spec.id)) column.renderer = CampaignGridColumn.render;
+    if (reviews != null && (spec is ColumnSpec<FactorSet> || spec is ScriptColumnSpec)) {
+      final render = column.renderer!;
+      column.renderer = (context) {
+        final record = context.row.getUserData<CharaDetailRecord>()!;
+        final source = reviews.source(record);
+        if (spec.builderId == greenFactorBuilderId && source != FactorSource.reviewed) return render(context);
+        return FactorSourceLabel(source: source, child: render(context));
+      };
+    }
     return column;
   }).toList();
   // Sanitize pinned widths read back from storage (see ColumnSpec.clampedWidth):
@@ -1182,6 +1204,13 @@ Grid _buildGrid(
     }
     final native = cellBuilders[spec.id]!(parsedById[spec.id]![rowIndex]);
     final record = recordList[rowIndex];
+    if (reviews != null && spec is ColumnSpec<FactorSet>) {
+      final data = native.getUserData<ItemCellData>()!;
+      final source = reviews.source(record);
+      if (spec.builderId != greenFactorBuilderId || source == FactorSource.reviewed) {
+        native.setUserData(data.withSource(source.name));
+      }
+    }
     return greenColumns[spec.id]?.cell(record, native) ?? campaignColumns[spec.id]?.cell(record, native) ?? native;
   }
 

@@ -10,6 +10,20 @@ override only in that process and close the shell at the end of the test.
 For capture verification and queue admission before preparation, see
 [Prepare newly captured KR records](kr-factor-app.md#prepare-newly-captured-kr-records).
 
+After an approved same-path model replacement, run preflight on the target
+package and root even when file length and timestamps match. Review affected
+pairs before any authorized apply. The [saved display and inspection controls](kr-factor-app.md#restore-and-inspect-saved-corrections)
+distinguish ordinary reopening from a full check.
+
+For a KR-confirmed owned `InheritanceOnly` record, expect one Campaign pair
+and no Numeric or Green Skills pairs. Check that an unconfirmed or cancelled
+record stays blocked. After an authorized isolated apply, verify the scenario
+and **등록일** in the app, including one control whose registration differs from
+capture. Expect a partial report when only one field resolves. Even a complete
+inheritance report has no derived JSON. Repeat preflight should reuse both
+complete and partial results. Use a full record for the three-reader and
+derived-refresh exercises below.
+
 Preflight is read-only. A reusable pair without an action is skipped by apply.
 A reusable pair with `proof_upgrade` saves a proof for an exact-match older
 receipt. `derived_refresh` selects the current complete Campaign derivative

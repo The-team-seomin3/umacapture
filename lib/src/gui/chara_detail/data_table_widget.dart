@@ -10,6 +10,7 @@ import 'package:trina_grid/trina_grid.dart';
 import '/const.dart';
 import '/src/chara_detail/chara_detail_record.dart';
 import '/src/chara_detail/spec/base.dart';
+import '/src/chara_detail/spec/reviewed_factors.dart';
 import '/src/chara_detail/spec/item_cell_text.dart';
 import '/src/chara_detail/spec/loader.dart';
 import '/src/chara_detail/storage.dart';
@@ -1765,6 +1766,7 @@ class CharaDetailDataTableLoaderLayer extends ConsumerWidget {
     return Column(
       children: const [
         _QuarantineBannerWidget(),
+        if (useReviewedFactors) FactorReviewStatus(),
         // Quarantined and unavailable records are different conditions with
         // different remedies, so they get one banner each rather than a merged
         // count: a quarantined record was moved aside and is inspected in the

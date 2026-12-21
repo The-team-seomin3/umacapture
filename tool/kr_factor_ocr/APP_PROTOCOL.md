@@ -319,6 +319,81 @@ existing full validation, stable master-copy and review/export authority.
 `--report` is rejected for preflight so that even optional reports cannot make
 the preflight operation write. Redirect stdout yourself only when explicitly desired.
 
+### Reviewed factor registration
+
+Use `register_reviewed_factors.py` after a completed adapter export, or to
+register an existing validated export or handoff package. It accepts absolute
+`--root`, `--capture` (the active or archived record folder in that root),
+`--review` (the exact saved review), and either `--output` plus `--receipt`
+or `--package` plus `--package-sha256`. The current module is read from
+`ROOT/modules`. This is a separate local supplier operation; the review/export
+JSON protocol is unchanged.
+
+The registration file is
+`ROOT/kr-results/reviewed-factors/<sha256 of UTF-8 record_id.self>.json`.
+It contains these fields:
+
+| Key | Value |
+| --- | --- |
+| `version` | Integer 1 |
+| `record_id` | Original record ID, matching the capture directory |
+| `record_type` | `Standard` (including legacy omitted type) or `InheritanceOnly` |
+| `recognizer_version` | Original version string |
+| `source_sha256` | Digests of exact `record.json`, `prediction.json`, `factor.json`, `factor.png` bytes |
+| `module_sha256` | Digests of exact `factor_info.json` and `version_info.json` bytes |
+| `review_sha256`, `output_sha256` | Exact completed-review and exported record byte digests |
+| `supplier_kind` | `validated_export_receipt` or `handoff_package` |
+| `supplier_sha256` | Comparison receipt or outer ZIP byte digest |
+| `factors` | Exactly `self`, `parent1`, `parent2`, ordered arrays of `{"id": <nonnegative SID>, "star": <1..3>}` |
+
+SID 0 is valid. Preserve order, repeats and reviewed stars. The registration
+producer checks the exact source and module compatibility, supplier completion
+and review/output identity, and projects only the verified factor rows. It
+does not rerun the supplier's OCR/master review. For package input, the supplier
+receipt also binds the complete capture snapshot to the inner record and original
+review. Standalone receipt import supports older completed exports that predate
+the owner handoff field; an unexported draft is never valid evidence.
+
+The consumer reads the registered projection for a capture only when its version,
+record ID/type, original and current module byte pins, and factor shape match.
+It does not need access to the original review or output path at display time.
+The registration contains no absolute path. Treat absent, stale, malformed or
+incompatible results as unavailable, and label the native fallback. Do not mix
+factor sources across groups. Other native record data and raw preview remain
+on their existing paths.
+
+For ordinary archive disposal the app preserves a proof under
+`ROOT/kr-results/reviewed-factors/archive-<same hashed record ID>.json`.
+The proof is written by the archive executor, and contains exactly these fields:
+
+| Key | Value |
+| --- | --- |
+| `version` | Integer 1 |
+| `record_id` | Original record ID |
+| `source_sha256` | Four full original digests as above, before disposal |
+| `retained_sha256` | All five keys `record.json`, `prediction.json`, `factor.json`, `factor.png`, `factor.jpg`; each exact retained digest or null if absent |
+| `package_source_sha256` | The original full package source key calculated before disposal, or null if unavailable |
+
+The retained record digest must equal the original record digest, and
+`prediction.json` must be null after disposal. A null pin requires the
+corresponding file to be absent. On archived input the registration CLI checks
+the proof's ID, exact original/review pins and all retained file states, then
+checks the proof and current module again under the registration lock. It uses
+the original source pins for the registration. Package import after disposal
+also requires the original package source key to match its receipt. A full
+unchanged archive still supports the original full-source route; absent or
+incompatible proof cannot authorize a disposed archive. Active inputs always
+require the four actual original files.
+
+Publish the registration after checking the original/module pins under the
+registration file's exclusive lock. Identical bytes are idempotent; a different
+registration requires explicit `--replace-sha256` with the previous
+registration digest. Do not select a competing result based on file timestamps.
+On successful registration the command emits
+`{"status":"registered","registration_sha256":"<digest>"}` and exits 0.
+Failure exits 1 with `status: error` and an explanation; the earlier registration
+is preserved. No model inference or review reopening is required.
+
 ### Errors and optional private receipts
 
 Errors retain error_type/message and add stage, error_code, action.
