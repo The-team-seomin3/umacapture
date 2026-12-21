@@ -52,6 +52,11 @@ A Windows evidence transfer alone, including work by Capture Data or Collabo,
 does not establish a build, reader or UI deliverable. Labels help people find
 work. They do not assign work, route requests or authorize implementation.
 
+Use `#355C7D` for implementation-team label definitions, including new team
+labels. Keep this color distinct from the colors of GitHub default and shared
+organization routing labels. Preserve those existing default and routing-label
+definitions.
+
 ### Local evidence by task stage
 
 Use the applicable global entry's `docs/development-workflow.md#task-stages` with these local references.
