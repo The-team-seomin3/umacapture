@@ -66,8 +66,6 @@ def has_eo_and_clear_gap(glyph, cap):
     w = glyph.shape[1]
     if glyph[cap - 1, w // 3:2 * w // 3 + 1].any():
         return False
-    # Follow the ink run attached to the stem. A detached mark or the
-    # left consonant touching the stem cannot establish the vowel arm.
     upper = glyph[:cap]
     for x in range(w - 1, 2 * w // 3, -1):
         if not upper[1:-1, x].all():
@@ -77,6 +75,22 @@ def has_eo_and_clear_gap(glyph, cap):
         for y in range(2, cap - 2):
             if (w // 2 <= left[y] <= x - 2 and
                     left[1] >= left[y] + 2 and left[-2] >= left[y] + 2):
+                return True
+        # At the retained scale the ㅓ arm can touch ㅂ. Require an
+        # isolated horizontal bridge to the continuous stem, with the
+        # intervening strip clear immediately above and below. Both
+        # adjacent rows must also contain ink in the left consonant.
+        bridge_start = w // 2 + 1
+        stem_start = min(left[1], left[-2])
+        if stem_start - bridge_start < 2:
+            continue
+        for y in range(2, cap - 2):
+            if (left[y] < w // 2
+                    and upper[y, bridge_start:stem_start].all()
+                    and not upper[y - 1, bridge_start:stem_start].any()
+                    and not upper[y + 1, bridge_start:stem_start].any()
+                    and upper[y - 1, :bridge_start].any()
+                    and upper[y + 1, :bridge_start].any()):
                 return True
     return False
 

@@ -150,8 +150,37 @@ class RaceTests(TestCase):
             pending = read(crop)
             self.assertEqual((pending["status"], pending["title_sid"]), ("unresolved", None))
             self.assertEqual((pending["grade"], pending["position"]), ("G1", 1))
+        # A single connected bridge is valid when both neighboring rows
+        # keep the strip between the consonant and stem clear.
+        connected = title.copy()
+        connected[3:12, 9:14] = 255
+        connected[7, 9:14] = 0
+        row = read(connected)
+        self.assertEqual((row["status"], row["title_sid"], row["name_ko"]), ("resolved", 1, "벚꽃상"))
+        self.assertEqual((row["ocr_title"], row["ocr_scores"]["ocr_title"]), ("빛꽃상", .7499))
+        self.assertEqual(row["title_evidence"], "eo_and_final_jieut_in_title_crop")
+        self.assertEqual(read(connected, names={"빛꽃상": {2}, "벚꽃상": {1}})["title_sid"], 2)
+        self.assertIsNone(read(connected, names={"벚꽃상": {1, 2}})["title_sid"])
+        self.assertIsNone(read(connected, badge="OP")["title_sid"])
+
+        missing_bridge = connected.copy()
+        missing_bridge[7, 9:14] = 255
+        detached_bridge = connected.copy()
+        detached_bridge[7, 13] = 255
+        filled_strip = connected.copy()
+        filled_strip[6, 9:14] = 0
+        extra_connected_stroke = connected.copy()
+        extra_connected_stroke[11, 8:11] = 0
+        clipped_connected = connected.copy()
+        clipped_connected[:3, 2:9] = 0
+        for crop in (missing_bridge, detached_bridge, filled_strip, extra_connected_stroke, clipped_connected):
+            pending = read(crop)
+            self.assertEqual((pending["status"], pending["title_sid"]), ("unresolved", None))
+            self.assertEqual((pending["grade"], pending["position"]), ("G1", 1))
+
         self.frame = np.pad(self.frame, ((0, 0), (0, 77), (0, 0)), constant_values=255)
         self.assertIsNone(read(title)["title_sid"])
+        self.assertIsNone(read(connected)["title_sid"])
 
     def test_g1_pixel_evidence_never_replaces_an_existing_title(self):
         entries = {1: (10, "벚꽃상", "grade_g1", None), 2: (20, "벗꽃상", "grade_g1", None)}
