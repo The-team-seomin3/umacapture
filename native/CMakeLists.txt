@@ -258,6 +258,13 @@ set(
 
 add_executable(umacapture_tests ${TEST_SOURCE_FILES})
 
+# Opt-in CI pilot. CMP0141 must be NEW before project() for embedded debug info.
+if(UMACAPTURE_TEST_LAUNCHER)
+    set_target_properties(umacapture_tests PROPERTIES
+            CXX_COMPILER_LAUNCHER "${UMACAPTURE_TEST_LAUNCHER}"
+            MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+endif()
+
 target_compile_options(
         umacapture_tests PRIVATE
         /wd4068

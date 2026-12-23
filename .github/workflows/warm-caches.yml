@@ -68,3 +68,11 @@ jobs:
 
       - name: Web dependencies
         uses: ./.github/actions/provision-web-deps
+
+      - name: Set up MSVC for the native object cache
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Warm native test objects on cache miss
+        uses: ./.github/actions/native-objects

@@ -821,6 +821,18 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("    runs-on: windows-2022", warm)
         self.assertIn("    concurrency:\n      group: warm-caches-", warm)
 
+    def test_native_object_writer_is_master_only(self):
+        root = Path(__file__).resolve().parents[2]
+        warm = (root / pr_scope.WARM_WORKFLOW).read_text()
+        self.assertEqual(warm.count("uses: ./.github/actions/native-objects"), 1)
+        action = (root / ".github/actions/native-objects/action.yml").read_text()
+        self.assertEqual(action.count("uses: actions/cache/save@"), 1)
+        save = action.split("uses: actions/cache/save@")[0].split("    - name:")[-1]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/master'", save)
+        self.assertIn("steps.objects.outputs.cache-hit != 'true'", save)
+        self.assertEqual(action.count("path: ${{ runner.temp }}/native-objects"), 2)
+        self.assertNotIn("path: ${{ runner.temp }}/sccache-tool", action)
+
     def test_actual_workflow_guards_every_windows_job_and_keeps_required_gates(self):
         path = Path(os.environ.get("CI_WORKFLOW_UNDER_TEST", Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"))
         self.assertIn("on:\n  pull_request:\n    branches: [master]", path.read_text())

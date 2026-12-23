@@ -23,6 +23,17 @@ packages before codegen, then `dart run build_runner build --force-jit` (`.bat` 
 Windows). Keep generated EOL handling in `.gitattributes`; no whole-tree formatting
 or normalization. Existing Git hooks remain applicable; do not bypass failed checks.
 
+## Native test object cache pilot
+
+On eligible Windows master pushes, Warm caches checks for an exact archive before
+building the Ninja Debug `umacapture_tests` target. The key includes runner image,
+compiler digest and path, SDK, workspace, native inputs and provisioning scripts.
+Bump the key version for changes to the build recipe outside those inputs.
+The launcher and embedded debug information apply only to this target when opted in.
+Only the sccache object directory is saved. The v0.19.0 tool is downloaded from
+its release and verified against pinned archive and executable hashes on demand.
+Local build commands and the other targets keep their defaults.
+
 ## Existing CI action allowlist
 
 The existing workflows use GitHub-authored actions plus these external references:
