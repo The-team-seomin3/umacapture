@@ -59,6 +59,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.3
+        with:
+          # Avoid duplicating the same large dependency cache under each PR ref.
+          enable-cache: false
       - name: Test the pinned offline CLI and review/export contracts
         env:
           PYTHONDONTWRITEBYTECODE: '1'
