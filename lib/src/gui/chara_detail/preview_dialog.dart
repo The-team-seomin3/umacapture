@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
@@ -260,6 +261,22 @@ class _KrPreviewImage {
   }
 }
 
+// Decode only the matched snapshot currently being annotated. A failed
+// decode leaves the original image/list path available and draws no markers.
+final _krPreviewPixelsProvider = FutureProvider.autoDispose.family<ByteData?, _KrPreviewImage>((ref, snapshot) async {
+  final codec = await ui.instantiateImageCodec(snapshot.bytes);
+  try {
+    final frame = await codec.getNextFrame();
+    try {
+      return await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    } finally {
+      frame.image.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
+});
+
 final krFactorPreviewProvider = FutureProvider.autoDispose
     .family<KrFactorLookup, (String, String, String, CharaDetailRecord)>(
       (ref, key) => readFactorPreview(key.$1, key.$2, key.$3, key.$4),
@@ -404,8 +421,13 @@ class _ImageViewerState extends ConsumerState<_ImageViewer> {
     final h = sizeInfo.intersection.height;
     final useSnapshot = tab != null && widget.krImages != null;
     final snapshot = useSnapshot ? widget.krImages![tab] : null;
-    final markers = snapshot != null && snapshot.matchesSize(w, h)
-        ? krRawMarkers(raw, snapshot.digest, w, h)
+    final markers =
+        snapshot != null &&
+            raw != null &&
+            raw.image == tab &&
+            raw.imageSha256 == snapshot.digest &&
+            snapshot.matchesSize(w, h)
+        ? krRawMarkers(context, raw, snapshot.digest, w, h, ref.watch(_krPreviewPixelsProvider(snapshot)).asData?.value)
         : const <Widget>[];
     return Stack(
       children: [

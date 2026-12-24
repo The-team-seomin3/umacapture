@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '/src/chara_detail/kr_raw_evidence.dart';
@@ -152,41 +154,123 @@ class KrRawPreviewList extends StatelessWidget {
   }
 }
 
-/// Places text only against the exact bytes bound by the report and within
-/// the original image coordinate system. The list still carries every reading.
-List<Widget> krRawMarkers(KrRawEvidence? evidence, String digest, int width, int height) {
-  if (evidence == null || evidence.imageSha256 != digest) return const [];
-  return [
+/// Finds an unmarked strip under each authenticated crop. Requiring a flat
+/// strip also protects source text and graphics with no saved rectangle.
+List<Widget> krRawMarkers(
+  BuildContext context,
+  KrRawEvidence? evidence,
+  String digest,
+  int width,
+  int height,
+  ByteData? rgba,
+) {
+  if (evidence == null || evidence.imageSha256 != digest || rgba?.lengthInBytes != width * height * 4) return const [];
+  Rect? inBounds(KrRawRect? rect) {
+    if (rect == null ||
+        rect.left < 0 ||
+        rect.top < 0 ||
+        rect.left >= rect.right ||
+        rect.top >= rect.bottom ||
+        rect.right > width ||
+        rect.bottom > height) {
+      return null;
+    }
+    return Rect.fromLTRB(rect.left.toDouble(), rect.top.toDouble(), rect.right.toDouble(), rect.bottom.toDouble());
+  }
+
+  final protected = [
     for (final field in evidence.fields)
-      for (final reading in field.readings)
-        if (reading.rect case final rect? when reading.text.isNotEmpty && rect.right <= width && rect.bottom <= height)
-          Positioned(
-            left: rect.left.toDouble(),
-            top: rect.top.toDouble(),
-            width: (rect.right - rect.left).toDouble(),
-            height: (rect.bottom - rect.top).toDouble(),
-            child: _KrRawMarker(reading),
-          ),
+      for (final reading in field.readings) ?inBounds(reading.rect),
   ];
+  final occupied = <Rect>[];
+  final markers = <Widget>[];
+  final colors = Theme.of(context).colorScheme;
+  final direction = Directionality.of(context);
+  final scaler = MediaQuery.textScalerOf(context);
+  for (final field in evidence.fields) {
+    // Campaign evidence can include independently measured label and value
+    // crops, including a second physical line. Other readers annotate only
+    // their first reading, even if a later view happens to have geometry.
+    final readings = evidence.image == KrRawImage.campaign ? field.readings : field.readings.take(1);
+    final seen = <Rect>{};
+    for (final reading in readings) {
+      final crop = inBounds(reading.rect);
+      if (crop == null ||
+          !seen.add(crop) ||
+          reading.text.isEmpty ||
+          reading.score == null ||
+          !const {null, 'original', 'label', 'value'}.contains(reading.role)) {
+        continue;
+      }
+      final caption = '${reading.text} · 점수 ${reading.score}';
+      final style = TextStyle(
+        inherit: false,
+        fontSize: 9,
+        color: _scoreColor(colors, reading.score),
+        backgroundColor: colors.surface,
+      );
+      final painter = TextPainter(
+        text: TextSpan(text: caption, style: style),
+        textDirection: direction,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final strip = Rect.fromLTWH(
+        crop.left,
+        crop.bottom + 2,
+        painter.width.ceilToDouble(),
+        painter.height.ceilToDouble(),
+      );
+      final clipped = painter.didExceedMaxLines || strip.isEmpty || strip.right > width || strip.bottom > height;
+      painter.dispose();
+      if (clipped ||
+          protected.where((rect) => rect == crop).length != 1 ||
+          protected.any(strip.overlaps) ||
+          occupied.any(strip.overlaps) ||
+          !_flatStrip(rgba!, width, strip)) {
+        continue;
+      }
+      occupied.add(strip);
+      markers.addAll([
+        Positioned.fromRect(
+          rect: crop,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(border: Border.all(color: colors.outline)),
+            ),
+          ),
+        ),
+        Positioned.fromRect(
+          rect: strip,
+          child: IgnorePointer(
+            child: ClipRect(
+              child: Text(
+                caption,
+                style: style,
+                textDirection: direction,
+                textScaler: scaler,
+                maxLines: 1,
+                softWrap: false,
+              ),
+            ),
+          ),
+        ),
+      ]);
+    }
+  }
+  return markers;
 }
 
-class _KrRawMarker extends StatelessWidget {
-  const _KrRawMarker(this.reading);
-  final KrRawReading reading;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: 0.85),
-        border: Border.all(color: colors.primary),
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text(reading.text, style: TextStyle(color: _scoreColor(colors, reading.score))),
-      ),
-    );
+bool _flatStrip(ByteData rgba, int stride, Rect strip) {
+  final left = strip.left.toInt();
+  final right = strip.right.toInt();
+  final top = strip.top.toInt();
+  final bottom = strip.bottom.toInt();
+  final color = rgba.getUint32((top * stride + left) * 4);
+  for (var y = top; y < bottom; y++) {
+    for (var x = left; x < right; x++) {
+      if (rgba.getUint32((y * stride + x) * 4) != color) return false;
+    }
   }
+  return true;
 }

@@ -242,10 +242,14 @@ Double-click an owned trainee in **전당 입성 관리** to open **미리 보�
 The dialog opens on the original images. Choose **JP 인식 결과** or the adjacent
 **KR 인식 결과**. Select the active button again to return to the original view.
 The JP view keeps the native labels and confidence. The KR view shows saved raw
-text, including misreads, and labels later readings separately. It places a
-reading on the original image when the report binds that exact image and the
-saved coordinates fit. Use the labeled list for readings without reliable
-placement. Scores appear only beside the reading that has a stored score.
+text, including misreads, and labels later readings separately. When the report
+binds the exact image, a verified crop can have an unfilled outline and its
+first saved text and measured score below it. A caption must fit in a clear
+strip without covering another reading, image detail or another caption.
+Zoom in to compare the outline with the original text. The labeled list keeps
+every reading, including retries, readings without scores, and crowded or
+clipped captions. Race and green skill names use the list. Scores appear only
+beside the reading that has a stored score, including a measured zero.
 
 - **KR 미지원** means the reader does not cover the field for this record.
 - **KR 결과 없음** means matching raw evidence is unavailable, for example
