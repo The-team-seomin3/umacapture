@@ -25,6 +25,7 @@ runs:
         lookup-only: true
 
     - name: Populate test objects
+      id: populate
       if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
       shell: pwsh
       env:
@@ -41,7 +42,7 @@ runs:
         if ($LASTEXITCODE) { throw 'Cannot flush native cache' }
 
     - name: Save only test objects
-      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
+      if: steps.populate.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         key: ${{ steps.identity.outputs.key }}

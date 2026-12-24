@@ -32,6 +32,8 @@ Bump the key version for changes to the build recipe outside those inputs.
 The launcher and embedded debug information apply only to this target when opted in.
 Only the sccache object directory is saved. The v0.19.0 tool is downloaded from
 its release and verified against pinned archive and executable hashes on demand.
+Native warming is optional. MSVC setup or seed failures warn without blocking
+dependency cache saves. Only successful population permits an object save.
 Local build commands and the other targets keep their defaults.
 
 ## Existing CI action allowlist

@@ -70,9 +70,20 @@ jobs:
         uses: ./.github/actions/provision-web-deps
 
       - name: Set up MSVC for the native object cache
+        # Preserve successful dependency caches' post-job saves if this optional pilot fails.
+        id: native_msvc
+        continue-on-error: true
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
       - name: Warm native test objects on cache miss
+        id: native_seed
+        if: steps.native_msvc.outcome == 'success'
+        continue-on-error: true
         uses: ./.github/actions/native-objects
+
+      - name: Report optional cache failure
+        if: steps.native_msvc.outcome == 'failure' || steps.native_seed.outcome == 'failure'
+        shell: pwsh
+        run: Write-Output "::warning::Native object warming failed. PRs can still build without the cache."
