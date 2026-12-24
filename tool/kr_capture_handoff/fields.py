@@ -102,6 +102,39 @@ def unpack(package):
     return receipt, records
 
 
+def package_bindings(package_bytes):
+    """Read the existing receipt contract without entering delivery or registration."""
+    receipt, records = unpack(package_bytes)
+    require(isinstance(receipt, dict) and type(receipt.get("schema_version")) is int
+            and receipt["schema_version"] == 1, "Unsupported package receipt")
+    entries = receipt["entries"]
+    require(isinstance(entries, list) and 1 <= len(entries) <= 128
+            and all(isinstance(entry, dict) for entry in entries), "Invalid package receipt entries")
+    sources = [entry.get("source_sha256") for entry in entries]
+    # A legacy receipt may pin reviewed bytes without pinning the complete source snapshot.
+    if any(source is None for source in sources):
+        return []
+    require(all(isinstance(source, str) and re.fullmatch(r"[0-9a-f]{64}", source)
+                for source in sources) and len(set(sources)) == len(sources), "Invalid package source pins")
+    batch = sha256(encode(sorted(sources)))
+    require(receipt["batch"] == batch, "Invalid package batch pin")
+    expected = [f"capture-{i:02}/record-kr.json" for i in range(1, len(entries) + 1)]
+    result = []
+    with zipfile.ZipFile(io.BytesIO(records)) as inner:
+        names = inner.namelist()
+        require(len(names) == len(expected) and set(names) == set(expected), "Unexpected reviewed record members")
+        for name, entry in zip(expected, entries):
+            raw = inner.read(name)
+            key = "sha256:" + sha256(raw)
+            require(key == entry["capture_key"], "Invalid reviewed record pin")
+            record = parse_json(raw, "reviewed record")
+            require(record["metadata"]["format_version"] == "2.0.0", "Unsupported reviewed record format")
+            layout = record["metadata"].get("record_type", "Standard")
+            require(layout in ("Standard", "InheritanceOnly"), "Unexpected reviewed layout")
+            result.append((entry["source_sha256"], key, batch, layout))
+    return result
+
+
 def project_fields(receipt, records, reviews, selected, check_selection):
     """Bind display decisions to packaged observations, with role-specific selection checks."""
     entries = receipt["entries"]
