@@ -34,6 +34,10 @@ Only the sccache object directory is saved. The v0.19.0 tool is downloaded from
 its release and verified against pinned archive and executable hashes on demand.
 Native warming is optional. MSVC setup or seed failures warn without blocking
 dependency cache saves. Only successful population permits an object save.
+Both Windows PR jobs independently restore the exact key without saving.
+On a miss, restore error or unavailable verified tool, they use the ordinary
+Debug build. A failed configure, compile or link still fails the job.
+Inspect the restore step and sccache statistics separately from test duration.
 Local build commands and the other targets keep their defaults.
 
 ## Existing CI action allowlist

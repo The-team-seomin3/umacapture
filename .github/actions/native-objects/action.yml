@@ -1,5 +1,9 @@
 name: Native test object cache
-description: Populate a Debug sccache archive only on a trusted master push.
+description: Seed on trusted master pushes or prepare read-only reuse on PRs.
+outputs:
+  launcher:
+    description: Verified launcher on a successful PR restore, empty otherwise.
+    value: ${{ steps.tool.outputs.launcher }}
 runs:
   using: composite
   steps:
@@ -16,13 +20,13 @@ runs:
         $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))
         "key=native-tests-z7-v1-$([Convert]::ToHexString($digest))" >> $env:GITHUB_OUTPUT
 
-    - name: Check for a matching master archive
+    - name: Look up on master or restore on PRs
       id: objects
       uses: actions/cache/restore@v4
       with:
         key: ${{ steps.identity.outputs.key }}
         path: ${{ runner.temp }}/native-objects
-        lookup-only: true
+        lookup-only: ${{ github.event_name == 'push' }}
 
     - name: Populate test objects
       id: populate
@@ -47,3 +51,15 @@ runs:
       with:
         key: ${{ steps.identity.outputs.key }}
         path: ${{ runner.temp }}/native-objects
+
+    - name: Start verified compiler cache on an exact PR hit
+      id: tool
+      if: github.event_name == 'pull_request' && steps.objects.outputs.cache-hit == 'true'
+      shell: pwsh
+      env:
+        SCCACHE_DIR: ${{ runner.temp }}/native-objects
+      run: |
+        $tool = & "$env:GITHUB_ACTION_PATH/get-tool.ps1"
+        & $tool --start-server
+        if ($LASTEXITCODE) { throw 'Cannot start native cache' }
+        "launcher=$tool" >> $env:GITHUB_OUTPUT

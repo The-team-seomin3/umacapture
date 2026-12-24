@@ -142,11 +142,17 @@ jobs:
         uses: ./.github/actions/provision-ffmpeg
 
       # Ninja + Debug are required (see native/test/README.md); asserts are live in Debug.
-      - name: Configure (CMake + Ninja, Debug)
-        run: cmake -G Ninja -S native -B native/cmake-build-tests -DCMAKE_BUILD_TYPE=Debug
+      - name: Restore native test objects
+        id: objects
+        continue-on-error: true
+        uses: ./.github/actions/native-objects
 
-      - name: Build umacapture_tests
-        run: cmake --build native/cmake-build-tests --target umacapture_tests
+      - name: Configure and build umacapture_tests
+        env:
+          TEST_LAUNCHER: ${{ steps.objects.outcome == 'success' && steps.objects.outputs.launcher || '' }}
+          SCCACHE_DIR: ${{ runner.temp }}/native-objects
+          SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+        run: ./tool/ci/build_native_tests.ps1
 
       # Separate libav-linked target for the FFV1 recorder/reader round-trip (bit-exact color + timestamps).
       - name: Build umacapture_ffv1_tests
@@ -242,11 +248,17 @@ jobs:
       - name: OpenCV
         uses: ./.github/actions/provision-opencv
 
-      - name: Configure (CMake + Ninja, Debug)
-        run: cmake -G Ninja -S native -B native/cmake-build-tests -DCMAKE_BUILD_TYPE=Debug
+      - name: Restore native test objects
+        id: objects
+        continue-on-error: true
+        uses: ./.github/actions/native-objects
 
-      - name: Build umacapture_tests
-        run: cmake --build native/cmake-build-tests --target umacapture_tests
+      - name: Configure and build umacapture_tests
+        env:
+          TEST_LAUNCHER: ${{ steps.objects.outcome == 'success' && steps.objects.outputs.launcher || '' }}
+          SCCACHE_DIR: ${{ runner.temp }}/native-objects
+          SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
+        run: ./tool/ci/build_native_tests.ps1
 
       # The chocolatey community feed intermittently 504s, and `choco install`
       # exits 0 even when it fetched 0 packages, so a transient outage would
