@@ -1,0 +1,43 @@
+{
+  "bindings": [
+    {
+      "capture_key": "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+      "package_batch": "7663fa2eaf2e6846391a250cc37947941ffda1650e53cdee850c32f56e277971",
+      "source_sha256": "649b89a08d158e59cf9b1c4611789cdf35bedcd35c6db38d580b94bc467036cd"
+    },
+    {
+      "capture_key": "sha256:3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+      "package_batch": "09cc4f3bf8af8bd809dc1d3be96131068b189f0a5305a87d348222c2ed92db3f",
+      "source_sha256": "0d10cf493520526bc87c1c1f8c3a59131cc663cef880ab555deb27138641e491"
+    },
+    {
+      "capture_key": "sha256:2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+      "package_batch": "2467c5d9a3bda1808ba3cf4d5fbf942cc12d172cbdfdea6582f6e1c1e2b2102d",
+      "source_sha256": "240d555ac25bd1c4e5476611d6fcba478171ddb49986faec237363ff6bb5868e"
+    },
+    {
+      "capture_key": "sha256:f9194e73f9e9459e3450ea10a179cdf77aafa695beecd3b9344a98d111622243",
+      "package_batch": "8bfd93886d3022e8c77667cdc7da0ff85dec57357a6de9abe64fc2fabfe6bb2e",
+      "source_sha256": "a6bde25f17afb9d1f9f38899401d201fb301d615825c2f8e6847420b5e8816f4"
+    },
+    {
+      "capture_key": "sha256:8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c",
+      "package_batch": "587154b4cb51f127b4c1eabc657d2e6edcdf5d8685ee4297d53f5811ee25e1a5",
+      "source_sha256": "f9a1256d112b50975b42502b6ea59cc35df140fbb8251c88ed3f119328799ec6"
+    },
+    {
+      "capture_key": "sha256:ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f",
+      "package_batch": "59649b7cfde44064914b7474ed7210821ab967b20c9a16942651fd22641408d0",
+      "source_sha256": "f6b5c8671572f4b39db4f8308e0c6b31c0ad35b5b348aefc4b93ceb9f754636b"
+    },
+    {
+      "capture_key": "sha256:22bdc6d9bf32282e7afe977a570c0343e8b1da4ece214f506ed0fc40c16fc5fa",
+      "package_batch": "5aa8eaa7842d930559f58b8e4cc67ba0c86f661b9c2cec961abc8cae3264e66d",
+      "source_sha256": "ed41508cef8690bb2f711a327e8b6a16a428769c8600cff4e121e93abebeaca1"
+    }
+  ],
+  "conflicts": [
+    "08b54db35d00c6ac89bcd161c08e240beb58c4ef458f383e6c4899c82e789cfc"
+  ],
+  "schema_version": 1
+}

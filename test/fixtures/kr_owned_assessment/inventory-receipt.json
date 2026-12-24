@@ -1,0 +1,16 @@
+{
+  "batches": 2,
+  "byte_identical_regeneration": true,
+  "captures": 6,
+  "consumer_candidates": 5,
+  "factor_observation_rows": 24,
+  "kind": "owned_consumer_list_verification",
+  "manifest_sha256": "05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f",
+  "output_sha256": "0db6c63fe39ecd41513cac6606a00919138a514623a3e9d590e3f74a0c6d03a1",
+  "plan_sha256": "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525",
+  "previous_receipt_sha256": null,
+  "reviewed_repeat_groups": 1,
+  "revision": "synthetic-edition",
+  "schema_version": 1,
+  "verified_factors_identity_partition": true
+}

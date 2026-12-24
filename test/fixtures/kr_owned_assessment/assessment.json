@@ -1,0 +1,229 @@
+{
+  "build": "loves-only-you-late",
+  "course_id": 10807,
+  "entries": [
+    {
+      "candidate_id": "owned-instance:sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+      "factors": [],
+      "friend_code": null,
+      "held_observations": [],
+      "identity": {
+        "basis": "reviewed_owned_capture",
+        "card_id": 101001
+      },
+      "policy_status": "scored",
+      "provenance": {
+        "capture_key": "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+        "observations": [
+          {
+            "batch_id": "inventory-A",
+            "capture_key": "sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "492867b83987bf64bbfe2857c0fd133dcb4f45a00351572885177e485684a7ab",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          },
+          {
+            "batch_id": "inventory-B",
+            "capture_key": "sha256:3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "567411a1fb68d58890976962b74b2bf9aa77247280acd92a4f68c6ed0df342bc",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          }
+        ]
+      },
+      "qualification": "unverified",
+      "recommendation_rank": null,
+      "representative_name": "합성",
+      "score_lower": 0,
+      "score_upper": 3,
+      "source_guards": []
+    },
+    {
+      "candidate_id": "owned-instance:sha256:2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+      "factors": [],
+      "friend_code": null,
+      "held_observations": [],
+      "identity": {
+        "basis": "reviewed_owned_capture",
+        "card_id": 101001
+      },
+      "policy_status": "scored",
+      "provenance": {
+        "capture_key": "sha256:2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+        "observations": [
+          {
+            "batch_id": "inventory-A",
+            "capture_key": "sha256:2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "266bb96d8fe80ecff97611a87cb9861ab0ce37e9601664d93ff3895b0ac49ab8",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          }
+        ]
+      },
+      "qualification": "eligible",
+      "recommendation_rank": 1,
+      "representative_name": "합성",
+      "score_lower": 28.5,
+      "score_upper": 32,
+      "source_guards": []
+    },
+    {
+      "candidate_id": "owned-instance:sha256:f9194e73f9e9459e3450ea10a179cdf77aafa695beecd3b9344a98d111622243",
+      "factors": [],
+      "friend_code": null,
+      "held_observations": [],
+      "identity": {
+        "basis": "reviewed_owned_capture",
+        "card_id": 101001
+      },
+      "policy_status": "scored",
+      "provenance": {
+        "capture_key": "sha256:f9194e73f9e9459e3450ea10a179cdf77aafa695beecd3b9344a98d111622243",
+        "observations": [
+          {
+            "batch_id": "inventory-A",
+            "capture_key": "sha256:f9194e73f9e9459e3450ea10a179cdf77aafa695beecd3b9344a98d111622243",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "8f5bdae6c5837cb6e8a03d26494cd14441a6749e75423b1ef30450f96f937459",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          }
+        ]
+      },
+      "qualification": "insufficient_contribution",
+      "recommendation_rank": null,
+      "representative_name": "합성",
+      "score_lower": 0,
+      "score_upper": 0,
+      "source_guards": []
+    },
+    {
+      "candidate_id": "owned-instance:sha256:8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c",
+      "factors": [],
+      "friend_code": null,
+      "held_observations": [],
+      "identity": {
+        "basis": "reviewed_owned_capture",
+        "card_id": 101001
+      },
+      "policy_status": "scored",
+      "provenance": {
+        "capture_key": "sha256:8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c",
+        "observations": [
+          {
+            "batch_id": "inventory-A",
+            "capture_key": "sha256:8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "08376897e9cc5fdeed4f35aff4c1d26e4ff8ab7dfc019a489cc9f947ba834ce8",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          }
+        ]
+      },
+      "qualification": "eligible",
+      "recommendation_rank": 2,
+      "representative_name": "합성",
+      "score_lower": 1e-07,
+      "score_upper": 1e-07,
+      "source_guards": []
+    }
+  ],
+  "event": "kr-kyoto-classic-2000",
+  "evidence_sha256": "b7679243bf9315f5e59dfdb761401329d3b146aa0173a31d6ade53cfa5559468",
+  "input_hash": "b482e143325549ff4c2144712b25ad50ba53e168f23869f32bf3e760f75b7666",
+  "input_sha256": "0db6c63fe39ecd41513cac6606a00919138a514623a3e9d590e3f74a0c6d03a1",
+  "inventory": {
+    "coverage": {
+      "assessed": 4,
+      "batches": 2,
+      "captures": 6,
+      "complete": false,
+      "consumer_candidates": 5,
+      "factor_observation_rows": 24,
+      "reviewed_repeat_groups": 1,
+      "unavailable": 1
+    },
+    "evaluation_lookup": {
+      "master_id": "sha256:fc613b4dfd6736a7bd268c8a0e74ed0d1c04a959f59dd74ef2874983fd443fc9",
+      "master_source_sha256": "3edc02712d8f8ba40fee25c11ecac512b1fc5497fc0be3f9d80a05badf84520e"
+    },
+    "manifest_sha256": "05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f",
+    "plan_sha256": "64879f7d6b960a01909762d911a32d4582c20010c5641ee90278b644a9e3b525",
+    "receipt_sha256": "0a50d3876d7f958e10313d4dc187ea0fb30a81361b82edb2186c29a7b315584f",
+    "sources": {
+      "inventory-A": {
+        "evaluation_lookup_sha256": "0fcf7fc7f378202f77c1394a4dd122aac9174cdaf3b447b7045bd5a9c1a662a7",
+        "evidence_sha256": null,
+        "input_hash": "8a62d8aaac5dcb4cb6a04904183ea6decbd935509e974591327a0dba7040d7ff",
+        "input_sha256": "56db5b156e3c10e3641c5fea675cae6e2ae31bcb45a538604561d4cc39a438a0",
+        "mapping_id": "sha256:a6375ee99716acf4635ba3c192f7578a85ad4b479d09174e7d80d01aa91443af",
+        "mapping_namespace": "fixture@1",
+        "master_id": "sha256:fc613b4dfd6736a7bd268c8a0e74ed0d1c04a959f59dd74ef2874983fd443fc9",
+        "master_source_sha256": "3edc02712d8f8ba40fee25c11ecac512b1fc5497fc0be3f9d80a05badf84520e",
+        "source_kind": "owned_capture"
+      },
+      "inventory-B": {
+        "evaluation_lookup_sha256": "0fcf7fc7f378202f77c1394a4dd122aac9174cdaf3b447b7045bd5a9c1a662a7",
+        "evidence_sha256": null,
+        "input_hash": "4e7dfe49a44efb60ad8bba69061129a30196b5c5b863eda4a56533a0e73c838e",
+        "input_sha256": "48a3d7cb6aef83ece1bdb83b8da760b2108f14bf9b9f36ef91110479ea8e9997",
+        "mapping_id": "sha256:a6375ee99716acf4635ba3c192f7578a85ad4b479d09174e7d80d01aa91443af",
+        "mapping_namespace": "fixture@1",
+        "master_id": "sha256:fc613b4dfd6736a7bd268c8a0e74ed0d1c04a959f59dd74ef2874983fd443fc9",
+        "master_source_sha256": "3edc02712d8f8ba40fee25c11ecac512b1fc5497fc0be3f9d80a05badf84520e",
+        "source_kind": "owned_capture"
+      }
+    }
+  },
+  "mapping_id": null,
+  "mapping_namespace": null,
+  "master_id": null,
+  "master_source_sha256": null,
+  "policy": "kr-kyoto-engine1-loves-only-you-runner-v6",
+  "purpose": "runner_training",
+  "report_id": "ac47c4ab1289bc25b406ac7d969166d61be34ca8867b277b47de908f27d12201",
+  "role": "direct_parent",
+  "shortlist": [
+    "owned-instance:sha256:2e7d2c03a9507ae265ecf5b5356885a53393a2029d241394997265a1a25aefc6",
+    "owned-instance:sha256:8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c"
+  ],
+  "source_kind": "owned_capture",
+  "style": "late",
+  "target": "113201",
+  "unavailable": [
+    {
+      "candidate_id": "owned-instance:sha256:ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f",
+      "diagnostics": [
+        {
+          "capture_key": "sha256:ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f",
+          "diagnostics": [
+            "synthetic unavailable"
+          ]
+        }
+      ],
+      "provenance": {
+        "capture_key": "sha256:ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f",
+        "observations": [
+          {
+            "batch_id": "inventory-B",
+            "capture_key": "sha256:ba691ba042bcedd9a61a36f5969026bc95859dccdc7e47f24e6bce35673baf2f",
+            "display_capture": {
+              "record_type": "Standard"
+            },
+            "evidence_sha256": "a1a19d567384468307381e7f5a1ef8923b5f2cfd4b0ab9cdb6a52f727d4d4a6a",
+            "observed_at": "2026-09-01T00:00:00+09:00"
+          }
+        ]
+      },
+      "state": "unavailable"
+    }
+  ]
+}
