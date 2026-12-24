@@ -7,6 +7,50 @@ operator and a dedicated, access-controlled local state directory outside
 Git, installed modules, source and model trees. Keep every path, JSON
 response, draft, ZIP and ledger private. No automatic deletion or reset.
 
+## Build a private observation binding index
+
+Use the offline `binding-index` command to link explicitly selected
+Standard or InheritanceOnly originals to reviewed capture keys in retained
+handoff ZIPs. The new package writer already supplies the required receipt
+fields. This operation needs neither a registration nor a delivery state.
+
+Create a private plan containing absolute paths and the already verified
+SHA-256 of each approved handoff ZIP.
+
+```json
+{
+  "captures": ["R:/private/kr/storage/chara_detail/active/example"],
+  "packages": [{"path": "R:/private/handoff/example/handoff.zip", "sha256": "<verified digest>"}]
+}
+```
+
+From the repository root, run the following with a new private output file.
+
+```sh
+python -m tool.kr_capture_handoff binding-index --plan /private/plan.json > /private/bindings.json
+```
+
+Use stdout as the index only after exit 0. The command never writes to
+the capture store, package, registration or ledger. The index carries
+`schema_version: 1`, a `bindings` array of `source_sha256`,
+`capture_key` and `package_batch` objects, and a `conflicts` array of
+source digests. It contains no paths, names or record values. Keep it private.
+
+The source key is the existing handoff snapshot digest: SHA-256 of the
+ordered-key JSON map of the eight required named file digests and optional
+`trainee.jpg` digest, serialized by `identity.encode` with normal JSON
+spacing and a trailing LF. The capture key is `sha256:` plus the digest of
+the reviewed `record-kr.json`. The package batch identifies the producing
+handoff and is distinct from the Evaluator inventory batch. Match scores
+only through explicit assessment observation keys.
+
+Legacy receipts missing a complete source binding and sources without
+an exact match contribute no entry. Identical package entries collapse.
+Distinct capture key or package batch matches for one source are listed
+in `conflicts` and withheld. A damaged or mismatched pin fails the run.
+Rebuild the index after source changes and leave unavailable scores blank.
+The command performs no scoring.
+
 ## Select once, resume by source
 
 Use absolute paths in a private UTF-8 plan. Start with these fields,

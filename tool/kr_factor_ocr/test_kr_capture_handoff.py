@@ -115,6 +115,52 @@ class Handoff(unittest.TestCase):
             self.assertEqual(self.call("status", expected)["stage"], stage)
         self.call("record", 1, *flags, "completed")
 
+    def test_binding_index_legacy_conflict_and_tamper(self):
+        self.review()
+        package = Path(self.call("package")["archive"])
+        with zipfile.ZipFile(package) as outer:
+            files = {name: outer.read(name) for name in outer.namelist()}
+        receipt = json.loads(files["owner-identity-receipt.json"])
+        entry, = receipt["entries"]
+        original = dict(entry)
+
+        def pinned(path):
+            return dict(path=str(path), sha256=cli.sha256(path.read_bytes()))
+
+        retained = self.root / "retained.zip"
+        retained.write_bytes(package.read_bytes())
+        self.plan = dict(captures=[str(self.source)], packages=[pinned(package), pinned(retained)])
+        expected = dict(source_sha256=self.source_key, capture_key=entry["capture_key"],
+                        package_batch=receipt["batch"])
+        self.assertEqual(self.call("binding-index"), dict(schema_version=1, bindings=[expected], conflicts=[]))
+
+        del entry["source_sha256"]
+        files["owner-identity-receipt.json"] = cli.encode(receipt)
+        retained.write_bytes(archive(files))
+        self.plan["packages"] = [pinned(retained)]
+        self.assertEqual(self.call("binding-index")["bindings"], [])
+
+        entry.update(original)
+        with zipfile.ZipFile(io.BytesIO(files["records.zip"])) as inner:
+            name, = inner.namelist()
+            changed_record = inner.read(name) + b" "
+        files["records.zip"] = archive({name: changed_record})
+        receipt["records_sha256"] = cli.sha256(files["records.zip"])
+        files["owner-identity-receipt.json"] = cli.encode(receipt)
+        retained.write_bytes(archive(files))
+        self.plan["packages"] = [pinned(retained)]
+        self.assertIn("record pin", self.call("binding-index", 1)["reason"])
+        entry["capture_key"] = "sha256:" + cli.sha256(changed_record)
+        files["owner-identity-receipt.json"] = cli.encode(receipt)
+        retained.write_bytes(archive(files))
+        self.assertIn("Package digest mismatch", self.call("binding-index", 1)["reason"])
+        self.plan["packages"] = [pinned(package), pinned(retained)]
+        self.assertEqual(self.call("binding-index"),
+                         dict(schema_version=1, bindings=[], conflicts=[self.source_key]))
+
+        (self.source / "skill.png").write_bytes(b"changed source")
+        self.assertEqual(self.call("binding-index"), dict(schema_version=1, bindings=[], conflicts=[]))
+
     def test_incomplete_and_changed(self):
         self.call("prepare", 2)
         self.call("package", 2)
@@ -258,6 +304,13 @@ class Handoff(unittest.TestCase):
             self.assertCountEqual([r["metadata"]["record_type"] for r in records], ["InheritanceOnly", "Standard"])
             for exported in records:
                 self.assertEqual(exported["factors"], {k: [dict(id=0, star=2)] for k in record["factors"]})
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+        archived = self.state / self.plan["provenance"]["batch"] / "handoff.zip"
+        plan = dict(captures=[str(first), str(self.source)],
+                    packages=[dict(path=str(archived), sha256=cli.sha256(archived.read_bytes()))])
+        self.assertEqual(cli.binding_index(plan), dict(schema_version=1, conflicts=[], bindings=[
+            dict(source_sha256=row["source_sha256"], capture_key=row["capture_key"],
+                 package_batch=receipt["batch"]) for row in receipt["entries"]]))
         self.assertEqual({p: p.read_bytes() for p in originals}, originals)
         self.assertIsNone(cli.existing(self.state)[self.source_key][2])
         self.plan["archive"] = self.call("package")["archive"]

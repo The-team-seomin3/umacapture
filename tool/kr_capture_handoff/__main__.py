@@ -63,6 +63,44 @@ def pinned(target):
     return raw
 
 
+def binding_index(plan):
+    captures, packages = plan["captures"], plan["packages"]
+    require(isinstance(captures, list) and isinstance(packages, list), "Expected explicit capture and package lists")
+    folders = []
+    for location in captures:
+        folder = Path(location)
+        require(folder.is_absolute(), "Expected an absolute capture directory")
+        source, record = snapshot(folder)
+        folders.append((folder, source, owned_layout(record)))
+    layouts = {source: layout for _, source, layout in folders}
+    matches = {}
+    seen = set()
+    for item in packages:
+        require(isinstance(item, dict) and set(item) == {"path", "sha256"}, "Expected a pinned package")
+        path = Path(item["path"])
+        require(path.is_absolute(), "Expected an absolute package path")
+        app.no_links(path)
+        raw = path.read_bytes()
+        digest = sha256(raw)
+        require(item["sha256"] == digest, "Package digest mismatch")
+        if digest in seen:
+            continue
+        seen.add(digest)
+        for source, key, batch, layout in verification.package_bindings(raw):
+            if source in layouts:
+                require(layouts[source] == layout, "Reviewed record layout does not match source")
+                matches.setdefault(source, set()).add((key, batch))
+    require(all(snapshot(folder)[0] == source for folder, source, _ in folders), "Capture changed during indexing")
+    bindings, conflicts = [], []
+    for source, candidates in sorted(matches.items()):
+        if len(candidates) != 1:
+            conflicts.append(source)
+            continue
+        key, batch = next(iter(candidates))
+        bindings.append(dict(source_sha256=source, capture_key=key, package_batch=batch))
+    return dict(schema_version=1, bindings=bindings, conflicts=conflicts)
+
+
 def existing(state):
     """Read immutable packages, including those awaiting delivery."""
     previous = {}
@@ -371,6 +409,8 @@ def verify_runtime(plan, requests):
 def execute(args, *, plan=None):
     if plan is None:
         plan = read(args.plan)
+    if args.command == "binding-index":
+        return binding_index(plan)
     if args.command == "check-fields":
         return verification.check(plan, args.sha256)
     state = Path(plan["state"])
@@ -500,7 +540,7 @@ def execute(args, *, plan=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("discover", "prepare", "review-status", "verify",
-                                            "package", "run", "status", "record", "certify", "check-fields", "finalize"))
+                                            "package", "run", "status", "record", "certify", "check-fields", "finalize", "binding-index"))
     parser.add_argument("--plan", required=True, type=Path)
     parser.add_argument("--stage", choices=STAGES[1:])
     parser.add_argument("--sha256")
@@ -511,7 +551,9 @@ def main(argv=None):
             require(args.stage is not None, "Missing stage")
         result = execute(args)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, AttributeError, sqlite3.Error, zipfile.BadZipFile) as exc:
-        print(json.dumps(dict(stage="error", reason=str(exc))))
+        reason = (type(exc).__name__ if args.command == "binding-index" and isinstance(exc, OSError)
+                  else str(exc))
+        print(json.dumps(dict(stage="error", reason=reason)))
         return 1
     print(json.dumps(result))
     return 2 if result.get("stage", "").endswith("_pending") else 0
