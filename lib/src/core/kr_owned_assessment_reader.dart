@@ -206,6 +206,7 @@ final class KrOwnedAssessmentReader {
     final shortlist = _list(data['shortlist'], 'Full assessment shortlist metadata required.');
     final inventory = data.containsKey('inventory') ? _object(data['inventory'], 'Invalid inventory context.') : null;
     final sources = inventory == null ? null : _object(inventory['sources'], 'Missing assessment inventory sources.');
+    final directUnavailable = <String>{};
     final usedBatches = <String>{};
     final observed = <String, _Observation>{};
     final candidates = <String>{};
@@ -221,10 +222,10 @@ final class KrOwnedAssessmentReader {
       final entry = _object(row, 'Invalid assessment row.');
       if (missing) _require(entry['state'] == 'unavailable', 'Invalid unavailable entry.');
       if (sources == null && missing) {
-        // Direct adapter failures may not have a usable capture key.
+        // The direct adapter can emit one failure per occurrence of a repeated key.
         final key = entry['capture_key'];
-        if (_isKey(key)) {
-          index(key as String, const _Observation(KrOwnedScoreStatus.unavailable, null, null, false, null, null, []));
+        if (_isKey(key) && directUnavailable.add(key as String)) {
+          index(key, const _Observation(KrOwnedScoreStatus.unavailable, null, null, false, null, null, []));
         }
         return;
       }

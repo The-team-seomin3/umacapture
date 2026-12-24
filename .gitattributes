@@ -76,3 +76,6 @@ native/.gitignore                                 eol=lf
 
 # Scout identifies adapters by their exact bytes, including the final LF.
 data/factor-mappings/**/*.json text eol=lf
+
+# The saved assessment pins the inventory receipt bytes, including LF.
+test/fixtures/kr_owned_assessment/inventory-receipt.json text eol=lf

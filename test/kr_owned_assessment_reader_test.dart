@@ -252,7 +252,7 @@ void main() {
 
   test('direct Gentildonna report needs its own selected input pin and exact capture key', () {
     final sourcePin = 'a' * 64;
-    final direct = _reportWith((data) {
+    List<int> directReport(String unavailableKey) => _reportWith((data) {
       data
         ..remove('inventory')
         ..addAll({
@@ -274,12 +274,14 @@ void main() {
           ],
           'shortlist': [],
           'unavailable': [
-            {'state': 'unavailable', 'capture_key': _key('unavailable'), 'entry_index': 0},
+            {'state': 'unavailable', 'capture_key': unavailableKey, 'entry_index': 0},
+            {'state': 'unavailable', 'capture_key': unavailableKey, 'entry_index': 2},
           ],
         });
     });
-    KrOwnedAssessmentReader load(String? pin, {String? reportPin}) => KrOwnedAssessmentReader.read(
-      reportBytes: direct,
+    final direct = directReport(_key('unavailable'));
+    KrOwnedAssessmentReader load(String? pin, {String? reportPin, List<int>? report}) => KrOwnedAssessmentReader.read(
+      reportBytes: report ?? direct,
       bindings: KrOwnedBindingIndex.read(_fixture('binding-index.json')),
       context: KrOwnedAssessmentContext.gentildonnaV2,
       expectedInputSha256: pin,
@@ -289,6 +291,10 @@ void main() {
     expect(assessment.lookup(_standard()).bounds, (lower: 0, upper: 3));
     expect(assessment.lookup(_standard()).shared, isFalse);
     expect(assessment.lookup(_inheritance()).status, KrOwnedScoreStatus.notCovered);
+    final repeatedUnavailable = KrHandoffSourceSnapshot.fromFiles(_capture('unavailable', layout: 'InheritanceOnly'));
+    expect(assessment.lookup(repeatedUnavailable).status, KrOwnedScoreStatus.unavailable);
+    expect(assessment.lookup(repeatedUnavailable).bounds, isNull);
+    expect(() => load(sourcePin, report: directReport(_key('a'))), throwsFormatException);
     expect(() => load(null), throwsFormatException);
     expect(() => load('b' * 64), throwsFormatException);
     expect(() => load(sourcePin, reportPin: 'b' * 64), throwsFormatException);
