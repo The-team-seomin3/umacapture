@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
 import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
+import 'package:umacapture/src/chara_detail/kr_raw_evidence.dart';
 import 'package:umacapture/src/chara_detail/numeric_projection.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
 import 'package:umacapture/src/core/app_variant.dart';
@@ -756,6 +757,20 @@ void main() {
       final next = await boot(runtimes: runtimes);
       await waitFor(() => next.state.verifiedResultCount == 2 && !next.state.busy, 'reopened inheritance');
       expect(next.state.entries[older]!.projection!.registrationDate, isNull);
+      final lookup = next.container.read(krRawPreviewFeedProvider);
+      final captures = {
+        RecordSource.active: (await next.container.read(charaDetailRecordStorageLoaderProvider.future)).single,
+        RecordSource.archive: (await next.container.read(charaDetailArchiveStorageLoaderProvider.future)).single,
+      };
+      for (final MapEntry(key: source, value: record) in captures.entries) {
+        final directory = locations.capturePath(source.name, record.id);
+        final raw = lookup(source, record, directory)!.campaign!;
+        expect(raw.imageSha256, sha256.convert(File(p.join(directory, 'campaign.png')).readAsBytesSync()).toString());
+        expect(raw.fields.map((field) => field.key), ['scenario', 'registration_date']);
+        expect(raw.fields.first.readings.single.score, 0);
+        expect(raw.fields.last.readings.single.text, '2026.11.26');
+        expect(raw.fields.last.state, source == RecordSource.archive ? KrRawState.failed : KrRawState.reading);
+      }
       expect(transport.calls, ['child/campaign', 'older/campaign']);
       transport.completeCampaignIds.add('older');
       await next.queue.enqueue([older], confirmKorean: false);

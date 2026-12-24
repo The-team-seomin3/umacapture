@@ -15,6 +15,7 @@ const _names = {
   'fans': '팬 수',
   'scenario': '육성 시나리오',
   'trained_date': '육성일',
+  'registration_date': '등록일',
   'race_summary': '레이스 전적',
   'race_title': '레이스명',
   'race_badge': '레이스 등급 표기',
@@ -27,7 +28,7 @@ const _names = {
   'parent2': '부모 2 인자',
   'strategy': '레이스 작전',
   'aptitude': '적성·기타 스킬',
-  'inheritance': '계승 전용 기록',
+  'inheritance_other': '계승 전용 기록의 기타 항목',
 };
 
 String _name(KrRawField field) {
@@ -69,15 +70,21 @@ Color? _scoreColor(ColorScheme colors, num? score) =>
     score == null ? null : Color.lerp(colors.error, colors.onSurface, ((score.toDouble() - 0.8) / 0.2).clamp(0.0, 1.0));
 
 class KrRawPreviewList extends StatelessWidget {
-  const KrRawPreviewList({super.key, required this.capture, required this.supported});
+  const KrRawPreviewList({super.key, required this.capture, required this.inheritanceOnly});
   final KrRawPreviewCapture? capture;
-  final bool supported;
+  final bool inheritanceOnly;
 
   @override
   Widget build(BuildContext context) {
     final capture = this.capture;
-    final fields = supported
+    final fields = inheritanceOnly
         ? [
+            for (final key in krInheritanceCampaignKeys)
+              capture?.campaign?.fields.where((field) => field.key == key).firstOrNull ??
+                  KrRawField(key, KrRawState.missing, reason: capture?.campaignStatus),
+            const KrRawField('inheritance_other', KrRawState.unsupported),
+          ]
+        : [
             ...capture?.numeric?.fields ??
                 [for (final key in krNumericKeys) KrRawField(key, KrRawState.missing, reason: capture?.numericStatus)],
             ...capture?.campaign?.fields ??
@@ -97,8 +104,7 @@ class KrRawPreviewList extends StatelessWidget {
                 [KrRawField('factors', KrRawState.missing, reason: capture?.factorStatus ?? 'unlinked')],
             const KrRawField('strategy', KrRawState.missing, reason: 'strategy_class'),
             const KrRawField('aptitude', KrRawState.unsupported),
-          ]
-        : const [KrRawField('inheritance', KrRawState.unsupported)];
+          ];
     final style = Theme.of(context).textTheme;
     return ListView.builder(
       primary: false,
@@ -154,8 +160,8 @@ class KrRawPreviewList extends StatelessWidget {
   }
 }
 
-/// Finds an unmarked strip under each authenticated crop. Requiring a flat
-/// strip also protects source text and graphics with no saved rectangle.
+/// Finds a clear strip under each authenticated crop, including protection
+/// for source marks that have no saved rectangle.
 List<Widget> krRawMarkers(
   BuildContext context,
   KrRawEvidence? evidence,
@@ -224,10 +230,10 @@ List<Widget> krRawMarkers(
       final clipped = painter.didExceedMaxLines || strip.isEmpty || strip.right > width || strip.bottom > height;
       painter.dispose();
       if (clipped ||
-          protected.where((rect) => rect == crop).length != 1 ||
+          protected.where(crop.overlaps).length != 1 ||
           protected.any(strip.overlaps) ||
           occupied.any(strip.overlaps) ||
-          !_flatStrip(rgba!, width, strip)) {
+          !_clearStrip(rgba!, width, strip)) {
         continue;
       }
       occupied.add(strip);
@@ -261,15 +267,32 @@ List<Widget> krRawMarkers(
   return markers;
 }
 
-bool _flatStrip(ByteData rgba, int stride, Rect strip) {
+bool _clearStrip(ByteData rgba, int stride, Rect strip) {
+  // Bound both the overall color range and every adjacent pixel step. No
+  // averaging, sampling, or outlier allowance can hide a narrow source mark.
+  const maxChannelRange = 8;
+  const maxChannelStep = 3;
   final left = strip.left.toInt();
   final right = strip.right.toInt();
   final top = strip.top.toInt();
   final bottom = strip.bottom.toInt();
-  final color = rgba.getUint32((top * stride + left) * 4);
+  final minChannels = [255, 255, 255];
+  final maxChannels = [0, 0, 0];
   for (var y = top; y < bottom; y++) {
     for (var x = left; x < right; x++) {
-      if (rgba.getUint32((y * stride + x) * 4) != color) return false;
+      final pixel = (y * stride + x) * 4;
+      if (rgba.getUint8(pixel + 3) != 255) return false;
+      for (var channel = 0; channel < 3; channel++) {
+        final offset = pixel + channel;
+        final value = rgba.getUint8(offset);
+        if (value < minChannels[channel]) minChannels[channel] = value;
+        if (value > maxChannels[channel]) maxChannels[channel] = value;
+        if (maxChannels[channel] - minChannels[channel] > maxChannelRange ||
+            (x > left && (value - rgba.getUint8(offset - 4)).abs() > maxChannelStep) ||
+            (y > top && (value - rgba.getUint8(offset - stride * 4)).abs() > maxChannelStep)) {
+          return false;
+        }
+      }
     }
   }
   return true;

@@ -246,10 +246,21 @@ text, including misreads, and labels later readings separately. When the report
 binds the exact image, a verified crop can have an unfilled outline and its
 first saved text and measured score below it. A caption must fit in a clear
 strip without covering another reading, image detail or another caption.
+The clear-strip check permits small, gradual differences in opaque background
+pixels. It checks every pixel for local edges and the full strip for color
+range. Abrupt marks or uncertain placement keep the reading in the list.
+Very faint details can resemble background variation, so the number of
+captions depends on the source image and is not an OCR coverage measurement.
 Use the mouse wheel to enlarge KR captions in a narrow window. The labeled list keeps
 every reading, including retries, readings without scores, and crowded or
 clipped captions. Race and green skill names use the list. Scores appear only
 beside the reading that has a stored score, including a measured zero.
+
+For **계승 전용 기록**, the KR view shows only saved Campaign readings for
+**육성 시나리오** and **등록일** when they match the current capture and image.
+Each field has its own availability or failure state. Other fields show
+**KR 미지원** for this record type. The list and captions use the saved raw
+text, even when it differs from the corrected scenario or date.
 
 - **KR 미지원** means the reader does not cover the field for this record.
 - **KR 결과 없음** means matching raw evidence is unavailable, for example
