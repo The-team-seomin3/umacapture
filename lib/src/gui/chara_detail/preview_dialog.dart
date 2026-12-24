@@ -311,8 +311,9 @@ final _krPreviewImagesProvider = FutureProvider.autoDispose.family<Map<KrRawImag
 KrRawPreviewCapture? _matchRawImages(
   KrRawPreviewCapture? raw,
   Map<KrRawImage, _KrPreviewImage>? images,
-  AsyncValue<KrFactorLookup>? factor,
-) {
+  AsyncValue<KrFactorLookup>? factor, {
+  required bool inheritanceOnly,
+}) {
   if (raw == null && factor == null) return null;
   raw ??= const KrRawPreviewCapture(
     numericStatus: 'missing',
@@ -328,9 +329,9 @@ KrRawPreviewCapture? _matchRawImages(
     return image.digest == evidence.imageSha256 ? (evidence, status) : (null, 'source_changed');
   }
 
-  final (numeric, numericStatus) = match(raw.numeric, raw.numericStatus);
+  final (numeric, numericStatus) = match(inheritanceOnly ? null : raw.numeric, raw.numericStatus);
   final (campaign, campaignStatus) = match(raw.campaign, raw.campaignStatus);
-  final (green, greenStatus) = match(raw.green, raw.greenStatus);
+  final (green, greenStatus) = match(inheritanceOnly ? null : raw.green, raw.greenStatus);
   final (verifiedFactor, factorStatus) = match(
     factor?.asData?.value.evidence,
     factor == null ? 'unlinked' : factor.asData?.value.status ?? (factor.hasError ? 'incompatible' : 'checking'),
@@ -671,6 +672,7 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
             ref.watch(krRawPreviewFeedProvider)(widget.gridSource!, record, recordDir.path),
             krImages,
             factor,
+            inheritanceOnly: record.isInheritanceOnly,
           )
         : null;
     // Watch the memoized disk loads here in the build phase (not inside the
@@ -814,7 +816,7 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
                 if (showKr) ...[
                   const Divider(height: 8),
                   Expanded(
-                    child: KrRawPreviewList(capture: raw, supported: !record.isInheritanceOnly),
+                    child: KrRawPreviewList(capture: raw, inheritanceOnly: record.isInheritanceOnly),
                   ),
                 ],
               ],

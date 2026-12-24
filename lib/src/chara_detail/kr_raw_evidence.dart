@@ -34,6 +34,7 @@ class KrRawEvidence {
 
 const krNumericKeys = ['evaluation_value', 'speed', 'stamina', 'power', 'guts', 'intelligence'];
 const krCampaignKeys = ['fans', 'scenario', 'trained_date', 'race_summary'];
+const krInheritanceCampaignKeys = ['scenario', 'registration_date'];
 
 KrRawRect? krRawRect(Object? raw) {
   if (raw case [final int l, final int t, final int r, final int b] when l >= 0 && t >= 0 && r > l && b > t) {
@@ -115,12 +116,14 @@ KrRawField _numericField(String key, Map field, KrRawRect? rect) {
 
 KrRawEvidence krCampaignEvidence(Map report, String imageDigest) {
   final fields = report['fields'] as Map;
-  final races = report['races'] as List;
+  final inheritanceOnly = report['record_type'] == 'InheritanceOnly';
+  final keys = inheritanceOnly ? krInheritanceCampaignKeys : krCampaignKeys;
+  final races = inheritanceOnly ? const [] : report['races'] as List;
   return KrRawEvidence(
     KrRawImage.campaign,
     imageDigest,
     List.unmodifiable([
-      for (final key in krCampaignKeys)
+      for (final key in keys)
         _campaignField(
           key,
           fields[key] as Map,

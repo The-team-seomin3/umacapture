@@ -112,6 +112,7 @@ class CampaignProjection {
         scenarioSid: scenario as int?,
         scenarioLabel: label,
         registrationDate: registrationDate,
+        raw: rawImageDigest == null ? null : krCampaignEvidence(report, rawImageDigest),
       );
     }
     final fans = field('fans');

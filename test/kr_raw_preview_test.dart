@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
+import 'package:umacapture/src/chara_detail/chara_detail_record.dart';
 import 'package:umacapture/src/chara_detail/kr_raw_evidence.dart';
 import 'package:umacapture/src/chara_detail/spec/loader.dart';
 import 'package:umacapture/src/chara_detail/storage.dart';
@@ -184,8 +185,27 @@ void main() {
   testWidgets('raw captions use clear strips only and retain exact zero scores', (tester) async {
     const width = 240, height = 100;
     final pixels = ByteData(width * height * 4);
+    for (var offset = 3; offset < pixels.lengthInBytes; offset += 4) {
+      pixels.setUint8(offset, 255);
+    }
     // This source mark has no OCR rectangle. It must still block a caption.
     pixels.setUint32((43 * width + 12) * 4, 0xFFFFFFFF);
+    final variation = ByteData.sublistView(Uint8List.fromList(pixels.buffer.asUint8List()));
+    final thinStroke = ByteData.sublistView(Uint8List.fromList(pixels.buffer.asUint8List()));
+    for (var y = 14; y < 30; y++) {
+      for (var x = 10; x < 140; x++) {
+        final offset = (y * width + x) * 4;
+        // Every step is at most 2 and the total range is 6 in this strip.
+        variation.setUint8(offset, (x % 6 <= 3 ? x % 6 : 6 - x % 6) * 2);
+        if (x == 20) thinStroke.setUint8(offset, 4);
+      }
+    }
+    final tooWideRange = ByteData.sublistView(Uint8List.fromList(pixels.buffer.asUint8List()));
+    for (var y = 14; y < 30; y++) {
+      for (var x = 10; x < 140; x++) {
+        tooWideRange.setUint8((y * width + x) * 4, (x - 10).clamp(0, 5) * 2);
+      }
+    }
     const evidence = KrRawEvidence(KrRawImage.skill, 'source', [
       KrRawField(
         'evaluation_value',
@@ -228,7 +248,10 @@ void main() {
           builder: (context) {
             expect(krRawMarkers(context, evidence, 'stale', width, height, pixels), isEmpty);
             expect(krRawMarkers(context, evidence, 'source', 8, 8, pixels), isEmpty);
-            markers = krRawMarkers(context, evidence, 'source', width, height, pixels);
+            expect(krRawMarkers(context, evidence, 'source', width, height, pixels), hasLength(2));
+            expect(krRawMarkers(context, evidence, 'source', width, height, thinStroke), isEmpty);
+            expect(krRawMarkers(context, evidence, 'source', width, height, tooWideRange), isEmpty);
+            markers = krRawMarkers(context, evidence, 'source', width, height, variation);
             return Center(
               child: SizedBox(
                 width: width.toDouble(),
@@ -247,6 +270,12 @@ void main() {
     expect(decoration.color, isNull);
     expect(decoration.border, isNotNull);
     expect(caption.top, greaterThan(outline.top! + outline.height!));
+    final firstPixel = (caption.top!.toInt() * width + caption.left!.toInt()) * 4;
+    expect(
+      variation.getUint32(firstPixel),
+      isNot(variation.getUint32(firstPixel + 4)),
+      reason: 'the previous exact-color check rejects this same caption strip',
+    );
     expect(find.text(' 0,오류!  · 점수 0'), findsOneWidget);
     for (final rejected in ['retry', 'busy pixels', 'crowded', 'score absent', 'near edge', 'bottom edge']) {
       expect(find.textContaining(rejected), findsNothing);
@@ -266,7 +295,7 @@ void main() {
     final bytes = img.encodePng(sourceImage);
     final path = File('${dir.path}/sample.png')..writeAsBytesSync(bytes);
     final a = makeRecord(id: 'reused-id', card: 1, evaluationValue: 99999);
-    final b = makeRecord(id: 'reused-id', card: 2);
+    final b = makeRecord(id: 'reused-id', card: 2, recordType: RecordType.inheritanceOnly);
     final aDir = DirectoryPath('${dir.path}/active/a');
     final bDir = DirectoryPath('${dir.path}/archive/b');
     final size = preview.ImageSizeInfo(_rect(0, 0, 720, 360));
@@ -469,6 +498,86 @@ void main() {
       tester.widget<OutlinedButton>(find.ancestor(of: jp, matching: find.byType(OutlinedButton))).onPressed,
       isNull,
     );
+    expect(find.text('육성 시나리오 · KR 결과 없음'), findsOneWidget);
+    expect(find.text('등록일 · KR 결과 없음'), findsOneWidget);
+    expect(find.text('계승 전용 기록의 기타 항목 · KR 미지원'), findsOneWidget);
+    CampaignProjection inheritanceReport(String imageDigest, {required bool complete}) => CampaignProjection.fromReport(
+      {
+        'schema_version': 1,
+        'record_type': 'InheritanceOnly',
+        'complete': complete,
+        'fields': {
+          'scenario': {
+            'status': 'resolved',
+            'value': 0,
+            'evidence': [
+              {
+                'role': 'value',
+                'text': '시나리오 오독',
+                'score': 0,
+                'rect': [16, 1, 50, 17],
+              },
+            ],
+          },
+          'registration_date': {
+            'status': complete ? 'resolved' : 'unresolved',
+            'value': complete ? '2026/12/01' : null,
+            'evidence': [
+              {'role': 'value', 'text': '2026.12.O1', 'score': 0.7},
+            ],
+          },
+        },
+      },
+      inheritanceOnly: true,
+      nativePlacings: [],
+      titleGids: {},
+      g1Sids: {},
+      scenarioLabels: ['확정 시나리오'],
+      scenarioAliases: {},
+      rawImageDigest: imageDigest,
+    );
+    final standardLookup = container.read(krRawPreviewFeedProvider);
+    void publishInheritance(String imageDigest, {required bool complete}) {
+      final inherited = inheritanceReport(imageDigest, complete: complete);
+      check.publish((source, record, directory) {
+        if (source != RecordSource.active || !identical(record, b) || directory != bDir.path) {
+          return standardLookup(source, record, directory);
+        }
+        return KrRawPreviewCapture(
+          campaign: inherited.raw,
+          campaignStatus: complete ? 'current' : 'partial',
+          numeric: const KrRawEvidence(KrRawImage.skill, 'irrelevant', [
+            KrRawField('speed', KrRawState.reading, readings: [KrRawReading('다른 판독')]),
+          ]),
+          numericStatus: 'current',
+          greenStatus: 'missing',
+          greenVerified: false,
+        );
+      });
+    }
+
+    publishInheritance(digest, complete: false);
+    await _settle(tester);
+    expect(find.text('시나리오 오독'), findsOneWidget);
+    expect(find.text('시나리오 오독 · 점수 0'), findsOneWidget);
+    expect(find.text('등록일 · KR 판독 실패'), findsOneWidget);
+    expect(find.text('2026.12.O1'), findsOneWidget);
+    expect(find.text('2026.12.O1 · 점수 0.7'), findsNothing); // No verified rectangle.
+    expect(find.text('확정 시나리오'), findsNothing);
+    expect(find.text('다른 판독'), findsNothing);
+    publishInheritance(digest, complete: true);
+    await _settle(tester);
+    expect(find.text('등록일'), findsOneWidget);
+    expect(find.text('2026.12.O1'), findsOneWidget);
+    expect(find.text('2026/12/01'), findsNothing);
+    publishInheritance('stale', complete: true);
+    await _settle(tester);
+    expect(find.text('등록일 · KR 결과 없음'), findsOneWidget);
+    expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsNWidgets(2));
+    expect(find.text('시나리오 오독 · 점수 0'), findsNothing);
+    expect(find.text('2026.12.O1'), findsNothing);
+    expect(path.readAsBytesSync(), orderedEquals(bytes));
+
     await tester.tap(find.byIcon(Symbols.arrow_upward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsWidgets);
@@ -541,7 +650,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: KrRawPreviewList(
-              supported: true,
+              inheritanceOnly: false,
               capture: KrRawPreviewCapture(
                 campaign: projection.raw,
                 numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
@@ -567,7 +676,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: KrRawPreviewList(
-            supported: true,
+            inheritanceOnly: false,
             capture: KrRawPreviewCapture(
               green: green,
               numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
@@ -661,7 +770,7 @@ void main() {
               greenStatus: 'current',
               greenVerified: true,
             ),
-            supported: true,
+            inheritanceOnly: false,
           ),
         ),
       ),

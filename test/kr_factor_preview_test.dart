@@ -139,6 +139,9 @@ void main() {
             builder: (context) {
               const width = 320, height = 40;
               final pixels = ByteData(width * height * 4);
+              for (var offset = 3; offset < pixels.lengthInBytes; offset += 4) {
+                pixels.setUint8(offset, 255);
+              }
               expect(krRawMarkers(context, evidence, 'other', width, height, pixels), isEmpty);
               final markers = krRawMarkers(context, evidence, evidence!.imageSha256, width, height, pixels);
               // Only the last row has room. The earlier rows' captions would
@@ -148,7 +151,7 @@ void main() {
               expect(caption.data, contains(evidence.fields.last.readings.first.text));
               expect(caption.data, isNot(contains('재판독')));
               return KrRawPreviewList(
-                supported: true,
+                inheritanceOnly: false,
                 capture: KrRawPreviewCapture(
                   numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
                   green: const KrRawEvidence(KrRawImage.skill, 'digest', []),

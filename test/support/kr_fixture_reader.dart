@@ -99,10 +99,19 @@ class KrFixtureReader implements KrCommandTransport {
             'complete': !partial,
             'inputs_sha256': report['inputs_sha256'],
             'fields': {
-              'scenario': {'status': 'resolved', 'value': 0},
+              'scenario': {
+                'status': 'resolved',
+                'value': 0,
+                'evidence': [
+                  {'role': 'value', 'text': '저장 시나리오 원문', 'score': 0},
+                ],
+              },
               'registration_date': {
                 'status': partial ? 'unresolved' : 'resolved',
                 'value': partial ? null : '2026/11/26',
+                'evidence': [
+                  {'role': 'value', 'text': '2026.11.26', 'score': 0.9},
+                ],
               },
             },
           });
