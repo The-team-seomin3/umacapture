@@ -1,0 +1,49 @@
+name: Native test object cache
+description: Populate a Debug sccache archive only on a trusted master push.
+runs:
+  using: composite
+  steps:
+    - name: Identify the native build environment
+      id: identity
+      shell: pwsh
+      env:
+        INPUTS_SHA: ${{ hashFiles('native/CMakeLists.txt', 'native/src/**', 'native/test/**', 'native/vendor/**', 'native/tool/**', 'native/wasm/**', 'windows/runner/**', '.github/actions/provision-opencv/action.yml', '.github/actions/native-objects/get-tool.ps1') }}
+      run: |
+        if (!$env:INPUTS_SHA -or !$env:WindowsSDKVersion) { throw 'Missing native input identity' }
+        $cl = (Get-Command cl.exe).Source
+        $compiler = (Get-FileHash $cl).Hash
+        $identity = "$cl|$compiler|$env:WindowsSDKVersion|$env:GITHUB_WORKSPACE|$env:ImageVersion|$env:INPUTS_SHA"
+        $digest = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))
+        "key=native-tests-z7-v1-$([Convert]::ToHexString($digest))" >> $env:GITHUB_OUTPUT
+
+    - name: Check for a matching master archive
+      id: objects
+      uses: actions/cache/restore@v4
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ runner.temp }}/native-objects
+        lookup-only: true
+
+    - name: Populate test objects
+      id: populate
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        SCCACHE_DIR: ${{ runner.temp }}/native-objects
+      run: |
+        $tool = & "$env:GITHUB_ACTION_PATH/get-tool.ps1"
+        cmake -G Ninja -S native -B native/cmake-build-tests -DCMAKE_BUILD_TYPE=Debug -DCMAKE_POLICY_DEFAULT_CMP0141=NEW "-DUMACAPTURE_TEST_LAUNCHER=$tool"
+        if ($LASTEXITCODE) { throw 'Native cache configuration failed' }
+        cmake --build native/cmake-build-tests --target umacapture_tests
+        if ($LASTEXITCODE) { throw 'Native cache build failed' }
+        & $tool --show-stats
+        if ($LASTEXITCODE) { throw 'Cannot inspect native cache' }
+        & $tool --stop-server
+        if ($LASTEXITCODE) { throw 'Cannot flush native cache' }
+
+    - name: Save only test objects
+      if: steps.populate.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.objects.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        key: ${{ steps.identity.outputs.key }}
+        path: ${{ runner.temp }}/native-objects
