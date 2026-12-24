@@ -527,6 +527,10 @@ class _ImageViewerState extends ConsumerState<_ImageViewer> {
 /// Takes the loaded data as inputs (watched by the dialog's build) so the disk
 /// reads stay out of the [LayoutBuilder], which re-runs during layout.
 class _PreviewContent extends StatelessWidget {
+  // At 2x source scale the 9-unit KR caption reaches 18 logical pixels even
+  // when fitting all three tabs into a narrow window starts well below 1x.
+  static const double _krCaptionMaxScale = 2;
+  final bool showKr;
   final DirectoryPath recordDir;
   final ImageSizeContainer? imageSize;
   final PreviewImagePaths imagePaths;
@@ -541,6 +545,7 @@ class _PreviewContent extends StatelessWidget {
     required this.imagePaths,
     required this.prediction,
     required this.overlay,
+    required this.showKr,
     this.krImages,
     this.krRaw,
   });
@@ -582,7 +587,7 @@ class _PreviewContent extends StatelessWidget {
           contentSize: Size(imageWidth.toDouble(), maxHeight.toDouble()),
           overlay: overlay,
           initialScale: scale,
-          maxScale: scale * 3,
+          maxScale: showKr && scale * 3 < _krCaptionMaxScale ? _krCaptionMaxScale : scale * 3,
           prediction: prediction,
           krImages: krImages,
           krRaw: krRaw,
@@ -801,6 +806,7 @@ class _CharaDetailPreviewDialogState extends ConsumerState<CharaDetailPreviewDia
                           imagePaths: imagePaths,
                           prediction: prediction,
                           overlay: effectiveOverlay,
+                          showKr: showKr,
                           krImages: hasKr ? krImages ?? const {} : null,
                           krRaw: raw,
                         ),

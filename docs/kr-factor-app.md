@@ -246,7 +246,7 @@ text, including misreads, and labels later readings separately. When the report
 binds the exact image, a verified crop can have an unfilled outline and its
 first saved text and measured score below it. A caption must fit in a clear
 strip without covering another reading, image detail or another caption.
-Zoom in to compare the outline with the original text. The labeled list keeps
+Use the mouse wheel to enlarge KR captions in a narrow window. The labeled list keeps
 every reading, including retries, readings without scores, and crowded or
 clipped captions. Race and green skill names use the list. Scores appear only
 beside the reading that has a stored score, including a measured zero.

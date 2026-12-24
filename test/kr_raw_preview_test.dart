@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -260,15 +261,15 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final dir = Directory.systemTemp.createTempSync('raw-preview-fixture');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final sourceImage = img.Image(width: 160, height: 80);
-    img.drawString(sourceImage, '123', font: img.arial14, x: 1, y: 1, color: img.ColorRgb8(255, 255, 255));
+    final sourceImage = img.Image(width: 720, height: 360);
+    img.drawString(sourceImage, '123', font: img.arial14, x: 16, y: 1, color: img.ColorRgb8(255, 255, 255));
     final bytes = img.encodePng(sourceImage);
     final path = File('${dir.path}/sample.png')..writeAsBytesSync(bytes);
     final a = makeRecord(id: 'reused-id', card: 1, evaluationValue: 99999);
     final b = makeRecord(id: 'reused-id', card: 2);
     final aDir = DirectoryPath('${dir.path}/active/a');
     final bDir = DirectoryPath('${dir.path}/archive/b');
-    final size = preview.ImageSizeInfo(_rect(0, 0, 160, 80));
+    final size = preview.ImageSizeInfo(_rect(0, 0, 720, 360));
     final pendingFactor = Completer<KrFactorLookup>();
     final container = ProviderContainer(
       overrides: [
@@ -320,10 +321,14 @@ void main() {
         : appSentenceAt('pages.chara_detail.preview.dialog.visualize_prediction.false.label');
     final jp = find.text(jpTitle);
     expect(jp, findsOneWidget);
+    double legacyCeiling() => tester.widget<WheelZoomViewer>(find.byType(WheelZoomViewer)).initialScale * 3;
+    InteractiveViewer viewer() => tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    expect(viewer().maxScale, legacyCeiling());
     expect(find.byType(KrRawPreviewList), findsNothing);
     await tester.tap(jp);
     await _settle(tester);
     expect(find.text('JP original (0.75)'), findsOneWidget);
+    expect(viewer().maxScale, legacyCeiling());
     if (!isKoreanFactorApp) {
       expect(kr, findsNothing);
       return;
@@ -369,7 +374,7 @@ void main() {
             'evaluation_value',
             KrRawState.failed,
             readings: [
-              KrRawReading('0,오류!', score: 0, rect: (left: 1, top: 1, right: 35, bottom: 17)),
+              KrRawReading('0,오류!', score: 0, rect: (left: 16, top: 1, right: 50, bottom: 17)),
               KrRawReading('retry?'),
             ],
           ),
@@ -402,21 +407,58 @@ void main() {
     expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
     expect(find.text('0,오류! · 점수 0'), findsOneWidget);
     expect(path.readAsBytesSync(), orderedEquals(bytes));
-    final viewer = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
-    final scaleBefore = viewer.transformationController!.value.getMaxScaleOnAxis();
-    tester.binding.handlePointerEvent(
-      PointerScrollEvent(
-        position: tester.getCenter(find.byType(InteractiveViewer)),
-        scrollDelta: const Offset(0, -120),
-      ),
-    );
-    await tester.pump();
-    expect(viewer.transformationController!.value.getMaxScaleOnAxis(), greaterThan(scaleBefore));
-    expect(find.text('0,오류! · 점수 0'), findsOneWidget);
     await tester.binding.setSurfaceSize(const Size(485, 710));
     await _settle(tester);
-    expect(find.text('0,오류! · 점수 0'), findsOneWidget);
+    const captionText = '0,오류! · 점수 0';
+    final caption = find.text(captionText);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: caption, matching: find.byType(RichText)),
+    );
+    final zoomControl = viewer().transformationController!;
+    expect(tester.widget<WheelZoomViewer>(find.byType(WheelZoomViewer)).contentSize.width, 3 * 720);
+    expect(tester.getSize(find.byType(InteractiveViewer)).width, lessThanOrEqualTo(485));
+    final anchor = tester.getTopLeft(find.byType(InteractiveViewer)) + const Offset(1, 1);
+    for (var i = 0; i < 20; i++) {
+      tester.binding.handlePointerEvent(PointerScrollEvent(position: anchor, scrollDelta: const Offset(0, -120)));
+      await tester.pump();
+    }
+    final reachedScale = zoomControl.value.getMaxScaleOnAxis();
+    expect(reachedScale, closeTo(viewer().maxScale, 0.0001));
+    expect(tester.widget<Text>(caption).style!.fontSize! * reachedScale, greaterThanOrEqualTo(16));
+    expect(paragraph.text.toPlainText(), captionText);
+    for (var i = 0; i < captionText.length; i++) {
+      final glyphs = paragraph.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1));
+      expect(glyphs, isNotEmpty);
+      for (final glyph in glyphs) {
+        expect(glyph.left, greaterThanOrEqualTo(0));
+        expect(glyph.right, lessThanOrEqualTo(paragraph.size.width));
+        expect(glyph.bottom, lessThanOrEqualTo(paragraph.size.height));
+      }
+    }
+    final visible = tester.getRect(find.byType(InteractiveViewer)).inflate(0.1);
+    final paintedCaption = tester.getRect(caption);
+    expect(
+      visible.contains(paintedCaption.topLeft) && visible.contains(paintedCaption.bottomRight),
+      isTrue,
+      reason: 'painted caption $paintedCaption within viewport $visible at ${zoomControl.value}',
+    );
     expect(tester.takeException(), isNull);
+
+    await tester.tap(jp);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsOneWidget);
+    expect(caption, findsNothing);
+    expect(viewer().maxScale, legacyCeiling());
+    expect(zoomControl.value.getMaxScaleOnAxis(), closeTo(legacyCeiling(), 0.0001));
+    await tester.tap(jp);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsNothing);
+    expect(viewer().maxScale, legacyCeiling());
+    await tester.tap(kr);
+    await _settle(tester);
+    expect(caption, findsOneWidget);
+    expect(viewer().maxScale, greaterThan(legacyCeiling()));
+    expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
     await tester.tap(find.byIcon(Symbols.arrow_downward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
