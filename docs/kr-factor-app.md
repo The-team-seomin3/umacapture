@@ -152,8 +152,14 @@ In **전당 기록 보정 → 기존 기록**:
   on both shelves. An owned inheritance record contributes one Campaign pair.
   Wait until startup work and capture finish. Inspection checks the full
   bindings and saved outputs without running OCR or repairing results.
-  **검사 취소** stops the sweep at a reader boundary. The pending count is
-  in reader/record pairs. Only a successful full sweep advances
+  Close the dialog and continue using the app. The app-wide status shows
+  checked/total reader-record pairs, pause, cancellation and the final result.
+  Capture requests get the next turn after the current reader boundary. Checks
+  resume automatically after capture and its queued work finish, including a
+  cancelled or failed capture start. New admissions and changed/deleted records
+  are reconciled before resuming. A settings change cancels the sweep.
+  **검사 취소** stops the sweep at a reader boundary, including while paused.
+  Inspection progress is in-memory for the current app session. Only a successful full sweep advances
   **마지막 전체 검사 성공**. Valid partial results count as checked.
   Older results that pass all checks and need only a proof upgrade stay
   visible and count as checked. Inspection leaves their receipts unchanged.

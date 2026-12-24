@@ -31,6 +31,35 @@ const _statusLabels = {
   'cancelled': '취소됨',
 };
 
+String _inspectionProgress(CampaignQueueState state) {
+  final completed = state.inspectionTotal - state.remaining;
+  return '${state.inspectionPaused ? '검사 일시 중지' : '검사 중'} · $completed/${state.inspectionTotal}건';
+}
+
+/// App-wide status remains visible while the dialog is closed.
+class KrInspectionStatus extends ConsumerWidget {
+  const KrInspectionStatus({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(campaignQueueProvider);
+    if (!state.inspecting && state.summary == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(state.inspecting ? _inspectionProgress(state) : state.summary!)),
+          if (state.inspecting)
+            TextButton(
+              onPressed: ref.read(campaignQueueProvider.notifier).cancelInspection,
+              child: const Text('검사 취소'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class KrCampaignDialog extends ConsumerStatefulWidget {
   const KrCampaignDialog({super.key, required this.defaults});
   final Map<String, String> defaults;
@@ -241,6 +270,7 @@ class _KrCampaignDialogState extends ConsumerState<KrCampaignDialog> {
           ),
         ),
         Text('마지막 전체 검사 성공 · ${state.lastFullCheck?.toLocal().toString().split('.').first ?? '없음'}'),
+        if (state.inspecting) Text(_inspectionProgress(state)),
         if (state.summary != null) Text(state.summary!),
         if (state.restorePaused) const Text('캡처가 끝나면 기존 기록 확인을 계속합니다.'),
         if (state.busy) Text('확인된 결과 ${state.verifiedResultCount}개'),

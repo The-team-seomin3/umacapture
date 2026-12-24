@@ -29,6 +29,20 @@ class _Queue extends CampaignQueue {
     );
   }
 
+  void progress({required int remaining, bool paused = false, bool active = true}) {
+    state = CampaignQueueState(
+      entries: state.entries,
+      inspecting: active,
+      inspectionPaused: paused,
+      inspectionTotal: 6,
+      remaining: remaining,
+      summary: active ? null : '검사 취소 · 미검사 $remaining건',
+    );
+  }
+
+  @override
+  void cancelInspection() => progress(remaining: state.remaining, active: false);
+
   final inspections = <Set<String>?>[];
   @override
   Future<void> inspect([Set<String>? selection]) async {
@@ -121,6 +135,49 @@ Future<void> _open(WidgetTester tester, _Queue queue) async {
 }
 
 void main() {
+  testWidgets('app status survives closing the correction dialog and cancels paused work', (tester) async {
+    final queue = _Queue();
+    tester.view.physicalSize = const Size(1100, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [campaignQueueProvider.overrideWith(() => queue)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                KrInspectionStatus(),
+                Expanded(child: KrFactorWorkflowPanel(dataRoot: '/kr-root', loadSettings: false)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('전당 기록 보정'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('전체 검사'));
+    queue.progress(remaining: 5);
+    await tester.pumpAndSettle();
+    expect(find.text('검사 중 · 1/6건'), findsWidgets);
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pumpAndSettle();
+    queue.progress(remaining: 4, paused: true);
+    await tester.pumpAndSettle();
+    expect(find.text('검사 일시 중지 · 2/6건'), findsOneWidget);
+    await tester.tap(find.text('전당 기록 보정'));
+    await tester.pumpAndSettle();
+    expect(find.text('검사 일시 중지 · 2/6건'), findsWidgets);
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('검사 취소'));
+    await tester.pumpAndSettle();
+    expect(find.text('검사 취소 · 미검사 4건'), findsOneWidget);
+    expect(queue.inspections, [null]);
+  });
+
   testWidgets('completed rows can be inspected and UUID copy is independent even on disabled archives', (tester) async {
     final queue = _Queue();
     await _open(tester, queue);
