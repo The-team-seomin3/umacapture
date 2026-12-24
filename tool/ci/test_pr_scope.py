@@ -847,6 +847,25 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn(f"steps.{step}.outcome == 'failure'", warning)
         self.assertIn("::warning::", warning)
 
+    def test_native_pr_builds_use_read_only_objects(self):
+        root = Path(__file__).resolve().parents[2]
+        ci = (root / pr_scope.WORKFLOW).read_text()
+        use = "uses: ./.github/actions/native-objects"
+        self.assertEqual(ci.count(use), 2)
+        for job in ("native-tests-windows", "native-coverage"):
+            block = re.split(r"\n  [a-z-]+:\n", ci.split(f"\n  {job}:\n")[1], maxsplit=1)[0]
+            restore, build = block.split(use)
+            self.assertIn("continue-on-error: true", restore.split("      - name:")[-1])
+            required = build.split("      - name:")[1]
+            self.assertNotIn("continue-on-error:", required)
+            self.assertNotIn("if:", required)
+            self.assertIn("steps.objects.outcome == 'success' && steps.objects.outputs.launcher", required)
+            self.assertIn("run: ./tool/ci/build_native_tests.ps1", required)
+        action = (root / ".github/actions/native-objects/action.yml").read_text()
+        self.assertIn("lookup-only: ${{ github.event_name == 'push' }}", action)
+        self.assertNotIn("restore-keys:", action)
+        self.assertIn("github.event_name == 'pull_request' && steps.objects.outputs.cache-hit == 'true'", action)
+
     def test_actual_workflow_guards_every_windows_job_and_keeps_required_gates(self):
         path = Path(os.environ.get("CI_WORKFLOW_UNDER_TEST", Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"))
         self.assertIn("on:\n  pull_request:\n    branches: [master]", path.read_text())
