@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -131,23 +132,35 @@ void main() {
       return (await read())!;
     });
     expect(evidence, isNotNull);
-    expect(krRawMarkers(evidence, 'other', 10, 20), isEmpty);
-    expect(krRawMarkers(evidence, evidence!.imageSha256, 10, 20), hasLength(3));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: KrRawPreviewList(
-            supported: true,
-            capture: KrRawPreviewCapture(
-              numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
-              green: const KrRawEvidence(KrRawImage.skill, 'digest', []),
-              campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
-              factor: evidence,
-              numericStatus: 'current',
-              campaignStatus: 'current',
-              greenStatus: 'current',
-              greenVerified: true,
-            ),
+          body: Builder(
+            builder: (context) {
+              const width = 320, height = 40;
+              final pixels = ByteData(width * height * 4);
+              expect(krRawMarkers(context, evidence, 'other', width, height, pixels), isEmpty);
+              final markers = krRawMarkers(context, evidence, evidence!.imageSha256, width, height, pixels);
+              // Only the last row has room. The earlier rows' captions would
+              // cover neighboring source crops; all readings remain listed.
+              expect(markers, hasLength(2));
+              final caption = (((markers.last as Positioned).child as IgnorePointer).child as ClipRect).child as Text;
+              expect(caption.data, contains(evidence.fields.last.readings.first.text));
+              expect(caption.data, isNot(contains('재판독')));
+              return KrRawPreviewList(
+                supported: true,
+                capture: KrRawPreviewCapture(
+                  numeric: const KrRawEvidence(KrRawImage.skill, 'digest', []),
+                  green: const KrRawEvidence(KrRawImage.skill, 'digest', []),
+                  campaign: const KrRawEvidence(KrRawImage.campaign, 'digest', []),
+                  factor: evidence,
+                  numericStatus: 'current',
+                  campaignStatus: 'current',
+                  greenStatus: 'current',
+                  greenVerified: true,
+                ),
+              );
+            },
           ),
         ),
       ),

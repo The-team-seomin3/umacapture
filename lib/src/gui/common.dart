@@ -646,11 +646,20 @@ void applyWheelZoom(
   }
   final double current = controller.value.getMaxScaleOnAxis();
   final double target = (current * (scrollDeltaY < 0 ? stepFactor : 1 / stepFactor)).clamp(minScale, maxScale);
-  if (target == current) {
-    return;
-  }
-  final double applied = target / current;
-  // Scale about the cursor's scene point so it stays under the pointer.
+  _setViewportScale(controller, localPosition, target, viewportSize: viewportSize, contentSize: contentSize);
+}
+
+void _setViewportScale(
+  TransformationController controller,
+  Offset localPosition,
+  double target, {
+  required Size viewportSize,
+  required Size contentSize,
+}) {
+  final current = controller.value.getMaxScaleOnAxis();
+  if (target == current) return;
+  final applied = target / current;
+  // Keep the same scene point under the anchor while changing scale.
   final Offset scene = controller.toScene(localPosition);
   final matrix = controller.value.clone()
     ..translateByDouble(scene.dx, scene.dy, 0, 1)
@@ -751,6 +760,16 @@ class _WheelZoomViewerState extends State<WheelZoomViewer> {
     if (widget.initialScale != oldWidget.initialScale) {
       _transformationController.dispose();
       _transformationController = _buildController();
+    } else if (_transformationController.value.getMaxScaleOnAxis() > widget.maxScale) {
+      // Leaving a mode with a higher ceiling should preserve the scene center
+      // as far as the smaller zoom and viewport bounds allow.
+      _setViewportScale(
+        _transformationController,
+        widget.viewportSize.center(Offset.zero),
+        widget.maxScale,
+        viewportSize: widget.viewportSize,
+        contentSize: widget.contentSize,
+      );
     } else if (widget.viewportSize != oldWidget.viewportSize) {
       // initialScale depends only on the width, so a height-only resize keeps the
       // controller as-is and would leave a stale bottom margin once the viewport

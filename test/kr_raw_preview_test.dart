@@ -1,11 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:umacapture/src/chara_detail/campaign_projection.dart';
 import 'package:umacapture/src/chara_detail/kr_raw_evidence.dart';
@@ -22,9 +25,6 @@ import 'package:umacapture/src/gui/common.dart';
 import 'support/localization.dart';
 import 'support/records.dart';
 import 'support/riverpod.dart';
-
-const _png =
-    'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAR0lEQVR4nO3PMQ0AMAzAsPJHNlgFscOqFCNI5h03OuBXA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA9oClD9xWm2fUAYAAAAASUVORK5CYII=';
 
 preview.Rect _rect(int x, int y, int w, int h) {
   final anchor = preview.Anchor('left', 'top');
@@ -179,9 +179,79 @@ void main() {
     expect(numeric.fields.first.readings.first.rect, (left: 0, top: 2, right: 4, bottom: 9));
     expect(numeric.fields.first.readings.last.rect, isNull);
     expect(numeric.fields.first.readings.every((r) => r.score == null), isTrue);
-    expect(krRawMarkers(report, 'wrong-image', 64, 40), isEmpty);
-    expect(krRawMarkers(report, 'campaign-digest', 8, 8), isEmpty);
-    expect(krRawMarkers(report, 'campaign-digest', 64, 40), hasLength(4));
+  });
+
+  testWidgets('raw captions use clear strips only and retain exact zero scores', (tester) async {
+    const width = 240, height = 100;
+    final pixels = ByteData(width * height * 4);
+    // This source mark has no OCR rectangle. It must still block a caption.
+    pixels.setUint32((43 * width + 12) * 4, 0xFFFFFFFF);
+    const evidence = KrRawEvidence(KrRawImage.skill, 'source', [
+      KrRawField(
+        'evaluation_value',
+        KrRawState.failed,
+        readings: [
+          KrRawReading(' 0,오류! ', score: 0, rect: (left: 10, top: 2, right: 43, bottom: 12)),
+          KrRawReading('retry', score: 0.8, role: 'retry', rect: (left: 10, top: 66, right: 43, bottom: 72)),
+        ],
+      ),
+      KrRawField(
+        'speed',
+        KrRawState.reading,
+        readings: [KrRawReading('busy pixels', score: 1, rect: (left: 10, top: 30, right: 43, bottom: 40))],
+      ),
+      KrRawField(
+        'stamina',
+        KrRawState.reading,
+        readings: [KrRawReading('crowded', score: 1, rect: (left: 145, top: 2, right: 175, bottom: 12))],
+      ),
+      KrRawField(
+        'power',
+        KrRawState.reading,
+        readings: [KrRawReading('score absent', rect: (left: 145, top: 15, right: 180, bottom: 25))],
+      ),
+      KrRawField(
+        'guts',
+        KrRawState.reading,
+        readings: [KrRawReading('near edge', score: 1, rect: (left: 224, top: 50, right: 239, bottom: 60))],
+      ),
+      KrRawField(
+        'intelligence',
+        KrRawState.reading,
+        readings: [KrRawReading('bottom edge', score: 1, rect: (left: 12, top: 88, right: 44, bottom: 98))],
+      ),
+    ]);
+    late List<Widget> markers;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            expect(krRawMarkers(context, evidence, 'stale', width, height, pixels), isEmpty);
+            expect(krRawMarkers(context, evidence, 'source', 8, 8, pixels), isEmpty);
+            markers = krRawMarkers(context, evidence, 'source', width, height, pixels);
+            return Center(
+              child: SizedBox(
+                width: width.toDouble(),
+                height: height.toDouble(),
+                child: Stack(children: markers),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    expect(markers, hasLength(2));
+    final outline = markers.first as Positioned;
+    final caption = markers.last as Positioned;
+    final decoration = ((outline.child as IgnorePointer).child as DecoratedBox).decoration as BoxDecoration;
+    expect(decoration.color, isNull);
+    expect(decoration.border, isNotNull);
+    expect(caption.top, greaterThan(outline.top! + outline.height!));
+    expect(find.text(' 0,오류!  · 점수 0'), findsOneWidget);
+    for (final rejected in ['retry', 'busy pixels', 'crowded', 'score absent', 'near edge', 'bottom edge']) {
+      expect(find.textContaining(rejected), findsNothing);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('preview changes source, shows pending evidence when it arrives, and never carries it to another row', (
@@ -191,13 +261,15 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final dir = Directory.systemTemp.createTempSync('raw-preview-fixture');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final bytes = base64Decode(_png);
+    final sourceImage = img.Image(width: 720, height: 360);
+    img.drawString(sourceImage, '123', font: img.arial14, x: 16, y: 1, color: img.ColorRgb8(255, 255, 255));
+    final bytes = img.encodePng(sourceImage);
     final path = File('${dir.path}/sample.png')..writeAsBytesSync(bytes);
     final a = makeRecord(id: 'reused-id', card: 1, evaluationValue: 99999);
     final b = makeRecord(id: 'reused-id', card: 2);
     final aDir = DirectoryPath('${dir.path}/active/a');
     final bDir = DirectoryPath('${dir.path}/archive/b');
-    final size = preview.ImageSizeInfo(_rect(0, 0, 64, 40));
+    final size = preview.ImageSizeInfo(_rect(0, 0, 720, 360));
     final pendingFactor = Completer<KrFactorLookup>();
     final container = ProviderContainer(
       overrides: [
@@ -249,10 +321,14 @@ void main() {
         : appSentenceAt('pages.chara_detail.preview.dialog.visualize_prediction.false.label');
     final jp = find.text(jpTitle);
     expect(jp, findsOneWidget);
+    double legacyCeiling() => tester.widget<WheelZoomViewer>(find.byType(WheelZoomViewer)).initialScale * 3;
+    InteractiveViewer viewer() => tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    expect(viewer().maxScale, legacyCeiling());
     expect(find.byType(KrRawPreviewList), findsNothing);
     await tester.tap(jp);
     await _settle(tester);
     expect(find.text('JP original (0.75)'), findsOneWidget);
+    expect(viewer().maxScale, legacyCeiling());
     if (!isKoreanFactorApp) {
       expect(kr, findsNothing);
       return;
@@ -298,7 +374,7 @@ void main() {
             'evaluation_value',
             KrRawState.failed,
             readings: [
-              KrRawReading('0,오류!', rect: (left: 1, top: 2, right: 22, bottom: 14)),
+              KrRawReading('0,오류!', score: 0, rect: (left: 16, top: 1, right: 50, bottom: 17)),
               KrRawReading('retry?'),
             ],
           ),
@@ -329,10 +405,64 @@ void main() {
     expect(find.text('retry?'), findsOneWidget);
     expect(find.text('99999'), findsNothing);
     expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
-    expect(find.ancestor(of: find.text('0,오류!'), matching: find.byType(Positioned)), findsWidgets);
+    expect(find.text('0,오류! · 점수 0'), findsOneWidget);
+    expect(path.readAsBytesSync(), orderedEquals(bytes));
+    await tester.binding.setSurfaceSize(const Size(485, 710));
+    await _settle(tester);
+    const captionText = '0,오류! · 점수 0';
+    final caption = find.text(captionText);
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: caption, matching: find.byType(RichText)),
+    );
+    final zoomControl = viewer().transformationController!;
+    expect(tester.widget<WheelZoomViewer>(find.byType(WheelZoomViewer)).contentSize.width, 3 * 720);
+    expect(tester.getSize(find.byType(InteractiveViewer)).width, lessThanOrEqualTo(485));
+    final anchor = tester.getTopLeft(find.byType(InteractiveViewer)) + const Offset(1, 1);
+    for (var i = 0; i < 20; i++) {
+      tester.binding.handlePointerEvent(PointerScrollEvent(position: anchor, scrollDelta: const Offset(0, -120)));
+      await tester.pump();
+    }
+    final reachedScale = zoomControl.value.getMaxScaleOnAxis();
+    expect(reachedScale, closeTo(viewer().maxScale, 0.0001));
+    expect(tester.widget<Text>(caption).style!.fontSize! * reachedScale, greaterThanOrEqualTo(16));
+    expect(paragraph.text.toPlainText(), captionText);
+    for (var i = 0; i < captionText.length; i++) {
+      final glyphs = paragraph.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1));
+      expect(glyphs, isNotEmpty);
+      for (final glyph in glyphs) {
+        expect(glyph.left, greaterThanOrEqualTo(0));
+        expect(glyph.right, lessThanOrEqualTo(paragraph.size.width));
+        expect(glyph.bottom, lessThanOrEqualTo(paragraph.size.height));
+      }
+    }
+    final visible = tester.getRect(find.byType(InteractiveViewer)).inflate(0.1);
+    final paintedCaption = tester.getRect(caption);
+    expect(
+      visible.contains(paintedCaption.topLeft) && visible.contains(paintedCaption.bottomRight),
+      isTrue,
+      reason: 'painted caption $paintedCaption within viewport $visible at ${zoomControl.value}',
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(jp);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsOneWidget);
+    expect(caption, findsNothing);
+    expect(viewer().maxScale, legacyCeiling());
+    expect(zoomControl.value.getMaxScaleOnAxis(), closeTo(legacyCeiling(), 0.0001));
+    await tester.tap(jp);
+    await _settle(tester);
+    expect(find.text('JP original (0.75)'), findsNothing);
+    expect(viewer().maxScale, legacyCeiling());
+    await tester.tap(kr);
+    await _settle(tester);
+    expect(caption, findsOneWidget);
+    expect(viewer().maxScale, greaterThan(legacyCeiling()));
+    expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
     await tester.tap(find.byIcon(Symbols.arrow_downward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
+    expect(find.text('0,오류! · 점수 0'), findsNothing);
     expect(find.text('오르막'), findsNothing);
     expect(find.textContaining('KR 결과 없음'), findsWidgets);
     expect(
@@ -355,6 +485,7 @@ void main() {
     }
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
+    expect(find.text('0,오류! · 점수 0'), findsNothing);
     expect(find.text('오르막'), findsNothing);
     expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsWidgets);
     await tester.tap(kr);
