@@ -13,6 +13,8 @@ import '/src/core/kr_factor_workflow.dart';
 import '/src/core/providers.dart';
 import '/src/gui/kr_campaign_dialog.dart';
 
+export '/src/gui/kr_campaign_dialog.dart' show KrInspectionStatus;
+
 class KoreanFactorWorkflowPage extends ConsumerWidget {
   const KoreanFactorWorkflowPage({super.key});
   @override

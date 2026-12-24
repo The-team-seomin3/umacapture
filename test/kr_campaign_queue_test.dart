@@ -50,6 +50,8 @@ class _Runs {
   final cache = <String, (String, CampaignProjection)>{};
   final missing = <String>{};
   final cacheWaits = <String, Completer<void>>{};
+  final inspectionWaits = <String, Completer<void>>{};
+  final inspectionCalls = <String>[];
   final waits = <String, Completer<void>>{};
 }
 
@@ -87,6 +89,20 @@ class _Runtime extends CampaignRuntime {
   Future<KrReceiptInspection<CampaignProjection>?> restore(String id, String captureDirectory, String date) async {
     final value = await cached(id, captureDirectory);
     return value == null ? null : KrReceiptInspection(KrReceiptStatus.reusable, projection: value, complete: true);
+  }
+
+  @override
+  Future<KrReceiptInspection<CampaignProjection>> inspect(
+    String id,
+    String captureDirectory, {
+    String? expectedCapturedDate,
+  }) async {
+    runs.inspectionCalls.add(id);
+    await runs.inspectionWaits[id]?.future;
+    final value = await cached(id, captureDirectory);
+    return value == null
+        ? const KrReceiptInspection(KrReceiptStatus.missing)
+        : KrReceiptInspection(KrReceiptStatus.reusable, projection: value, complete: true);
   }
 
   @override
@@ -457,6 +473,247 @@ void main() {
 
     return (locations, settings, transport, runtimes);
   }
+
+  test('capture waits for the in-flight inspection reader and cancelled start resumes', () async {
+    write('first', 10, type: RecordType.inheritanceOnly);
+    write('second', 20, type: RecordType.inheritanceOnly);
+    final store = await boot();
+    await store.queue.configure(config());
+    await store.queue.inventory();
+    await store.queue.enqueue(['active/first', 'active/second'], confirmKorean: true);
+    await waitFor(() => !store.state.busy && store.state.verifiedResultCount == 2, 'saved synthetic rows');
+    final firstGate = Completer<void>();
+    final secondGate = Completer<void>();
+    runs.inspectionWaits.addAll({'first': firstGate, 'second': secondGate});
+    final sweep = store.queue.inspect();
+    await waitFor(() => runs.inspectionCalls.length == 1, 'first inspection holds its reader');
+    final first = runs.inspectionCalls.single;
+    final second = first == 'first' ? 'second' : 'first';
+    final start = store.controller.startCapture();
+    await waitFor(() => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting, 'waiting start');
+    expect(nativeMethods, isNot(contains('startCapture')));
+    store.controller.cancelPendingCaptureStart();
+    await start;
+    runs.inspectionWaits[first]!.complete();
+    await waitFor(() => runs.inspectionCalls.length == 2, 'second reader after cancelled start');
+    final capture = store.controller.startCapture();
+    await waitFor(
+      () => store.container.read(krCapturePriorityProvider) == KrCapturePriority.waiting,
+      'second start waits',
+    );
+    runs.inspectionWaits[second]!.complete();
+    await capture;
+    await waitFor(() => store.state.inspectionPaused, 'last reader finished; paused before success publication');
+    expect(store.state.lastFullCheck, isNull);
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    await stopSession(store);
+    await sweep;
+    expect(store.state.lastFullCheck, isNotNull);
+    expect(runs.inspectionCalls, [first, second]);
+    expect(runs.calls, unorderedEquals(['first', 'second']));
+  }, skip: !isKoreanFactorApp);
+
+  test('inspection yields repeatedly to capture, reconciles admissions and cancels while paused', () async {
+    final (locations, settings, transport, runtimes) = realReaders();
+    void capture(String id, int card, {bool archive = false}) {
+      write(id, card, type: RecordType.inheritanceOnly, archived: archive);
+      final folder = locations.capturePath(archive ? archiveShelf : activeShelf, id);
+      for (final name in ['prediction.json', 'campaign.json', 'campaign.png']) {
+        put(p.join(folder, name), 'fixture');
+      }
+    }
+
+    capture('older', 10, archive: true);
+    capture('child', 20);
+    final store = await boot(runtimes: runtimes);
+    await store.queue.configure(settings);
+    await store.queue.inventory();
+    await store.queue.enqueue(['archive/older', 'active/child'], confirmKorean: true);
+    await waitFor(() => !store.state.busy && store.state.verifiedResultCount == 2, 'two saved receipts');
+
+    Future<void> pauseAfterOne() async {
+      final started = Completer<void>();
+      final sub = store.container.listen(campaignQueueProvider, (_, state) {
+        if (state.inspecting &&
+            !state.inspectionPaused &&
+            state.inspectionTotal - state.remaining == 1 &&
+            !started.isCompleted) {
+          started.complete();
+          unawaited(store.controller.startCapture());
+        }
+      });
+      final sweep = store.queue.inspect();
+      await started.future.timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            store.state.inspectionPaused &&
+            store.container.read(krCapturePriorityProvider) == KrCapturePriority.dispatching,
+        'inspection paused',
+      );
+      sub.close();
+      store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+      expect(store.state.remaining, 1);
+      capture('fresh', 30);
+      store.finish('fresh');
+      await waitFor(
+        () => store.state.entries['active/fresh']?.projection != null && !store.state.busy,
+        'new capture processed during paused inspection',
+      );
+      expect(store.state.inspecting, isTrue);
+      expect(store.state.lastFullCheck, isNull);
+      await store.queue.inspect(); // duplicate request cannot start a second sweep
+      final secondStart = Completer<void>();
+      final secondSub = store.container.listen(campaignQueueProvider, (_, state) {
+        if (state.inspecting &&
+            !state.inspectionPaused &&
+            state.inspectionTotal == 3 &&
+            state.remaining == 1 &&
+            !secondStart.isCompleted) {
+          secondStart.complete();
+          unawaited(store.controller.startCapture());
+        }
+      });
+      await stopSession(store);
+      await secondStart.future.timeout(const Duration(seconds: 8));
+      await waitFor(
+        () =>
+            store.state.inspectionPaused &&
+            store.container.read(krCapturePriorityProvider) == KrCapturePriority.dispatching,
+        'repeated pause without losing finished checks',
+      );
+      secondSub.close();
+      store.controller.handleNativeMessage('{"type":"onError","operation":"startCapture","message":"fixture"}');
+      await sweep;
+    }
+
+    await pauseAfterOne();
+    expect(store.state.inspectionTotal, 3);
+    expect(store.state.remaining, 0);
+    expect(store.state.summary, '검사 완료 · 확인 필요 0건');
+    final last = store.state.lastFullCheck;
+    expect(last, isNotNull);
+    expect(transport.calls, unorderedEquals(['older/campaign', 'child/campaign', 'fresh/campaign']));
+
+    final started = Completer<void>();
+    final sub = store.container.listen(campaignQueueProvider, (_, state) {
+      if (state.inspecting && state.remaining == 2 && !started.isCompleted) {
+        started.complete();
+        unawaited(store.controller.startCapture());
+      }
+    });
+    final sweep = store.queue.inspect();
+    await started.future.timeout(const Duration(seconds: 8));
+    await waitFor(
+      () =>
+          store.state.inspectionPaused &&
+          store.container.read(krCapturePriorityProvider) == KrCapturePriority.dispatching,
+      'second pause',
+    );
+    sub.close();
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    store.queue.cancelInspection();
+    await sweep;
+    await stopSession(store);
+    expect(store.state.lastFullCheck, last);
+    expect(store.state.summary, contains('검사 취소'));
+    expect(store.state.inspecting, isFalse);
+    expect(transport.calls, hasLength(3));
+
+    // A vanished row must not be dereferenced or counted as checked.
+    final deleteStart = Completer<void>();
+    final deleteSub = store.container.listen(campaignQueueProvider, (_, state) {
+      if (state.inspecting && state.remaining == 2 && !deleteStart.isCompleted) {
+        deleteStart.complete();
+        unawaited(store.controller.startCapture());
+      }
+    });
+    final afterDelete = store.queue.inspect();
+    await deleteStart.future.timeout(const Duration(seconds: 8));
+    await waitFor(
+      () =>
+          store.state.inspectionPaused &&
+          store.container.read(krCapturePriorityProvider) == KrCapturePriority.dispatching,
+      'deletion pause',
+    );
+    deleteSub.close();
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    // Simulate the storage publication following deletion in this disposable fixture.
+    store.container.read(charaDetailRecordStorageLoaderProvider.notifier).removeRecords(['fresh']);
+    await stopSession(store);
+    await afterDelete;
+    expect(store.state.inspectionTotal, 2);
+    expect(store.state.remaining, 0, reason: store.state.summary);
+    expect(store.state.summary, '검사 완료 · 확인 필요 0건');
+    expect(store.state.entries, isNot(contains('active/fresh')));
+    final afterDeleteLast = store.state.lastFullCheck;
+    expect(afterDeleteLast, isNotNull);
+    expect(transport.calls, hasLength(3));
+
+    // A new configuration invalidates progress even while the full sweep is paused.
+    final configStart = Completer<void>();
+    final configSub = store.container.listen(campaignQueueProvider, (_, state) {
+      if (state.inspecting && state.remaining == 1 && !configStart.isCompleted) {
+        configStart.complete();
+        unawaited(store.controller.startCapture());
+      }
+    });
+    final interrupted = store.queue.inspect();
+    await configStart.future.timeout(const Duration(seconds: 8));
+    await waitFor(
+      () =>
+          store.state.inspectionPaused &&
+          store.container.read(krCapturePriorityProvider) == KrCapturePriority.dispatching,
+      'settings pause',
+    );
+    configSub.close();
+    store.controller.handleNativeMessage('{"type":"onCaptureStarted"}');
+    await store.queue.configure({...settings, 'python': 'changed-python'});
+    await interrupted;
+    await stopSession(store);
+    await waitFor(() => !store.state.busy, 'configuration restored');
+    expect(store.state.lastFullCheck, afterDeleteLast);
+    expect(store.state.summary, contains('검사 취소'));
+  }, skip: !isKoreanFactorApp);
+
+  test(
+    '72-record inspection yields to event loop and updates progress without OCR',
+    () async {
+      final (locations, settings, transport, runtimes) = realReaders();
+      final keys = <String>[];
+      for (var i = 0; i < 72; i++) {
+        final id = 'record-$i';
+        final archive = i.isOdd;
+        write(id, i + 1, type: RecordType.inheritanceOnly, archived: archive);
+        final shelf = archive ? archiveShelf : activeShelf;
+        keys.add('$shelf/$id');
+        for (final name in ['prediction.json', 'campaign.json', 'campaign.png']) {
+          put(p.join(locations.capturePath(shelf, id), name), 'fixture');
+        }
+      }
+      final store = await boot(runtimes: runtimes);
+      await store.queue.configure(settings);
+      await store.queue.inventory();
+      await store.queue.enqueue(keys, confirmKorean: true);
+      await waitFor(() => !store.state.busy && store.state.verifiedResultCount == 72, '72 saved synthetic receipts');
+      final calls = transport.calls.length;
+      final clock = Stopwatch()..start();
+      var ticks = 0;
+      final heartbeat = Timer.periodic(const Duration(milliseconds: 16), (_) => ticks++);
+      try {
+        await store.queue.inspect();
+      } finally {
+        heartbeat.cancel();
+      }
+      expect(store.state.lastFullCheck, isNotNull);
+      expect(store.state.inspectionTotal, 72);
+      expect(store.state.remaining, 0);
+      expect(transport.calls.length, calls);
+      expect(ticks, greaterThan(0));
+      debugPrint('72-pair inspection: ${clock.elapsedMilliseconds}ms, $ticks event-loop ticks');
+    },
+    skip: !isKoreanFactorApp,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   test(
     'owned inheritance live and archive admission, inspection and restore skip both skill readers',

@@ -22,6 +22,7 @@ import '/src/gui/chara_detail/data_table_widget.dart';
 import '/src/gui/chara_detail/storage_status_banner.dart';
 import '/src/gui/common.dart';
 import '/src/gui/feedback_drawer.dart';
+import '/src/gui/kr_factor_workflow.dart' show KrInspectionStatus;
 import '/src/gui/theme_extensions.dart';
 import '/src/gui/window_manager_alt.dart';
 import '/src/preference/notifier.dart';
@@ -195,6 +196,7 @@ class _ResponsiveScaffold extends StatelessWidget {
                           // addons and the record list all wait on it. Renders
                           // nothing unless that failed.
                           const RecordStoreStartupOutageBanner(),
+                          if (isKoreanFactorApp) const KrInspectionStatus(),
                           Expanded(child: child),
                         ],
                       ),
