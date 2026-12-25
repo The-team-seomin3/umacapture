@@ -121,6 +121,97 @@ class AppAdapter(unittest.TestCase):
             self.assertEqual((code, blocked["reason"]), (1, "stale_review_tools"))
             self.assertEqual(draft.read_bytes(), stale)
 
+    def test_review_diff_pending_and_final_with_retry(self):
+        self.inference.side_effect = [[("", .4), ("가○", .99), ("", .3)], [("가", .97), ("다른", .99)]]
+        _, result = self.call("run", flags=("--retry-empty-candidates",))
+        code, draft = self.call("review-diff")
+        self.assertEqual((code, draft["final_rows"], draft["pending_rows"]), (0, 0, 3))
+        for key in ("ocr_name_changed", "star_changed", "first_identity_changed", "empty_initial",
+                    "retry_offered", "retry_matched"):
+            self.assertEqual(draft[key], dict(count=0, denominator=0, rate=None))
+        review = self.completed_review(result)
+        review["rows"][1].update(star=1, factor_id=101)
+        review["rows"][2] = result["review"]["rows"][2]
+        code, partial = self.save(result, review)
+        self.assertEqual(code, 2)
+        _, summary = self.call("review-diff")
+        self.assertEqual((summary["final_rows"], summary["pending_rows"], summary["ready_sessions"]), (2, 1, 0))
+        self.assertEqual(summary["retry_matched"], dict(count=1, denominator=1, rate=1))
+        review["rows"][2] = self.completed_review(result)["rows"][2]
+        self.assertEqual(self.save(partial, review)[0], 0)
+        (self.fixture.root / "request.json").write_bytes(exporter.encoded(self.request))
+        before = {p: kr.digest(p) for p in self.fixture.root.rglob("*") if p.is_file()}
+        code, summary = self.call("review-diff")
+        self.assertEqual((code, summary["ready_sessions"], summary["final_rows"]), (0, 1, 3))
+        self.assertEqual(summary["ocr_name_changed"], dict(count=2, denominator=3, rate=2/3))
+        self.assertEqual(summary["star_changed"], dict(count=1, denominator=3, rate=1/3))
+        self.assertEqual(summary["empty_initial"]["count"], 2)
+        self.assertEqual(summary["first_identity_changed"], dict(count=1, denominator=1, rate=1))
+        self.assertEqual(summary["retry_offered"], dict(count=2, denominator=2, rate=1))
+        self.assertEqual(summary["retry_matched"], dict(count=1, denominator=2, rate=.5))
+        self.assertEqual(summary["changed_factors"], [dict(factor_group_id=1, master_name="가○", rows=3)])
+        self.assertEqual(self.inference.call_count, 2)
+        self.assertEqual({p: kr.digest(p) for p in self.fixture.root.rglob("*") if p.is_file()}, before)
+        self.assertNotIn(str(self.fixture.root), json.dumps(summary))
+        self.assertEqual(self.call("review-diff", flags=("--report", str(self.fixture.root / "report")))[0], 1)
+        self.assertFalse((self.fixture.root / "report").exists())
+
+    def test_review_diff_unselectable_and_owner_pending(self):
+        module = Path(self.request["factor_info"])
+        factors = exporter.read_json(module)
+        factors.append(dict(sid=10, gid=201))
+        module.write_bytes(exporter.encoded(factors))
+        self.request["factor_info_sha256"] = kr.digest(module)
+        self.inference.return_value = [("가○", .99), ("다른", .99), ("", .3)]
+        initial = self.start()
+        review = self.completed_review(initial)
+        review["owner_handoff"]["requests"].append(self.fixture.owner_request(review))
+        self.assertEqual(self.save(initial, review)[0], 2)
+        code, summary = self.call("review-diff")
+        self.assertEqual((code, summary["pending_rows"], summary["final_rows"]), (0, 1, 2))
+        self.assertEqual(summary["unselectable_first"]["count"], 1)
+        self.assertEqual(summary["first_identity_changed"]["rate"], None)
+        self.assertEqual(summary["retry_offered"], dict(count=0, denominator=1, rate=0))
+        self.assertEqual(summary["retry_matched"]["rate"], None)
+
+    def test_review_diff_batch_and_invalid_bindings(self):
+        self.inference.return_value = [("가○", .99)] * 3
+        first = self.start()
+        self.assertEqual(self.save(first)[0], 0)
+        other = self.fixture.root / "second"
+        other.mkdir()
+        for path in self.fixture.source.iterdir():
+            (other / path.name).write_bytes(path.read_bytes())
+        record = exporter.read_json(other / "record.json")
+        record["metadata"]["record_id"]["self"] = "second"
+        (other / "record.json").write_bytes(exporter.encoded(record))
+        second = {**self.request, "capture": str(other), "working_dir": str(self.fixture.root / "next")}
+        _, session = self.call("run", second)
+        review = self.completed_review(session)
+        review["rows"][0].update(observed_name="다른", master_name="다른", app_sid=9,
+                                 factor_id=202, factor_group_id=2)
+        self.assertEqual(self.call("save-review", {**second, "review": review,
+                         "expected_review_sha256": session["review_sha256"]})[0], 0)
+        batch = {"reviews": [self.request, second]}
+        code, summary = self.call("review-diff", batch)
+        self.assertEqual((code, summary["sessions"], summary["final_rows"]), (0, 2, 6))
+        self.assertEqual(summary["first_identity_changed"], dict(count=1, denominator=6, rate=1/6))
+        self.assertEqual(summary["ocr_name_changed"]["count"], 1)
+        self.assertEqual(summary["star_changed"]["rate"], 0)
+        self.assertEqual(summary["retry_matched"]["rate"], None)
+        config = self.fixture.root / "settings.json"
+        config.write_bytes(exporter.encoded(self.request))
+        overrides = {"reviews": [{}, {"capture": str(other), "working_dir": second["working_dir"]}]}
+        self.assertEqual(self.call("review-diff", overrides, flags=("--config", str(config))), (0, summary))
+        self.assertEqual(self.call("review-diff", {"reviews": [self.request, self.request]})[0], 1)
+        self.assertEqual(self.call("review-diff", {"reviews": []})[0], 1)
+        review["rows"][0]["raw_ocr"] = "tampered"
+        Path(session["review_path"]).write_bytes(exporter.encoded(review))
+        code, rejected = self.call("review-diff", batch)
+        self.assertEqual(code, 1)
+        self.assertNotIn("final_rows", rejected)
+        self.assertEqual(self.inference.call_count, 2)
+
     def test_retry_failure_preserves_baseline_and_diagnostic_pin(self):
         self.inference.side_effect = [[("", .4), ("가", .9), ("가", .9)], [(None, .8)]]
         code, result = self.call("run", flags=("--retry-empty-candidates",))

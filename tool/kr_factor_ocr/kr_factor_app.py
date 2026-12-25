@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import redirect_stdout
 import json
 import os
@@ -19,7 +20,7 @@ import kr_factor_export as exporter
 import kr_factor_ocr as kr
 
 SCHEMA_VERSION = 1
-OPERATIONS = ("run", "load", "lookup", "save-review", "validate-review", "export")
+OPERATIONS = ("run", "load", "lookup", "save-review", "validate-review", "export", "review-diff")
 COMMANDS = (*OPERATIONS, "preflight")
 EDITABLE_ROW = {"decision", "observed_name", "master_name", "star", "app_sid", "factor_id",
                 "factor_group_id", "name_difference_reason", "evidence"}
@@ -248,6 +249,76 @@ def lookup(request):
             "total": len(matches), "offset": offset, "limit": limit}
 
 
+def review_differences(request):
+    """Summarize saved decisions without preparing, saving or exporting a review."""
+    requests = request.get("reviews", [request])
+    if not isinstance(requests, list) or not requests:
+        raise ValueError("Expected a nonempty reviews list")
+    if "reviews" in request and set(request) - {"schema_version", "reviews"}:
+        raise ValueError("Use individual session inputs inside reviews")
+    counts, changes, sources = Counter(), Counter(), set()
+    snapshots = []
+    for entry in requests:
+        args, work = common_args(cli.build_request({}, entry, "review-diff"))
+        ctx = exporter.load_context(args)
+        source = tuple(ctx.hashes[name] for name in ("record.json", "prediction.json", "factor.json", "factor.png"))
+        if source in sources:
+            raise ValueError("Duplicate source capture in review aggregate")
+        sources.add(source)
+        if snapshots and ctx.bindings["master_sha256"] != snapshots[0][0].bindings["master_sha256"]:
+            raise ValueError("Use one pinned master per review aggregate")
+        saved = session(ctx, args, work)
+        snapshots.append((ctx, args.review, saved["review_sha256"]))
+        counts["ready_sessions"] += saved["ready_to_export"]
+        review = saved["review"]
+        pending = {(r["group"], r["index"]) for r in review.get("owner_handoff", {}).get("requests", [])
+                   if r["answer"] is None}
+        for row, decision in zip(ctx.rows, review["rows"]):
+            counts["rows"] += 1
+            if decision["decision"] == "unreviewed" or (row["group"], row["index"]) in pending:
+                continue
+            counts["final"] += 1
+            comparison = exporter.compare_recommendation(row, decision)
+            outcome = comparison["identity_outcome"]
+            counts[outcome] += 1
+            spelling = comparison["ocr_spelling_changed"]
+            star = row["star"] != decision["star"]
+            identity = outcome == "changed_identity"
+            counts["spelling"] += spelling
+            counts["star"] += star
+            retry = row.get("retry", {})
+            if retry.get("status") == "suggestion":
+                counts["offered"] += 1
+                candidate = retry["candidate"]
+                counts["matched"] += (candidate["app_sids"] == [decision["app_sid"]]
+                                      and all(candidate[k] == decision[k]
+                                              for k in ("factor_group_id", "factor_id", "star")))
+            if spelling or star or identity:
+                key = (decision["factor_group_id"], decision["master_name"])
+                changes[key] += 1
+    for ctx, path, digest in snapshots:
+        ctx.unchanged()
+        if kr.digest(path) != digest:
+            raise ValueError("Review changed during aggregation")
+
+    def metric(key, denominator):
+        n = counts[key]
+        return {"count": n, "denominator": denominator, "rate": n / denominator if denominator else None}
+
+    final = counts["final"]
+    empty = counts["no_initial_candidate"]
+    return {"status": "ok", "completed": False, "sessions": len(requests),
+            "ready_sessions": counts["ready_sessions"], "rows": counts["rows"],
+            "final_rows": final, "pending_rows": counts["rows"] - final,
+            "ocr_name_changed": metric("spelling", final), "star_changed": metric("star", final),
+            "empty_initial": metric("no_initial_candidate", final),
+            "unselectable_first": metric("initial_candidate_unselectable", final),
+            "first_identity_changed": metric("changed_identity", counts["same_identity"] + counts["changed_identity"]),
+            "retry_offered": metric("offered", empty), "retry_matched": metric("matched", counts["offered"]),
+            "changed_factors": [{"factor_group_id": group, "master_name": name, "rows": n}
+                                for (group, name), n in sorted(changes.items(), key=lambda pair: (-pair[1], pair[0]))]}
+
+
 def dispatch(command, request, *, retry_empty_candidates=False):
     if type(request) is not dict:
         raise ValueError("Request must be a JSON object")
@@ -258,6 +329,8 @@ def dispatch(command, request, *, retry_empty_candidates=False):
         raise ValueError("Unsupported command")
     if command == "lookup":
         return lookup(request)
+    if command == "review-diff":
+        return review_differences(request)
     args, work = common_args(request)
     if command == "run":
         # Reserve a fresh run. Failed/cancelled runs remain evidence, never reused.
@@ -322,6 +395,8 @@ def main(argv=None):
                             help="Run one 2x bicubic retry on originally empty candidate rows")
         args = parser.parse_args(argv)
         command = args.command
+        if command == "review-diff" and args.report:
+            raise ValueError("review-diff is read-only; use stdout instead of --report")
         if args.retry_empty_candidates and command != "run":
             raise ValueError("--retry-empty-candidates is supported only for run")
         if not args.request and not args.config:
@@ -334,8 +409,14 @@ def main(argv=None):
         settings = cli.object_json(args.config) if args.config else {}
         override = cli.object_json(args.request) if args.request else {}
         target = args.target or "run" if command == "preflight" else command
-        request = (cli.build_request(settings, override, target)
-                   if args.config or command == "preflight" else override)
+        if command == "review-diff" and "reviews" in override:
+            if not isinstance(override["reviews"], list):
+                raise ValueError("Expected a reviews list")
+            request = {**override, "reviews": [cli.build_request(settings, entry, command)
+                                               for entry in override["reviews"]]}
+        else:
+            request = (cli.build_request(settings, override, target)
+                       if args.config or command == "preflight" else override)
         if args.report:
             stage = "report"
             report = cli.open_report(sys.modules[__name__], args.report, request, (args.config, args.request), settings)

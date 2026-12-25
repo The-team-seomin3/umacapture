@@ -95,6 +95,41 @@ reruns lookup for those original candidates. Version 1 diagnostics retain their
 saved list with stage `legacy`. A stale tool binding returns exit 1 and
 preserves the draft and diagnostic. Prepare a fresh review for the active tools.
 
+### `review-diff`
+
+An offline agent can summarize saved reviews without invoking OCR, saving,
+confirming or exporting. Use one shared session request or a nonempty
+`{"reviews": [<session request>, ...]}` object. With `--config`, the shared
+settings apply to each entry. Use the same pinned master across sessions.
+Duplicate source snapshots (the same four original file digests), stale or
+invalid bindings, and missing inputs fail the whole command. The output is
+a private aggregate on stdout only. `--report` is unavailable.
+
+Exit 0 means the aggregate was read successfully, even with pending rows.
+`sessions` counts input sessions and `ready_sessions` counts those passing
+all export gates. `rows` partitions into `final_rows` (explicitly verified or
+confirmed rows without an unanswered owner request) and `pending_rows`.
+A partial session can contain final row decisions. Pending rows never enter
+comparison metrics.
+
+Each metric has `count`, `denominator` and `rate` (a fraction, null for a zero
+denominator). The comparisons use the saved values, including SID zero.
+
+- `ocr_name_changed` compares original raw text with the observed spelling
+  exactly, including whitespace. `star_changed` compares the original star
+  with the reviewed star. Both use all final rows.
+- `empty_initial` and `unselectable_first` count final rows with no initial
+  candidate or a first candidate without a unique SID, respectively.
+  `first_identity_changed` uses only selectable first candidates and compares
+  SID, factor group, factor ID and star with the final choice.
+- `retry_offered` counts stored single suggestions among originally empty
+  final rows. `retry_matched` counts exact identity matches among offers.
+  An ambiguous, failed, empty or absent retry is not an offer.
+- `changed_factors` groups rows with a spelling, star or selectable first
+  identity change by final factor group and name. Each row contributes once,
+  ordered by descending frequency. Counts describe row occurrences, not
+  distinct pixels, independently proven OCR mistakes or review time.
+
 ### `lookup`
 
 Only `master`, `master_sha256`, `factor_info` and `factor_info_sha256` from the shared

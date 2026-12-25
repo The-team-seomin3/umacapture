@@ -176,6 +176,22 @@ drafts with their matching tools where available. After updating the tools,
 keep any stale draft intact and use a fresh working directory for a new review.
 The retry defaults to off.
 
+### Measure differences in saved reviews
+
+Run the offline adapter after saving a review. Use the same pinned inputs and
+working directory as `load`. For multiple sessions, provide a private JSON
+object with a `reviews` array of those requests. No new review is required.
+
+```sh
+python -B tool/kr_factor_ocr/kr_factor_app.py review-diff --request /private/reviews.json
+```
+
+Keep the stdout summary private. Exit 0 means the aggregate is available.
+Check pending rows and session readiness separately. See the
+[comparison rules and denominators](APP_PROTOCOL.md#review-diff) before
+interpreting rates. For example, an empty initial list can still have a
+matching retry suggestion. That does not confirm the row or permit export.
+
 ## 2. Prepare and complete a private review file
 
 ```powershell
