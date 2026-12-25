@@ -83,7 +83,25 @@ void main() {
         },
       }),
     );
-    await file('capture/prediction.json', '{}');
+    await file(
+      'capture/prediction.json',
+      jsonEncode({
+        'status_header': [
+          for (var i = 0; i < 7; i++)
+            {
+              'model': i == 0
+                  ? 'evaluation_value'
+                  : i == 6
+                  ? 'aptitude'
+                  : 'status_value',
+              'rect': {
+                'top_left': {'x': i * 50, 'y': 5},
+                'bottom_right': {'x': i * 50 + 30, 'y': 12},
+              },
+            },
+        ],
+      }),
+    );
     await file('capture/skill.png', 'image');
     final script = await file('tool/kr_numeric_ocr/kr_numeric.py', 'reader');
     await file('tool/kr_factor_ocr/kr_factor_ocr.py', 'shared OCR');
@@ -131,6 +149,7 @@ void main() {
         expect(restored.complete, !partial);
         expect(restored.speed, partial ? null : 100);
         expect(restored.guts, 100);
+        expect(restored.raw!.headerNeighbors.single.left, 300);
         final speed = restored.raw!.fields.singleWhere((field) => field.key == 'speed');
         expect(speed.readings.map((reading) => reading.text), ['100', partial ? '10' : '100']);
         expect(speed.readings.every((reading) => reading.score == null), isTrue);

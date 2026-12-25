@@ -35,7 +35,7 @@ class NumericRuntime extends SkillImageRuntime<NumericProjection> {
   ];
 
   @override
-  bool get includeNumericRects => true;
+  bool get includeNumericGeometry => true;
 
   @override
   NumericProjection parseReport(
@@ -43,7 +43,7 @@ class NumericRuntime extends SkillImageRuntime<NumericProjection> {
     Map native,
     Map<String, String> binding,
     Object? exit, {
-    List<KrRawRect?>? numericRects,
+    KrNumericGeometry? numericGeometry,
   }) {
     final report = jsonDecode(utf8.decode(bytes));
     final hashes = {
@@ -92,7 +92,7 @@ class NumericRuntime extends SkillImageRuntime<NumericProjection> {
       guts: values['guts'],
       intelligence: values['intelligence'],
       raw: switch (binding['skill.png']) {
-        final digest? => krNumericEvidence(report['fields'] as Map, digest, numericRects),
+        final digest? => krNumericEvidence(report['fields'] as Map, digest, numericGeometry),
         null => null,
       },
     );

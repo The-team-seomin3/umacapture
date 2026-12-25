@@ -185,9 +185,11 @@ List<Widget> krRawMarkers(
   }
 
   final protected = [
+    for (final rect in evidence.headerNeighbors) ?inBounds(rect),
     for (final field in evidence.fields)
       for (final reading in field.readings) ?inBounds(reading.rect),
   ];
+  if (evidence.headerNeighbors.any((rect) => inBounds(rect) == null)) return const [];
   final occupied = <Rect>[];
   final markers = <Widget>[];
   final colors = Theme.of(context).colorScheme;
@@ -208,12 +210,16 @@ List<Widget> krRawMarkers(
           !const {null, 'original', 'label', 'value'}.contains(reading.role)) {
         continue;
       }
-      final caption = '${reading.text} · 점수 ${reading.score}';
+      final numeric = evidence.image == KrRawImage.skill && krNumericKeys.contains(field.key);
+      if (numeric && reading.role != null && reading.role != 'original') continue;
+      final caption = numeric
+          ? '${reading.text} (${reading.score!.toStringAsFixed(2)})'
+          : '${reading.text} · 점수 ${reading.score}';
       final style = TextStyle(
         inherit: false,
         fontSize: 9,
         color: _scoreColor(colors, reading.score),
-        backgroundColor: colors.surface,
+        backgroundColor: numeric ? colors.surface.withValues(alpha: 0.5) : colors.surface,
       );
       final painter = TextPainter(
         text: TextSpan(text: caption, style: style),
@@ -223,7 +229,7 @@ List<Widget> krRawMarkers(
       )..layout();
       final strip = Rect.fromLTWH(
         crop.left,
-        crop.bottom + 2,
+        numeric ? crop.bottom : crop.bottom + 2,
         painter.width.ceilToDouble(),
         painter.height.ceilToDouble(),
       );
@@ -233,7 +239,7 @@ List<Widget> krRawMarkers(
           protected.where(crop.overlaps).length != 1 ||
           protected.any(strip.overlaps) ||
           occupied.any(strip.overlaps) ||
-          !_clearStrip(rgba!, width, strip)) {
+          !numeric && !_clearStrip(rgba!, width, strip)) {
         continue;
       }
       occupied.add(strip);

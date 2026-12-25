@@ -37,13 +37,13 @@ abstract class SkillImageRuntime<T> {
   void checkBinding(Map<String, String> binding) {}
   File reportFile(String output);
   List<String> readerArguments(String directory, String output);
-  bool get includeNumericRects => false;
+  bool get includeNumericGeometry => false;
   T parseReport(
     List<int> bytes,
     Map native,
     Map<String, String> binding,
     Object? exit, {
-    List<KrRawRect?>? numericRects,
+    KrNumericGeometry? numericGeometry,
   });
 
   Map<String, String> _paths(String directory) => {
@@ -85,14 +85,14 @@ abstract class SkillImageRuntime<T> {
     await checkEligible(id, captureDirectory, expectedCapturedDate: date);
     await _checkCacheLocation(captureDirectory);
     final files = _paths(captureDirectory);
-    List<KrRawRect?>? rects;
+    KrNumericGeometry? geometry;
     final binding = await krDisplayBinding(
       pointer,
       files,
-      onPrediction: includeNumericRects
+      onPrediction: includeNumericGeometry
           ? (bytes) {
               try {
-                rects = krNumericRects(jsonDecode(utf8.decode(bytes)));
+                geometry = krNumericGeometry(jsonDecode(utf8.decode(bytes)));
               } on FormatException {
                 // Optional geometry has the same fallback as the full input check.
               }
@@ -107,19 +107,19 @@ abstract class SkillImageRuntime<T> {
     }
     final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
     _checkIdentity(record.record, id, date);
-    return _inspectReceipt(id, binding, record, numericRects: rects);
+    return _inspectReceipt(id, binding, record, numericGeometry: geometry);
   }
 
   Future<KrReceiptInspection<T>> inspect(String id, String captureDirectory, {String? expectedCapturedDate}) async {
     try {
       await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
       final files = _paths(captureDirectory);
-      final (binding, rects) = await _hashInputs(files, includeNumericRects: includeNumericRects);
+      final (binding, geometry) = await _hashInputs(files, includeNumericGeometry: includeNumericGeometry);
       checkBinding(binding);
       await _checkCacheLocation(captureDirectory);
       final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
       _checkIdentity(record.record, id, expectedCapturedDate);
-      return _inspectReceipt(id, binding, record, numericRects: rects);
+      return _inspectReceipt(id, binding, record, numericGeometry: geometry);
     } on FileSystemException catch (error) {
       return KrReceiptInspection(KrReceiptStatus.blocked, reason: error.toString());
     } on FormatException catch (error) {
@@ -141,13 +141,13 @@ abstract class SkillImageRuntime<T> {
     String id,
     Map<String, String> binding,
     KrRecordSnapshot record, {
-    List<KrRawRect?>? numericRects,
+    KrNumericGeometry? numericGeometry,
   }) => inspectKrReceipt(
     pointer: _pointer(id),
     id: id,
     binding: binding,
     record: record,
-    readReport: (output, exit, origin) => _readOutput(output, record.record, origin, exit, numericRects),
+    readReport: (output, exit, origin) => _readOutput(output, record.record, origin, exit, numericGeometry),
   );
 
   Future<KrReceiptReport<T>> _readOutput(
@@ -155,11 +155,11 @@ abstract class SkillImageRuntime<T> {
     Map native,
     Map<String, String> binding,
     int exit,
-    List<KrRawRect?>? numericRects,
+    KrNumericGeometry? numericGeometry,
   ) async {
     final bytes = await reportFile(output).readAsBytes();
     return (
-      projection: parseReport(bytes, native, binding, exit, numericRects: numericRects),
+      projection: parseReport(bytes, native, binding, exit, numericGeometry: numericGeometry),
       reportDigest: sha256.convert(bytes).toString(),
       derived: null,
     );
@@ -207,7 +207,7 @@ abstract class SkillImageRuntime<T> {
   }) async {
     await checkEligible(id, captureDirectory, expectedCapturedDate: expectedCapturedDate);
     final files = _paths(captureDirectory);
-    final (binding, numericRects) = await _hashInputs(files, includeNumericRects: includeNumericRects);
+    final (binding, numericGeometry) = await _hashInputs(files, includeNumericGeometry: includeNumericGeometry);
     checkBinding(binding);
     if (expectedBinding != null && !_equal.equals(expectedBinding, binding)) {
       throw const FormatException('The reader inputs no longer match the checked plan.');
@@ -218,7 +218,7 @@ abstract class SkillImageRuntime<T> {
     final record = await KrRecordSnapshot.read(files['record.json']!, binding['record.json']!);
     _checkIdentity(record.record, id, expectedCapturedDate);
     if (!force) {
-      final receipt = await _inspectReceipt(id, binding, record, numericRects: numericRects);
+      final receipt = await _inspectReceipt(id, binding, record, numericGeometry: numericGeometry);
       receipt.checkPlan(expectedReceipt);
       if (receipt.projection case final existing?) {
         await receipt.update?.publish(pointer, () async {
@@ -243,7 +243,7 @@ abstract class SkillImageRuntime<T> {
     if (run.exitCode != 0 && run.exitCode != 2) {
       throw ProcessException(python, [reader], run.stderr.trim(), run.exitCode);
     }
-    final parsed = await _readOutput(output, record.record, binding, run.exitCode, numericRects);
+    final parsed = await _readOutput(output, record.record, binding, run.exitCode, numericGeometry);
     if (!_equal.equals(binding, await _hashFiles(files))) throw const FormatException('판독 중 입력이 변경되었습니다.');
     final staged = File(p.join(attempt.path, 'receipt.json'));
     await staged.writeAsString(
@@ -265,15 +265,15 @@ abstract class SkillImageRuntime<T> {
 
 Future<Map<String, String>> _hashFiles(Map<String, String> paths) async => (await _hashInputs(paths)).$1;
 
-Future<(Map<String, String>, List<KrRawRect?>?)> _hashInputs(
+Future<(Map<String, String>, KrNumericGeometry?)> _hashInputs(
   Map<String, String> paths, {
-  bool includeNumericRects = false,
+  bool includeNumericGeometry = false,
 }) => Isolate.run(() async {
   final hashes = <String, String>{};
-  List<KrRawRect?>? rects;
+  KrNumericGeometry? geometry;
   for (final entry in paths.entries) {
     var stream = File(entry.value).openRead();
-    if (includeNumericRects && entry.key == 'prediction.json') {
+    if (includeNumericGeometry && entry.key == 'prediction.json') {
       BytesBuilder? bytes = BytesBuilder(copy: false);
       stream = stream.map((chunk) {
         if (bytes != null && bytes!.length + chunk.length <= 2 * 1024 * 1024) {
@@ -286,7 +286,7 @@ Future<(Map<String, String>, List<KrRawRect?>?)> _hashInputs(
       hashes[entry.key] = (await sha256.bind(stream).first).toString();
       if (bytes != null) {
         try {
-          rects = krNumericRects(jsonDecode(utf8.decode(bytes!.takeBytes())));
+          geometry = krNumericGeometry(jsonDecode(utf8.decode(bytes!.takeBytes())));
         } on FormatException {
           // Optional placement data does not change the admission of a receipt.
         }
@@ -295,7 +295,7 @@ Future<(Map<String, String>, List<KrRawRect?>?)> _hashInputs(
       hashes[entry.key] = (await sha256.bind(stream).first).toString();
     }
   }
-  return (hashes, rects);
+  return (hashes, geometry);
 });
 
 Future<Map> _object(String path) async {

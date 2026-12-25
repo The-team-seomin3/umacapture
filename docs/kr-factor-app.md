@@ -244,9 +244,18 @@ The dialog opens on the original images. Choose **JP 인식 결과** or the adja
 The JP view keeps the native labels and confidence. The KR view shows saved raw
 text, including misreads, and labels later readings separately. When the report
 binds the exact image, a verified crop can have an unfilled outline and its
-first saved text and measured score below it. A caption must fit in a clear
-strip without covering another reading, image detail or another caption.
-The clear-strip check permits small, gradual differences in opaque background
+first saved text and measured score below it. A caption must fit below the crop
+without covering another known reading or caption.
+
+For the six Standard numeric header values, the caption sits immediately
+below the crop. It shows the first saved KR text with the measured score
+rounded to two decimals in parentheses on a half-transparent background.
+The list retains the original precision. Decorative color transitions are
+allowed here. A caption that would cross a known header region, another
+caption or an image edge stays in the list. A mark without a saved region
+can still fall under a caption.
+
+For other fields, the clear-strip check permits small, gradual differences in opaque background
 pixels. It checks every pixel for local edges and the full strip for color
 range. Abrupt marks or uncertain placement keep the reading in the list.
 Very faint details can resemble background variation, so the number of

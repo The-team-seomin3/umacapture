@@ -26,7 +26,8 @@ class KrRawField {
 }
 
 class KrRawEvidence {
-  const KrRawEvidence(this.image, this.imageSha256, this.fields);
+  const KrRawEvidence(this.image, this.imageSha256, this.fields, {this.headerNeighbors = const []});
+  final List<KrRawRect> headerNeighbors;
   final KrRawImage image;
   final String imageSha256;
   final List<KrRawField> fields;
@@ -43,35 +44,44 @@ KrRawRect? krRawRect(Object? raw) {
   return null;
 }
 
-/// Ordered KR Numeric crops are anchored to precisely the native header the
-/// validated Numeric report bound. A malformed geometry leaves every raw text usable in the list.
-List<KrRawRect?>? krNumericRects(Object? prediction) {
+typedef KrNumericGeometry = ({List<KrRawRect> values, List<KrRawRect> neighbors});
+
+/// Keep neighboring header crops from the same bound prediction as the values.
+/// Malformed geometry leaves all raw readings usable in the list.
+KrNumericGeometry? krNumericGeometry(Object? prediction) {
   if (prediction is! Map || prediction['status_header'] is! List) return null;
-  final boxes = (prediction['status_header'] as List)
-      .whereType<Map>()
-      .where((entry) => const {'evaluation_value', 'status_value'}.contains(entry['model']))
-      .toList();
-  if (boxes.length != krNumericKeys.length ||
-      boxes.first['model'] != 'evaluation_value' ||
-      boxes.skip(1).any((box) => box['model'] != 'status_value')) {
-    return null;
+  final values = <KrRawRect>[];
+  final neighbors = <KrRawRect>[];
+  for (final entry in prediction['status_header'] as List) {
+    if (entry is! Map) return null;
+    final box = entry['rect'];
+    if (box is! Map || box['top_left'] is! Map || box['bottom_right'] is! Map) return null;
+    final rect = krRawRect([
+      box['top_left']['x'],
+      box['top_left']['y'],
+      box['bottom_right']['x'],
+      box['bottom_right']['y'],
+    ]);
+    if (rect == null) return null;
+    final model = entry['model'];
+    if (model == 'evaluation_value' || model == 'status_value') {
+      if (model != (values.isEmpty ? 'evaluation_value' : 'status_value')) return null;
+      values.add(rect);
+    } else {
+      neighbors.add(rect);
+    }
   }
-  return [
-    for (final box in boxes)
-      if (box['rect'] case {'top_left': {'x': final l, 'y': final t}, 'bottom_right': {'x': final r, 'y': final b}})
-        krRawRect([l, t, r, b])
-      else
-        null,
-  ];
+  return values.length == krNumericKeys.length ? (values: values, neighbors: neighbors) : null;
 }
 
-KrRawEvidence krNumericEvidence(Map fields, String imageDigest, List<KrRawRect?>? rects) {
+KrRawEvidence krNumericEvidence(Map fields, String imageDigest, KrNumericGeometry? geometry) {
   return KrRawEvidence(
     KrRawImage.skill,
     imageDigest,
     List.unmodifiable([
-      for (final (index, key) in krNumericKeys.indexed) _numericField(key, fields[key] as Map, rects?[index]),
+      for (final (index, key) in krNumericKeys.indexed) _numericField(key, fields[key] as Map, geometry?.values[index]),
     ]),
+    headerNeighbors: List.unmodifiable(geometry?.neighbors ?? const []),
   );
 }
 
