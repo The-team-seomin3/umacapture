@@ -58,7 +58,7 @@ class GreenSkillRuntime extends SkillImageRuntime<GreenSkillProjection> {
     Map native,
     Map<String, String> binding,
     Object? exit, {
-    List<KrRawRect?>? numericRects,
+    KrNumericGeometry? numericGeometry,
   }) {
     final report = jsonDecode(utf8.decode(bytes));
     final source = {

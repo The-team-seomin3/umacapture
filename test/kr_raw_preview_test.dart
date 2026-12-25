@@ -174,12 +174,95 @@ void main() {
           },
       },
       'skill-digest',
-      krNumericRects(ordered),
+      krNumericGeometry(ordered),
     );
     expect(numeric.fields.first.readings.map((r) => r.text), ['0', ' O,? ']);
     expect(numeric.fields.first.readings.first.rect, (left: 0, top: 2, right: 4, bottom: 9));
     expect(numeric.fields.first.readings.last.rect, isNull);
     expect(numeric.fields.first.readings.every((r) => r.score == null), isTrue);
+  });
+
+  testWidgets('six compact numeric captions fit across a decorative transition and protect header neighbors', (
+    tester,
+  ) async {
+    const width = 720, height = 60;
+    final pixels = ByteData(width * height * 4);
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        pixels.setUint32((y * width + x) * 4, x % 120 < 2 ? 0x303030ff : 0x909090ff);
+      }
+    }
+    final source = Uint8List.fromList(pixels.buffer.asUint8List());
+    Map<String, Object> box(String model, int x, int y) => {
+      'model': model,
+      'rect': {
+        'top_left': {'x': x, 'y': y},
+        'bottom_right': {'x': x + 34, 'y': y + 12},
+      },
+    };
+    final header = [
+      for (final (i, _) in krNumericKeys.indexed) box(i == 0 ? 'evaluation_value' : 'status_value', i * 120, 6),
+    ];
+    KrRawEvidence evidence({String first = '0l', List<Map<String, Object>> neighbors = const []}) {
+      final geometry = krNumericGeometry({
+        'status_header': [...header, ...neighbors],
+      });
+      return krNumericEvidence(
+        {
+          for (final (i, key) in krNumericKeys.indexed)
+            key: {
+              'status': 'resolved',
+              'value': 9999,
+              'readings': [i == 0 ? first : '1234', '9999'],
+              'reading_evidence': [
+                {'role': 'original', 'text': i == 0 ? first : '1234', 'score': i == 0 ? 0 : 0.87654},
+                {'role': 'padded', 'text': '9999', 'score': 1},
+              ],
+            },
+        },
+        'bound',
+        geometry,
+      );
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            List<Widget> markers(KrRawEvidence raw, {int w = width, int h = height}) =>
+                krRawMarkers(context, raw, 'bound', w, h, ByteData.view(pixels.buffer, 0, w * h * 4));
+            final all = markers(evidence());
+            expect(all, hasLength(12));
+            for (var i = 0; i < 6; i++) {
+              final crop = all[i * 2] as Positioned;
+              final caption = all[i * 2 + 1] as Positioned;
+              expect(caption.top, crop.top! + crop.height!);
+              expect(caption.left! + caption.width!, lessThanOrEqualTo((i + 1) * 120));
+            }
+            expect(markers(evidence(neighbors: [box('aptitude', 10, 19)])), hasLength(10));
+            expect(markers(evidence(first: '1' * 90)), hasLength(10));
+            expect(markers(evidence(first: 'two\nlines')), hasLength(10));
+            expect(markers(evidence(), h: 18), isEmpty);
+            expect(markers(evidence(), w: 640), hasLength(10));
+            final crowded = markers(evidence(first: '123456789012'));
+            expect(crowded, hasLength(10));
+            expect((crowded[1] as Positioned).width, greaterThan(120));
+            expect((crowded[2] as Positioned).left, 240);
+            expect(markers(evidence(neighbors: [box('aptitude', 10, 58)])), isEmpty);
+            expect(evidence().fields[1].readings.first.score, 0.87654);
+            expect(krRawMarkers(context, evidence(), 'stale', width, height, pixels), isEmpty);
+            return SizedBox(width: 720, height: 60, child: Stack(children: all));
+          },
+        ),
+      ),
+    );
+    expect(find.text('0l (0.00)'), findsOneWidget);
+    expect(find.text('1234 (0.88)'), findsNWidgets(5));
+    expect(find.textContaining('9999'), findsNothing);
+    final style = tester.widget<Text>(find.text('0l (0.00)')).style!;
+    expect(style.backgroundColor!.a, 0.5);
+    expect(pixels.buffer.asUint8List(), orderedEquals(source));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('raw captions use clear strips only and retain exact zero scores', (tester) async {
@@ -206,7 +289,7 @@ void main() {
         tooWideRange.setUint8((y * width + x) * 4, (x - 10).clamp(0, 5) * 2);
       }
     }
-    const evidence = KrRawEvidence(KrRawImage.skill, 'source', [
+    const evidence = KrRawEvidence(KrRawImage.factor, 'source', [
       KrRawField(
         'evaluation_value',
         KrRawState.failed,
@@ -434,11 +517,11 @@ void main() {
     expect(find.text('retry?'), findsOneWidget);
     expect(find.text('99999'), findsNothing);
     expect(tester.state(find.byType(WheelZoomViewer)), same(zoom));
-    expect(find.text('0,오류! · 점수 0'), findsOneWidget);
+    expect(find.text('0,오류! (0.00)'), findsOneWidget);
     expect(path.readAsBytesSync(), orderedEquals(bytes));
     await tester.binding.setSurfaceSize(const Size(485, 710));
     await _settle(tester);
-    const captionText = '0,오류! · 점수 0';
+    const captionText = '0,오류! (0.00)';
     final caption = find.text(captionText);
     final paragraph = tester.renderObject<RenderParagraph>(
       find.descendant(of: caption, matching: find.byType(RichText)),
@@ -491,7 +574,7 @@ void main() {
     await tester.tap(find.byIcon(Symbols.arrow_downward_rounded));
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
-    expect(find.text('0,오류! · 점수 0'), findsNothing);
+    expect(find.text('0,오류! (0.00)'), findsNothing);
     expect(find.text('오르막'), findsNothing);
     expect(find.textContaining('KR 결과 없음'), findsWidgets);
     expect(
@@ -594,7 +677,7 @@ void main() {
     }
     await _settle(tester);
     expect(find.text('0,오류!'), findsNothing);
-    expect(find.text('0,오류! · 점수 0'), findsNothing);
+    expect(find.text('0,오류! (0.00)'), findsNothing);
     expect(find.text('오르막'), findsNothing);
     expect(find.text('현재 이미지가 저장 결과의 원본과 다릅니다'), findsWidgets);
     await tester.tap(kr);
