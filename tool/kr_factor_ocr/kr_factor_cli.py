@@ -17,7 +17,8 @@ import kr_factor_ocr as kr
 COMMON = {"capture", "master", "master_sha256", "factor_info", "factor_info_sha256",
           "module_version", "model", "working_dir"}
 SETTINGS = {"interpreter", "adapter", "output_root"}
-EXTRA = {"lookup": {"query", "star", "offset", "limit"},
+EXTRA = {"review-diff": {"legacy_review_sha256"},
+         "lookup": {"query", "star", "offset", "limit"},
          "save-review": {"review", "expected_review_sha256"},
          "export": {"output", "evidence_output", "replace_sha256"}}
 PINS = {"rapidocr": ("3.10.0", "rapidocr"), "onnxruntime": ("1.31.1", "onnxruntime"),
@@ -50,7 +51,8 @@ def build_request(config, override, command):
             issues.append(f"{label}: unknown field {key}")
         if "schema_version" in value and (type(value["schema_version"]) is not int or value["schema_version"] != 1):
             issues.append(f"{label}.schema_version must be integer 1")
-        for key in sorted(set(value) & (COMMON | SETTINGS | {"output", "evidence_output", "replace_sha256", "expected_review_sha256"})):
+        for key in sorted(set(value) & (COMMON | SETTINGS | {"output", "evidence_output", "replace_sha256", "expected_review_sha256",
+                                                               "legacy_review_sha256"})):
             item = value[key]
             if not isinstance(item, str) or not item.strip():
                 issues.append(f"{label}.{key} must be nonempty text")

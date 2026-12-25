@@ -10,6 +10,8 @@ from collections import Counter
 from contextlib import redirect_stdout
 import json
 import os
+import shutil
+import unicodedata
 from pathlib import Path
 import sys
 import tempfile
@@ -249,6 +251,128 @@ def lookup(request):
             "total": len(matches), "offset": offset, "limit": limit}
 
 
+# Historical v1 producer/exporter pairs from the verified #32 handoff.
+# A matching pair alone is insufficient: the operator must pin the archived review.
+LEGACY_EXPORTER = "6473cd856c806852fc21b0a5accd7d59aeedef2c052d2e87179a0d578435681a"
+LEGACY_PRODUCERS = {
+    "b9ca70879a6cfe05accf3ae546f075889a741516a27d837f85f71cdf2f46bf79": False,
+    "b92c12e3d1bdea60c0d270ae893f8a899b9b8ce7279ff037f2168b8d50ef3ac4": True,
+}
+
+
+def legacy_retry(row, retry, ctx):
+    """Project only an authenticated, uniquely selectable historical offer."""
+    if row["candidates"] or type(retry) is not dict:
+        raise ValueError("Invalid legacy retry source")
+    expected = {"method": "bicubic_2x", "attempted": True, "verified": False, "completed": False}
+    if any(exporter.canonical(retry.get(k)) != exporter.canonical(v) for k, v in expected.items()):
+        raise ValueError("Invalid legacy retry evidence")
+    if retry.get("status") == "error":
+        if (set(retry) != set(expected) | {"status", "error_type", "message"}
+                or not isinstance(retry["error_type"], str) or not isinstance(retry["message"], str)):
+            raise ValueError("Invalid legacy retry failure")
+        return
+    if set(retry) != set(expected) | {"status", "raw_text", "score", "candidates", "candidate_status"}:
+        raise ValueError("Invalid legacy retry fields")
+    if (not isinstance(retry.get("raw_text"), str) or type(retry.get("score")) not in (int, float)
+            or not 0 <= retry["score"] <= 1):
+        raise ValueError("Invalid legacy retry reading")
+    observed = {"star": row["star"], "candidates": retry["candidates"], "status": retry["candidate_status"]}
+    candidates = exporter.original_recommendation(observed, ctx.factors, ctx.resolver, 1)["candidates"]
+    if retry["status"] != ("candidates" if candidates else "empty"):
+        raise ValueError("Inconsistent legacy retry status")
+    if len(candidates) == 1 and len(candidates[0]["app_sids"]) == 1:
+        row["retry"] = {"status": "suggestion", "candidate": candidates[0]}
+
+
+def legacy_session(args, pin):
+    """Validate archived v1 inputs in isolation, never changing a saved binding."""
+    if kr.digest(args.review) != pin:
+        raise ValueError("Archived review pin mismatch")
+    review = exporter.read_json(args.review)
+    bindings = review["bindings"]
+    tools = bindings["tool_sha256"]
+    producer = tools["kr_factor_ocr.py"]
+    if producer not in LEGACY_PRODUCERS or tools["kr_factor_export.py"] != LEGACY_EXPORTER:
+        raise ValueError("Unsupported legacy tool pair")
+    path = args.diagnostics / "diagnostic.json"
+    no_links(path)
+    diagnostic_hash = kr.digest(path)
+    if bindings["diagnostic_sha256"] != diagnostic_hash:
+        raise ValueError("Archived diagnostic pin mismatch")
+    diagnostic = exporter.read_json(path)
+    if type(diagnostic["diagnostic_version"]) is not int or diagnostic["diagnostic_version"] != 1:
+        raise ValueError("Expected an archived v1 diagnostic")
+    retries = {}
+    for i, row in enumerate(diagnostic["rows"]):
+        if "retry" in row:
+            if not LEGACY_PRODUCERS[producer]:
+                raise ValueError("Unexpected historical retry")
+            retries[i] = row.pop("retry")
+    summary = diagnostic.get("retry_summary")
+    if retries or summary is not None:
+        if not LEGACY_PRODUCERS[producer] or type(summary) is not dict:
+            raise ValueError("Missing or unexpected legacy retry summary")
+        totals = {"enabled": True, "method": "bicubic_2x", "attempted_rows": len(retries),
+                  "rows_with_candidates": sum(r["status"] == "candidates" for r in retries.values()),
+                  "error_rows": sum(r["status"] == "error" for r in retries.values()), "verified_rows": 0}
+        if any(exporter.canonical(summary.get(k)) != exporter.canonical(v) for k, v in totals.items()):
+            raise ValueError("Legacy retry summary mismatch")
+    # The live reader rejects v1 retries. Isolate its source/crop validation
+    # from the historical retry shape; check that shape separately below.
+    with tempfile.TemporaryDirectory(prefix="umacapture-legacy-diff-") as tmp:
+        projected = Path(tmp)
+        (projected / "crops").mkdir()
+        (projected / "diagnostic.json").write_bytes(exporter.encoded(diagnostic))
+        for row in diagnostic["rows"]:
+            group, index = row["group"], kr.integer(row["index"], 1)
+            if group not in kr.GROUPS:
+                raise ValueError("Invalid historical group")
+            for label in ("name", "star"):
+                relative = f"crops/{group}-{index:03d}-{label}.png"
+                source = args.diagnostics / relative
+                no_links(source)
+                shutil.copyfile(source, projected / relative)
+        ctx = exporter.load_context(argparse.Namespace(**{**vars(args), "diagnostics": projected}))
+        expected = {**ctx.bindings, "diagnostic_sha256": diagnostic_hash,
+                    "tool_sha256": {"kr_factor_ocr.py": producer, "kr_factor_export.py": LEGACY_EXPORTER}}
+        if exporter.canonical(bindings) != exporter.canonical(expected):
+            raise ValueError("Archived review bindings differ from verified inputs")
+        review_issues(ctx, {**review, "bindings": ctx.bindings})
+        for i, retry in retries.items():
+            legacy_retry(ctx.rows[i], retry, ctx)
+        # Recheck the original files at the end of the whole batch.
+        ctx.paths["diagnostic"] = path
+        ctx.hashes["diagnostic"] = diagnostic_hash
+        for key in ctx.paths:
+            if key.startswith("crops/"):
+                ctx.paths[key] = args.diagnostics / key
+        ctx.unchanged()
+    return ctx, {"review": review, "review_sha256": pin, "ready_to_export": False}
+
+
+def normalized_name(text):
+    return "".join(unicodedata.normalize("NFC", text).replace("・", "·").split()).casefold()
+
+
+def classify_name(counts, raw, observed):
+    original, final = normalized_name(raw), normalized_name(observed)
+    if original == final:
+        counts["normalized_only"] += raw != observed
+        return
+    counts["persistent"] += 1
+    marks = ("○", "◎")
+    if final.endswith(marks) and not original.endswith(final[-1]):
+        counts[final[-1]] += 1
+        if original.endswith(marks) or (original.startswith(final[:-1]) and original != final[:-1]):
+            counts["circle_substituted"] += 1
+        else:
+            counts["circle_missing"] += 1
+    elif original.endswith(marks) and not final.endswith(marks):
+        counts["circle_extra"] += 1
+        counts[original[-1]] += 1
+
+
 def review_differences(request):
     """Summarize saved decisions without preparing, saving or exporting a review."""
     requests = request.get("reviews", [request])
@@ -260,14 +384,18 @@ def review_differences(request):
     snapshots = []
     for entry in requests:
         args, work = common_args(cli.build_request({}, entry, "review-diff"))
-        ctx = exporter.load_context(args)
+        if "legacy_review_sha256" in entry:
+            ctx, saved = legacy_session(args, pinned_hash(entry, "legacy_review_sha256"))
+            counts["legacy_sessions"] += 1
+        else:
+            ctx = exporter.load_context(args)
+            saved = session(ctx, args, work)
         source = tuple(ctx.hashes[name] for name in ("record.json", "prediction.json", "factor.json", "factor.png"))
         if source in sources:
             raise ValueError("Duplicate source capture in review aggregate")
         sources.add(source)
         if snapshots and ctx.bindings["master_sha256"] != snapshots[0][0].bindings["master_sha256"]:
             raise ValueError("Use one pinned master per review aggregate")
-        saved = session(ctx, args, work)
         snapshots.append((ctx, args.review, saved["review_sha256"]))
         counts["ready_sessions"] += saved["ready_to_export"]
         review = saved["review"]
@@ -285,6 +413,7 @@ def review_differences(request):
             star = row["star"] != decision["star"]
             identity = outcome == "changed_identity"
             counts["spelling"] += spelling
+            classify_name(counts, row["raw_text"], decision["observed_name"])
             counts["star"] += star
             retry = row.get("retry", {})
             if retry.get("status") == "suggestion":
@@ -308,9 +437,14 @@ def review_differences(request):
     final = counts["final"]
     empty = counts["no_initial_candidate"]
     return {"status": "ok", "completed": False, "sessions": len(requests),
-            "ready_sessions": counts["ready_sessions"], "rows": counts["rows"],
+            "legacy_sessions": counts["legacy_sessions"], "ready_sessions": counts["ready_sessions"], "rows": counts["rows"],
             "final_rows": final, "pending_rows": counts["rows"] - final,
-            "ocr_name_changed": metric("spelling", final), "star_changed": metric("star", final),
+            "ocr_name_changed": metric("spelling", final),
+            "normalized_only": metric("normalized_only", final), "persistent_name_changed": metric("persistent", final),
+            "circle_missing": metric("circle_missing", final), "circle_substituted": metric("circle_substituted", final),
+            "circle_extra": metric("circle_extra", final),
+            "circle_by_mark": {mark: metric(mark, final) for mark in ("○", "◎")},
+            "star_changed": metric("star", final),
             "empty_initial": metric("no_initial_candidate", final),
             "unselectable_first": metric("initial_candidate_unselectable", final),
             "first_identity_changed": metric("changed_identity", counts["same_identity"] + counts["changed_identity"]),

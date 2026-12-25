@@ -105,6 +105,20 @@ Duplicate source snapshots (the same four original file digests), stale or
 invalid bindings, and missing inputs fail the whole command. The output is
 a private aggregate on stdout only. `--report` is unavailable.
 
+For an identified historical v1 session, add `legacy_review_sha256` to that
+session request. Use the digest recorded independently in the preserved
+inventory or receipt. A digest copied from an unverified review cannot
+establish provenance. Only the two historical #32 tool pairs (with or
+without the v1 retry format) are supported. The command checks the archived
+review pin, tool pair, diagnostic pin, source, crop and master/module bindings,
+recorded observations and explicit decisions. It uses a temporary validation
+copy and never executes archived code. A malformed or unsupported session
+fails the batch. Preserve original files and use only one version per capture.
+
+`legacy_sessions` counts accepted historical sessions. They contribute to
+the row metrics but never to `ready_sessions`. The historical option applies
+only to this command. Existing load, save and export checks are unchanged.
+
 Exit 0 means the aggregate was read successfully, even with pending rows.
 `sessions` counts input sessions and `ready_sessions` counts those passing
 all export gates. `rows` partitions into `final_rows` (explicitly verified or
@@ -118,13 +132,26 @@ denominator). The comparisons use the saved values, including SID zero.
 - `ocr_name_changed` compares original raw text with the observed spelling
   exactly, including whitespace. `star_changed` compares the original star
   with the reviewed star. Both use all final rows.
+- `normalized_only` counts exact differences removed by NFC, Unicode
+  whitespace removal, case folding and folding `・` to `·`.
+  `persistent_name_changed` counts the remaining differences. Together
+  they partition `ocr_name_changed`.
+- Among persistent differences, `circle_missing` counts an expected ○ or ◎
+  absent at the end of the raw text, including mixed spelling differences.
+  `circle_substituted` counts a different circle or a replacement suffix
+  after the same base name. `circle_extra` counts a raw circle without a
+  reviewed one. `circle_by_mark` splits these counts by the reviewed mark
+  (raw mark for extras). These are text comparisons, not pixel diagnoses.
+  All use the final-row denominator.
 - `empty_initial` and `unselectable_first` count final rows with no initial
   candidate or a first candidate without a unique SID, respectively.
   `first_identity_changed` uses only selectable first candidates and compares
   SID, factor group, factor ID and star with the final choice.
 - `retry_offered` counts stored single suggestions among originally empty
   final rows. `retry_matched` counts exact identity matches among offers.
-  An ambiguous, failed, empty or absent retry is not an offer.
+  An ambiguous, failed, empty or absent retry is not an offer. For a v1
+  retry, count an offer only when exactly one candidate has exactly one
+  selectable SID and its identity is bound to the original star and master.
 - `changed_factors` groups rows with a spelling, star or selectable first
   identity change by final factor group and name. Each row contributes once,
   ordered by descending frequency. Counts describe row occurrences, not
