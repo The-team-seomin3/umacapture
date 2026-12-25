@@ -121,6 +121,72 @@ class AppAdapter(unittest.TestCase):
             self.assertEqual((code, blocked["reason"]), (1, "stale_review_tools"))
             self.assertEqual(draft.read_bytes(), stale)
 
+    def test_review_diff_name_classification(self):
+        counts = app.Counter()
+        for raw, observed in ((" A・B ", "a·b"), ("가", "가"), ("가", "가"), ("가", "가○"),
+                              ("가ㅇ", "가○"), ("가○", "가◎"), ("가◎", "가"), ("다", "가")):
+            app.classify_name(counts, raw, observed)
+        self.assertEqual(counts, {"normalized_only": 2, "persistent": 5, "circle_missing": 1,
+                                  "circle_substituted": 2, "circle_extra": 1, "○": 2, "◎": 2})
+
+    def test_review_diff_pinned_legacy_retry(self):
+        self.inference.side_effect = [[("", .4), ("가○", .9), ("가○", .9)], [("가", .97)]]
+        _, started = self.call("run", flags=("--retry-empty-candidates",))
+        self.assertEqual(self.save(started)[0], 0)
+        path = Path(started["diagnostics"]) / "diagnostic.json"
+        review_path = Path(started["review_path"])
+        review = exporter.read_json(review_path)
+        del review["owner_handoff"]
+        diagnostic = exporter.read_json(path)
+        diagnostic["diagnostic_version"] = 1
+        row = diagnostic["rows"][0]
+        candidate = row["retry"]["candidate"]
+        row["retry"] = dict(method="bicubic_2x", attempted=True, verified=False, completed=False,
+                            status="candidates", raw_text="가", score=.97, candidates=[candidate],
+                            candidate_status="candidate_only")
+        diagnostic["retry_summary"] = dict(enabled=True, method="bicubic_2x", attempted_rows=1,
+                                            rows_with_candidates=1, error_rows=0, verified_rows=0,
+                                            elapsed_seconds=0.1)
+        producer = next(k for k, retry in app.LEGACY_PRODUCERS.items() if retry)
+        review["bindings"]["tool_sha256"] = {"kr_factor_ocr.py": producer,
+                                             "kr_factor_export.py": app.LEGACY_EXPORTER}
+
+        def archive():
+            path.write_bytes(exporter.encoded(diagnostic))
+            review["bindings"]["diagnostic_sha256"] = kr.digest(path)
+            review_path.write_bytes(exporter.encoded(review))
+            return {**self.request, "legacy_review_sha256": kr.digest(review_path)}
+
+        request = archive()
+        before = {p: kr.digest(p) for p in self.work.rglob("*") if p.is_file()}
+        code, result = self.call("review-diff", request)
+        self.assertEqual((code, result["legacy_sessions"], result["ready_sessions"]), (0, 1, 0))
+        self.assertEqual(result["retry_matched"], dict(count=1, denominator=1, rate=1))
+        self.assertEqual({p: kr.digest(p) for p in before}, before)
+        for command in ("load", "export", "review-diff"):
+            self.assertEqual(self.call(command)[0], 1)
+        self.assertEqual(self.call("review-diff", {**request, "legacy_review_sha256": "0" * 64})[0], 1)
+        review["rows"][1]["raw_ocr"] = "changed"
+        self.assertEqual(self.call("review-diff", archive())[0], 1)
+        review["rows"][1]["raw_ocr"] = diagnostic["rows"][1]["raw_text"]
+        request = archive()
+        path.write_bytes(path.read_bytes() + b" ")
+        self.assertEqual(self.call("review-diff", request)[0], 1)
+        row["retry"]["candidates"].append(diagnostic["rows"][1]["candidates"][0] | {
+            "factor_id": 202, "factor_group_id": 2, "name_ko": "다른", "app_sids": [9]})
+        self.assertEqual(self.call("review-diff", archive())[1]["retry_offered"]["count"], 0)
+        row["retry"]["verified"] = True
+        self.assertEqual(self.call("review-diff", archive())[0], 1)
+        del row["retry"], diagnostic["retry_summary"]
+        review["bindings"]["tool_sha256"]["kr_factor_ocr.py"] = next(
+            k for k, retry in app.LEGACY_PRODUCERS.items() if not retry)
+        request = archive()
+        self.assertEqual(self.call("review-diff", request)[1]["retry_matched"]["rate"], None)
+        self.assertEqual(self.call("review-diff", {"reviews": [request, request]})[0], 1)
+        review["bindings"]["tool_sha256"]["kr_factor_ocr.py"] = "0" * 64
+        self.assertEqual(self.call("review-diff", archive())[0], 1)
+        self.assertEqual(self.inference.call_count, 2)
+
     def test_review_diff_pending_and_final_with_retry(self):
         self.inference.side_effect = [[("", .4), ("가○", .99), ("", .3)], [("가", .97), ("다른", .99)]]
         _, result = self.call("run", flags=("--retry-empty-candidates",))

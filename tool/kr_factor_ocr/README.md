@@ -186,7 +186,10 @@ object with a `reviews` array of those requests. No new review is required.
 python -B tool/kr_factor_ocr/kr_factor_app.py review-diff --request /private/reviews.json
 ```
 
-Keep the stdout summary private. Exit 0 means the aggregate is available.
+For the supported #32 historical formats, add `legacy_review_sha256` to
+the session request using the separately preserved review digest. Use one
+version per capture. Keep the stdout summary private. Exit 0 means the
+aggregate is available.
 Check pending rows and session readiness separately. See the
 [comparison rules and denominators](APP_PROTOCOL.md#review-diff) before
 interpreting rates. For example, an empty initial list can still have a
