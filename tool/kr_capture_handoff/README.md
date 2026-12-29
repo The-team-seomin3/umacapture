@@ -230,7 +230,7 @@ of external services. Do not include credentials. In order:
    identity producer and actual CLI readback with row and identity counts.
 4. Record `inventory_published` after the verified inventory and receipt
    are registered and current. Record `completed` after successful Parent
-   Advisory delivery per the [intake guide](https://github.com/The-team-seomin3/uma-parent-evaluator/blob/master/docs/owned-parent-factors.md#completing-a-new-owned-capture-intake).
+   Advisory delivery per the [intake guide](https://github.com/The-team-seomin3/uma-parent-evaluator/blob/master/docs/guides/owned-parent-inventory.md#completing-a-new-owned-capture-intake).
    Keep acceptance separate from subsequent scoring.
 
 Run synthetic tests from the repository root with
