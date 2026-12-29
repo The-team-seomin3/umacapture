@@ -338,14 +338,51 @@ class EvidenceWorkflow(unittest.TestCase):
              patch.object(cli, "tool_paths", return_value={k: tools / k for k in cli.TOOL_NAMES}):
             request = self.completed("InheritanceOnly")
             packed = self.pack(request)
-        self.process("evidence-receive", "--archive", str(self.archive), "--sha256", packed["archive_sha256"])
         receiver = self.root / "receiver"
         receiver.mkdir()
         for name, path in cli.tool_paths().items():
             shutil.copyfile(path, receiver / name)
         with (receiver / "kr_factor_ocr.py").open("ab") as stream:
             stream.write(b"\n# Unrelated reader update\n")
+        script = receiver / "kr_factor_cli.py"
+        receipt = self.process("evidence-receive", "--archive", str(self.archive),
+                               "--sha256", packed["archive_sha256"], script=script)
+        summary = (self.store / "issue-176" / receipt["run"] / "SUMMARY.md").read_text(encoding="utf-8")
+        for name in cli.TOOL_NAMES:
+            self.assertIn(kr.digest(receiver / name), summary)
+        self.assertNotIn(kr.digest(tools / "kr_factor_ocr.py"), summary)
+        self.assertNotIn(str(self.root), summary)
+        self.assertNotIn(sys.executable, summary)
+        for text in (sys.version.split()[0], sys.platform, "evidence-receive", "evidence-aggregate",
+                     "Expected", "Observed", "Sessions matched: 1. Final rows: 3.", "evidence/manifest.json",
+                     "evidence/source.zip", packed["archive_sha256"]):
+            self.assertIn(text, summary)
         self.assertEqual(self.process("evidence-aggregate", script=receiver / "kr_factor_cli.py"), packed["summary"])
+
+    def test_pack_rejects_parent_aliases_and_original_links(self):
+        request = self.completed()
+        sibling = self.root / "sibling"
+        sibling.mkdir()
+        for key in ("capture", "working_dir", "master"):
+            target = Path(request[key])
+            if key == "master":
+                target = target.parent
+            alias = sibling / ".." / target.name / "wrong.zip"
+            self.assertRaises(ValueError, cli.package, app, request, alias, self.revision)
+            self.assertFalse((target / "wrong.zip").exists())
+        self.assertFalse(self.archive.exists())
+        link = self.root / "linked"
+        try:
+            link.symlink_to(sibling, target_is_directory=True)
+        except OSError:
+            self.skipTest("Symlinks unavailable")
+        self.assertRaises(ValueError, cli.package, app, request, link / "new.zip", self.revision)
+        self.assertFalse((sibling / "new.zip").exists())
+        for key in ("capture", "working_dir", "master", "factor_info", "module_version", "model"):
+            target = Path(request[key])
+            alias = link / ".." / target.relative_to(self.root)
+            self.assertRaises(ValueError, self.pack, {**request, key: str(alias)})
+            self.assertFalse(self.archive.exists())
 
     def test_batch_dedup_and_distinct_receipts(self):
         request = self.completed()

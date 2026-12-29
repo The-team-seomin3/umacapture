@@ -379,6 +379,7 @@ def package(app, plan, output, revision):
     require(re.fullmatch("[0-9a-f]{40}", revision), "Expected a full supplier revision")
     require(output.is_absolute() and output.parent.is_dir(), "Use an absolute private output path")
     app.no_links(output)
+    output = output.resolve()
     require(not output.exists(), "Use a new archive path")
     requests = plan.get("reviews", [plan])
     require(isinstance(requests, list) and requests, "Expected a nonempty review list")
@@ -392,7 +393,10 @@ def package(app, plan, output, revision):
         objects[tool_hashes[name]] = path
         require(not output.is_relative_to(path.parent), "Keep archive outside the tool directory")
     for request in requests:
-        args, work = app.common_args(build_request({}, request, "load"))
+        request = build_request({}, request, "load")
+        for key in ("capture", "working_dir", "master", "factor_info", "module_version", "model"):
+            app.no_links(Path(request[key]))
+        args, work = app.common_args(request)
         require(not output.is_relative_to(work), "Keep archive outside the review directory")
         ctx = exporter.load_context(args)
         saved = app.session(ctx, args, work)
@@ -559,6 +563,41 @@ def stored(app, directory):
     return sessions, archives
 
 
+def receiver_summary(manifest, pin, new_sessions):
+    """Record the receiving program separately from the archived supplier tools."""
+    tools = "\n".join(f"- {name} SHA-256 {kr.digest(path)}" for name, path in tool_paths().items())
+    summary = manifest["summary"]
+    rows = sum(c["metrics"]["final_rows"] for c in summary["cohorts"])
+    return f"""# Verified private factor evidence
+
+**Question** Can the receiver retain the supplied reviews and reproduce their metrics?
+
+**Supplier** Revision {manifest['revision']}. Archive SHA-256 {pin}.
+[Original ZIP](evidence/source.zip) and [manifest](evidence/manifest.json) retain the member,
+dependency and supplier tool digests and the per-cohort metrics.
+
+**Receiver** {sys.platform}, {sys.implementation.name} {sys.version.split()[0]},
+Unicode {unicodedata.unidata_version}, metrics {METRICS}. Receiving tool identities:
+
+{tools}
+
+**Commands** Private arguments redacted.
+
+```sh
+python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-receive --archive <private ZIP> --sha256 <supplier digest>
+python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-aggregate
+```
+
+**Expected** Match the supplied archive digest, inventory and member digests,
+bind every review and reproduce the supplier's complete per-cohort metrics.
+
+**Observed** Verified the archive, members, bindings and metric conversion.
+Sessions matched: {summary['sessions']}. Final rows: {rows}. Cohorts: {len(summary['cohorts'])}.
+Newly counted sessions: {new_sessions}. No independent visual review or OCR.
+The second command is for later reuse. Issue publication pending.
+"""
+
+
 def receive(app, directory, archive, pin):
     require(re.fullmatch("[0-9a-f]{64}", pin), "Expected an independently supplied archive SHA-256")
     directory.mkdir(exist_ok=True)
@@ -585,12 +624,7 @@ def receive(app, directory, archive, pin):
             shutil.copyfile(archive, source)
             require(kr.digest(source) == pin, "Stored archive mismatch")
             (staged / "evidence/manifest.json").write_bytes(exporter.encoded(manifest))
-            summary = (f"# Verified private factor evidence\n\nSupplier revision {manifest['revision']}. "
-                       f"Archive SHA-256 {pin}. See evidence/manifest.json for member digests, "
-                       "tool and dependency pins, capture coverage and supplier metrics. "
-                       "The receiver checked archive integrity, compatibility and metric conversion. "
-                       "No independent visual review or OCR. Reuse with evidence-aggregate. "
-                       "Issue publication pending.\n")
+            summary = receiver_summary(manifest, pin, len(sessions) - previous)
             (staged / "SUMMARY.md").write_text(summary, encoding="utf-8")
             row = (f"| {run} | {manifest['revision']}; archive {pin} | Verified | "
                    f"[summary]({run}/SUMMARY.md) | Pending |\n").encode()
