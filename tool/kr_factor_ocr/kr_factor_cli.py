@@ -1,6 +1,9 @@
 """Explicit local configuration, read-only preflight and opt-in diagnostic receipts."""
 from __future__ import annotations
 
+import argparse
+from collections import defaultdict
+from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -9,6 +12,14 @@ import os
 from pathlib import Path
 import struct
 import sys
+import re
+import shutil
+import stat
+import tempfile
+import unicodedata
+import uuid
+import zipfile
+import zlib
 from types import SimpleNamespace
 
 import kr_factor_export as exporter
@@ -311,3 +322,322 @@ def report_value(app, command, request, result, code):
             "request_sha256": hashlib.sha256(exporter.canonical(request).encode()).hexdigest(),
             "python": sys.version.split()[0], "files": identities,
             "note": "Private local receipt. No raw request, review, OCR rows or arbitrary fields are retained."}
+
+
+# Offline #176 evidence exchange. Never import or execute a member of an archive.
+SOURCE_FILES = ("record.json", "prediction.json", "factor.json", "factor.png")
+DEPENDENCIES = ("factor_info.json", "version_info.json", "master", "model")
+TOOL_NAMES = ("kr_factor_ocr.py", "kr_factor_export.py", "kr_factor_app.py", "kr_factor_cli.py")
+METRICS = "review-diff-v1"
+LIMIT = 2 * 1024**3
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def tool_identity(data):
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def tool_paths():
+    return {name: Path(__file__).resolve().with_name(name) for name in TOOL_NAMES}
+
+
+def capture_id(record):
+    metadata = record["metadata"]
+    value = metadata["record_id"]["self"]
+    require(isinstance(value, str) and str(uuid.UUID(value)) == value, "Expected canonical capture UUID")
+    layout = metadata.get("record_type", "Standard")
+    require(layout in ("Standard", "InheritanceOnly"), "Unsupported capture layout")
+    return value, layout
+
+
+def register(sessions, entry, rows, review):
+    key = entry["capture_id"]
+    previous = sessions.get(key)
+    if previous is not None:
+        require(previous[0] == entry, "Conflicting evidence for capture UUID")
+        return
+    sessions[key] = (entry, (rows, {"review": review, "ready_to_export": True}, False))
+
+
+def metrics(app, sessions):
+    cohorts = defaultdict(list)
+    for entry, session in sessions.values():
+        cohort = {k: entry["files"][k] for k in DEPENDENCIES}
+        cohort["layout"] = entry["layout"]
+        cohort["tools"] = entry["tools"]
+        cohorts[exporter.canonical(cohort)].append(session)
+    return {"metrics_version": METRICS, "sessions": len(sessions),
+            "cohorts": [{"scope": json.loads(key), "metrics": app.summarize_reviews(rows)}
+                        for key, rows in sorted(cohorts.items())]}
+
+
+def package(app, plan, output, revision):
+    require(re.fullmatch("[0-9a-f]{40}", revision), "Expected a full supplier revision")
+    require(output.is_absolute() and output.parent.is_dir(), "Use an absolute private output path")
+    app.no_links(output)
+    require(not output.exists(), "Use a new archive path")
+    requests = plan.get("reviews", [plan])
+    require(isinstance(requests, list) and requests, "Expected a nonempty review list")
+    if "reviews" in plan:
+        require(set(plan) == {"reviews"}, "Unexpected plan fields")
+    objects, sessions, snapshots = {}, {}, []
+    tools = tool_paths()
+    tool_hashes = {name: kr.digest(path) for name, path in tools.items()}
+    normalized = {name: tool_identity(tools[name].read_bytes()) for name in TOOL_NAMES[:2]}
+    for name, path in tools.items():
+        objects[tool_hashes[name]] = path
+        require(not output.is_relative_to(path.parent), "Keep archive outside the tool directory")
+    for request in requests:
+        args, work = app.common_args(build_request({}, request, "load"))
+        require(not output.is_relative_to(work), "Keep archive outside the review directory")
+        ctx = exporter.load_context(args)
+        saved = app.session(ctx, args, work)
+        require(saved["ready_to_export"], "Incomplete or unanswered review")
+        capture, layout = capture_id(ctx.record)
+        files = {k: p for k, p in ctx.paths.items() if not k.startswith("tool:")}
+        files.update(review=args.review, master=args.master, model=args.model)
+        hashes = {k: kr.digest(p) for k, p in files.items()}
+        require(hashes["review"] == saved["review_sha256"] and hashes["master"] == args.master_sha256
+                and hashes["model"] == kr.MODEL_SHA256, "Review or dependency changed")
+        require(all(hashes[k] == ctx.hashes[k] for k in files if k in ctx.hashes), "Source changed")
+        for k, path in files.items():
+            app.no_links(path)
+            require(not output.is_relative_to(path.parent), "Keep archive outside input directories")
+            objects[hashes[k]] = path
+        entry = {"capture_id": capture, "layout": layout, "files": hashes, "tools": normalized}
+        register(sessions, entry, ctx.rows, saved["review"])
+        snapshots.append((ctx, files, hashes))
+    manifest = {"version": 1, "revision": revision, "unicode": unicodedata.unidata_version,
+                "tools": tool_hashes, "entries": [sessions[k][0] for k in sorted(sessions)],
+                "summary": metrics(app, sessions)}
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        staged = Path(tmp) / "source.zip"
+        with zipfile.ZipFile(staged, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", exporter.encoded(manifest))
+            for digest, path in sorted(objects.items()):
+                archive.write(path, "objects/" + digest)
+        pin = kr.digest(staged)
+        verify_archive(app, staged, pin, {})
+        for ctx, files, hashes in snapshots:
+            ctx.unchanged()
+            require(all(kr.digest(path) == hashes[k] for k, path in files.items()), "Input changed during packaging")
+        require(all(kr.digest(p) == tool_hashes[k] for k, p in tools.items()), "Tool changed during packaging")
+        # Exclusive publication never replaces a previous archive.
+        with output.open("xb") as stream, staged.open("rb") as source:
+            shutil.copyfileobj(source, stream)
+        require(kr.digest(output) == pin, "Archive readback mismatch")
+    return {"archive_sha256": pin, "summary": manifest["summary"]}
+
+
+def verify_archive(app, path, pin, retained):
+    """Check integrity, compatibility and our own metric conversion, not supplier review."""
+    app.no_links(path)
+    require(re.fullmatch("[0-9a-f]{64}", pin) and kr.digest(path) == pin, "Archive digest mismatch")
+    sessions = {}
+    with zipfile.ZipFile(path) as archive:
+        members = archive.infolist()
+        names = [item.filename for item in members]
+        require(len(names) == len(set(names)) and "manifest.json" in names, "Duplicate or missing member")
+        require(sum(item.file_size for item in members) <= LIMIT, "Archive exceeds limit")
+        for item in members:
+            require(not item.is_dir() and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
+                    and not item.flag_bits & 1 and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    and (item.filename == "manifest.json" or re.fullmatch("objects/[0-9a-f]{64}", item.filename)),
+                    "Unsafe archive member")
+        raw_manifest = archive.read("manifest.json")
+        manifest = json.loads(raw_manifest)
+        require(exporter.encoded(manifest) == raw_manifest, "Noncanonical manifest")
+        require(set(manifest) == {"version", "revision", "unicode", "tools", "entries", "summary"}
+                and type(manifest["version"]) is int and manifest["version"] == 1
+                and manifest["unicode"] == unicodedata.unidata_version
+                and re.fullmatch("[0-9a-f]{40}", manifest["revision"]), "Unsupported evidence version")
+        tools, entries = manifest["tools"], manifest["entries"]
+        require(set(tools) == set(TOOL_NAMES) and type(entries) is list and entries, "Incomplete evidence")
+        expected = set(tools.values())
+        for entry in entries:
+            require(set(entry) == {"capture_id", "layout", "files", "tools"}, "Invalid capture entry")
+            expected.update(entry["files"].values())
+        require(set(names) == {"manifest.json"} | {"objects/" + digest for digest in expected},
+                "Archive inventory mismatch")
+        for digest in expected:
+            with archive.open("objects/" + digest) as stream:
+                require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, "Member digest mismatch")
+        normalized = {name: tool_identity(archive.read("objects/" + tools[name])) for name in TOOL_NAMES[:2]}
+
+        for entry in entries:
+            files = entry["files"]
+            require(entry["tools"] == normalized, "Supplier tool identity mismatch")
+
+            def read(key):
+                return json.loads(archive.read("objects/" + files[key]).decode("utf-8-sig"))
+
+            record, diagnostic, review = read("record.json"), read("diagnostic"), read("review")
+            require(capture_id(record) == (entry["capture_id"], entry["layout"]), "Capture identity mismatch")
+            bindings = review["bindings"]
+            require(bindings["tool_sha256"] == {k: tools[k] for k in TOOL_NAMES[:2]}
+                    and bindings["diagnostic_sha256"] == files["diagnostic"]
+                    and bindings["master_sha256"] == files["master"]
+                    and bindings["model_sha256"] == files["model"] == diagnostic["model_sha256"]
+                    and bindings["inputs_sha256"] == {k: files[k] for k in SOURCE_FILES + DEPENDENCIES[:2]},
+                    "Supplier binding mismatch")
+            require(diagnostic["inputs_sha256"] == {**bindings["inputs_sha256"], "model": files["model"]}
+                    and diagnostic["source_metadata"] == record["metadata"]
+                    and diagnostic["module"] == read("version_info.json")
+                    and diagnostic["master"]["snapshot"] == bindings["master_snapshot"]
+                    and files["master"] in diagnostic["master"]["files"].values(),
+                    "Diagnostic provenance mismatch")
+            required = set(SOURCE_FILES + DEPENDENCIES) | {"diagnostic", "review"}
+            rows = diagnostic["rows"]
+            require(type(diagnostic["diagnostic_version"]) is int and diagnostic["diagnostic_version"] in (1, 2)
+                    and type(review["review_version"]) is int and review["review_version"] == 1,
+                    "Incompatible review or diagnostic format")
+            require(len(rows) == len(review["rows"]) == len(bindings["rows"]) > 0, "Row coverage mismatch")
+            for row, bound, decision in zip(rows, bindings["rows"], review["rows"], strict=True):
+                require(row["group"] in kr.GROUPS and all(row[k] == bound[k] == decision[k]
+                        for k in ("group", "index", "name_rect", "star_rect"))
+                        and all(decision[k] == v for k, v in exporter.original_observations(row).items()),
+                        "Review observation mismatch")
+                for key, label in (("crop", "name"), ("star_crop", "star")):
+                    name = row[key]
+                    require(name == f"crops/{row['group']}-{row['index']:03d}-{label}.png"
+                            and files[name] == bound[label + "_crop_sha256"], "Crop binding mismatch")
+                    require(decision[label + "_crop_sha256"] == files[name], "Review crop pin mismatch")
+                    required.add(name)
+            require(set(files) == required and len(required) == 10 + 2 * len(rows), "Unexpected capture files")
+            require(entry["capture_id"] not in sessions, "Duplicate capture entry")
+            register(sessions, entry, rows, review)
+        summary = metrics(app, sessions)
+        require(exporter.canonical(summary) == exporter.canonical(manifest["summary"])
+                and all(c["metrics"]["pending_rows"] == 0 for c in summary["cohorts"]),
+                "Supplier aggregate differs from local conversion")
+    require(kr.digest(path) == pin, "Archive changed during verification")
+    for entry, (rows, saved, _) in sessions.values():
+        register(retained, entry, rows, saved["review"])
+    return manifest
+
+
+def research_directory(app):
+    configured = os.environ.get("UMACAPTURE_RESEARCH_ROOT")
+    root = Path(configured) if configured is not None else Path.home() / ".agents/research/umacapture"
+    require(root.is_absolute() and root.is_dir(), "Use an existing absolute private research root")
+    app.no_links(root)
+    directory = root / "issue-176"
+    app.no_links(directory)
+    return directory
+
+
+def stored(app, directory):
+    sessions, archives = {}, {}
+    index = directory / "INDEX.md"
+    app.no_links(index)
+    finalized = {p.name for p in directory.glob("*-codex-factor-evidence-*")}
+    if not index.exists():
+        require(not finalized, "Unindexed evidence run; recover the private index first")
+        return sessions, archives
+    for line in index.read_text(encoding="utf-8").splitlines():
+        if "-codex-factor-evidence-" not in line:
+            continue
+        match = re.fullmatch(r"\| (\d{8}T\d{6}Z-codex-factor-evidence-[a-f0-9]{12}) \| ([a-f0-9]{40}); "
+                             r"archive ([a-f0-9]{64}) \| Verified \| \[summary\]\(\1/SUMMARY.md\) \| [^|]+ \|", line)
+        require(match, "Invalid evidence index entry")
+        run, revision, pin = match.groups()
+        require(pin not in archives, "Duplicate archive in index")
+        source = directory / run / "evidence/source.zip"
+        manifest = verify_archive(app, source, pin, sessions)
+        app.no_links(source.parent / "manifest.json")
+        app.no_links(source.parent.parent / "SUMMARY.md")
+        require((source.parent / "manifest.json").read_bytes() == exporter.encoded(manifest)
+                and (source.parent.parent / "SUMMARY.md").is_file(), "Incomplete stored evidence")
+        require(manifest["revision"] == revision, "Supplier revision differs from index")
+        require(run.endswith(pin[:12]) and run not in archives.values(), "Run identity mismatch")
+        archives[pin] = run
+    require(finalized == set(archives.values()), "Index and finalized runs disagree; recover before reuse")
+    return sessions, archives
+
+
+def receive(app, directory, archive, pin):
+    require(re.fullmatch("[0-9a-f]{64}", pin), "Expected an independently supplied archive SHA-256")
+    directory.mkdir(exist_ok=True)
+    lock = directory / ".factor-evidence.lock"
+    lock.mkdir()
+    try:
+        sessions, archives = stored(app, directory)
+        if pin in archives:
+            if archive is not None:
+                require(kr.digest(archive) == pin, "Supplied archive digest mismatch")
+            return {"reused": True, "run": archives[pin], "new_sessions": 0}
+        require(archive is not None and archive.is_absolute(), "Supply the missing private archive")
+        previous = len(sessions)
+        manifest = verify_archive(app, archive, pin, sessions)
+        run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-codex-factor-evidence-") + pin[:12]
+        index = directory / "INDEX.md"
+        initial = index.read_bytes() if index.exists() else (
+            b"# Issue #176 private evidence\n\n| Run | Commit; scope | Status | Summary | Issue result |\n"
+            b"| --- | --- | --- | --- | --- |\n")
+        with tempfile.TemporaryDirectory(dir=directory) as tmp:
+            staged = Path(tmp) / run
+            (staged / "evidence").mkdir(parents=True)
+            source = staged / "evidence/source.zip"
+            shutil.copyfile(archive, source)
+            require(kr.digest(source) == pin, "Stored archive mismatch")
+            (staged / "evidence/manifest.json").write_bytes(exporter.encoded(manifest))
+            summary = (f"# Verified private factor evidence\n\nSupplier revision {manifest['revision']}. "
+                       f"Archive SHA-256 {pin}. See evidence/manifest.json for member digests, "
+                       "tool and dependency pins, capture coverage and supplier metrics. "
+                       "The receiver checked archive integrity, compatibility and metric conversion. "
+                       "No independent visual review or OCR. Reuse with evidence-aggregate. "
+                       "Issue publication pending.\n")
+            (staged / "SUMMARY.md").write_text(summary, encoding="utf-8")
+            row = (f"| {run} | {manifest['revision']}; archive {pin} | Verified | "
+                   f"[summary]({run}/SUMMARY.md) | Pending |\n").encode()
+            updated = initial.rstrip() + b"\n" + row
+            temp_index = Path(tmp) / "INDEX.md"
+            temp_index.write_bytes(updated)
+            require(not (directory / run).exists(), "Run already exists")
+            staged.rename(directory / run)
+            require(kr.digest(directory / run / "evidence/source.zip") == pin, "Stored archive changed")
+            require(not index.exists() or index.read_bytes() == initial, "Index changed during intake")
+            temp_index.replace(index)
+            require(index.read_bytes() == updated, "Index readback mismatch")
+        return {"reused": False, "run": run, "new_sessions": len(sessions) - previous}
+    finally:
+        lock.rmdir()
+
+
+def evidence_main(argv=None):
+    import kr_factor_app as app
+
+    parser = argparse.ArgumentParser(description="Offline private KR factor review evidence")
+    commands = parser.add_subparsers(dest="command", required=True)
+    pack = commands.add_parser("evidence-pack")
+    pack.add_argument("--request", type=Path, required=True)
+    pack.add_argument("--output", type=Path, required=True)
+    pack.add_argument("--revision", required=True)
+    intake = commands.add_parser("evidence-receive")
+    intake.add_argument("--archive", type=Path)
+    intake.add_argument("--sha256", required=True)
+    commands.add_parser("evidence-aggregate")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "evidence-pack":
+            result = package(app, object_json(args.request), args.output, args.revision)
+        elif args.command == "evidence-receive":
+            result = receive(app, research_directory(app), args.archive, args.sha256)
+        else:
+            sessions, archives = stored(app, research_directory(app))
+            require(archives, "No verified evidence available")
+            result = metrics(app, sessions)
+        print(exporter.canonical(result))
+        return 0
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, EOFError,
+            zipfile.BadZipFile, zlib.error) as exc:
+        print(exporter.canonical({"error": str(exc)}))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(evidence_main())

@@ -380,13 +380,12 @@ def review_differences(request):
         raise ValueError("Expected a nonempty reviews list")
     if "reviews" in request and set(request) - {"schema_version", "reviews"}:
         raise ValueError("Use individual session inputs inside reviews")
-    counts, changes, sources = Counter(), Counter(), set()
+    sources, sessions = set(), []
     snapshots = []
     for entry in requests:
         args, work = common_args(cli.build_request({}, entry, "review-diff"))
         if "legacy_review_sha256" in entry:
             ctx, saved = legacy_session(args, pinned_hash(entry, "legacy_review_sha256"))
-            counts["legacy_sessions"] += 1
         else:
             ctx = exporter.load_context(args)
             saved = session(ctx, args, work)
@@ -397,11 +396,26 @@ def review_differences(request):
         if snapshots and ctx.bindings["master_sha256"] != snapshots[0][0].bindings["master_sha256"]:
             raise ValueError("Use one pinned master per review aggregate")
         snapshots.append((ctx, args.review, saved["review_sha256"]))
-        counts["ready_sessions"] += saved["ready_to_export"]
+        sessions.append((ctx.rows, saved, "legacy_review_sha256" in entry))
+    result = summarize_reviews(sessions)
+    for ctx, path, digest in snapshots:
+        ctx.unchanged()
+        if kr.digest(path) != digest:
+            raise ValueError("Review changed during aggregation")
+
+    return result
+
+
+def summarize_reviews(sessions):
+    """Project validated observations and decisions into the #29 row metrics."""
+    counts, changes = Counter(), Counter()
+    for rows, saved, legacy in sessions:
+        counts["legacy_sessions"] += legacy
         review = saved["review"]
+        counts["ready_sessions"] += saved["ready_to_export"]
         pending = {(r["group"], r["index"]) for r in review.get("owner_handoff", {}).get("requests", [])
                    if r["answer"] is None}
-        for row, decision in zip(ctx.rows, review["rows"]):
+        for row, decision in zip(rows, review["rows"], strict=True):
             counts["rows"] += 1
             if decision["decision"] == "unreviewed" or (row["group"], row["index"]) in pending:
                 continue
@@ -425,18 +439,13 @@ def review_differences(request):
             if spelling or star or identity:
                 key = (decision["factor_group_id"], decision["master_name"])
                 changes[key] += 1
-    for ctx, path, digest in snapshots:
-        ctx.unchanged()
-        if kr.digest(path) != digest:
-            raise ValueError("Review changed during aggregation")
-
     def metric(key, denominator):
         n = counts[key]
         return {"count": n, "denominator": denominator, "rate": n / denominator if denominator else None}
 
     final = counts["final"]
     empty = counts["no_initial_candidate"]
-    return {"status": "ok", "completed": False, "sessions": len(requests),
+    return {"status": "ok", "completed": False, "sessions": len(sessions),
             "legacy_sessions": counts["legacy_sessions"], "ready_sessions": counts["ready_sessions"], "rows": counts["rows"],
             "final_rows": final, "pending_rows": counts["rows"] - final,
             "ocr_name_changed": metric("spelling", final),

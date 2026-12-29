@@ -195,6 +195,78 @@ Check pending rows and session readiness separately. See the
 interpreting rates. For example, an empty initial list can still have a
 matching retry suggestion. That does not confirm the row or permit export.
 
+### Retain reviewed evidence for later OCR analysis
+
+Use the separate offline [#176](https://github.com/The-team-seomin3/umacapture/issues/176)
+commands from the repository root in the pinned Python environment. The
+supplier selects saved, complete Standard or InheritanceOnly sessions.
+Keep requests, ZIPs, digests, manifests and output private. This is a
+research handoff independent of the reviewed-record delivery workflow.
+
+**Windows supplier.** Use an isolated copy of the original session inputs
+and the exact producer and exporter used for that review. Use the ordinary
+`load` request or a JSON object containing a `reviews` array of complete
+requests. Each request must name the original capture, master, module files,
+model and working directory. Use a new absolute output path outside those
+directories. Supply the verified 40-character checkout revision as operator
+provenance. The command checks the actual bound tool bytes independently.
+
+```powershell
+$revision = '<verified 40-character revision>'
+.\.venv\Scripts\python.exe -B tool/kr_factor_ocr/kr_factor_cli.py evidence-pack --request C:/private/reviews.json --output C:/private/approved.zip --revision $revision
+```
+
+Use only a successful exit and retain its `archive_sha256` and `summary`.
+A stale binding, missing evidence, pending decision, unanswered request
+or conflicting capture fails the package. Keep excluded counts separately.
+The historical `review-diff` option does not qualify a session for packaging.
+Record source hashes before and after the operator check. Do not update a
+saved review or its pins to make it pass. Transfer only under separate
+authorization through the approved private route, with the digest supplied
+independently. Never publish the ZIP or its identifiers.
+
+**Linux receiver.** Use the existing private research root outside Git
+(`UMACAPTURE_RESEARCH_ROOT` or `~/.agents/research/umacapture`). Check the
+index first. Replace the example digest with the supplier's verified pin.
+
+```sh
+pin='<supplier archive SHA-256>'
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-receive --sha256 "$pin"
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-receive --sha256 "$pin" --archive /private/approved.zip
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-aggregate
+```
+
+Use the first command for an already retained digest. If it reports a
+missing archive, use the second with the authorized local copy. A repeated
+receipt reuses the indexed ZIP. Retain the original ZIP byte for byte.
+The receiver checks the digest, exact inventory, member hashes, version,
+source bindings and its own metric conversion. It never executes archive
+code, reruns recognition or repeats the supplier's visual review.
+
+The version 1 manifest binds `metadata.record_id.self`, the four source
+files, diagnostic, both crops per row, review, factor and version metadata,
+master, model and the four supplier tools. Each digest-addressed object
+appears once per ZIP. The original review binds the producer/exporter raw
+bytes. Cohort grouping uses their LF-normalized identity, the dependency
+digests and layout. The receiver needs compatible format and metric rules,
+independent of its installation path and current tool bytes. Aggregate
+output uses the [review-diff definitions](APP_PROTOCOL.md#review-diff).
+Count distinct accepted captures once. Report cohorts separately, including
+the coverage of excluded sessions. These numbers compare recorded review
+decisions. They do not establish general OCR accuracy.
+
+**Recovery.** Use one operator. Each verified run contains `SUMMARY.md`,
+`evidence/source.zip` and `evidence/manifest.json` under `issue-176/`.
+Only indexed, verified runs are usable. A conflicting UUID, unreadable
+archive, missing index row or orphaned finalized run blocks reuse. Preserve
+the original files. After interruption, confirm no writer remains before
+isolating a stale lock or incomplete staging directory. Restore the index
+from verified evidence and a trusted backup. For a newly interrupted,
+unindexed run, preserve it outside the active index and repeat intake from
+the independently pinned original ZIP. Check the index and rerun the
+aggregate in a fresh process. Never discard a previous verified run to
+resolve a conflict.
+
 ## 2. Prepare and complete a private review file
 
 ```powershell
