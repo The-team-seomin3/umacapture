@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import stat
+import shutil
+import zipfile
 import subprocess
 import sys
 import unittest
@@ -274,6 +276,190 @@ class CliWorkflow(unittest.TestCase):
             if c['field'] in cli.PINS:
                 self.assertEqual(c['status'], 'passed', c)
         self.assertEqual(before, self.snapshot())
+
+
+class EvidenceWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.f = fixtures.AppAdapter()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        self.root = self.f.fixture.root
+        self.store = self.root / "private"
+        self.store.mkdir()
+        self.env = {**os.environ, "UMACAPTURE_RESEARCH_ROOT": str(self.store)}
+        self.archive = self.root / "source.zip"
+        self.revision = "a" * 40
+
+    def pack(self, request, name="source.zip"):
+        return cli.package(app, request, self.root / name, self.revision)
+
+    def completed(self, layout="Standard"):
+        record = self.f.fixture.source / "record.json"
+        value = app.exporter.read_json(record)
+        value["metadata"]["record_type"] = layout
+        record.write_bytes(app.exporter.encoded(value))
+        started = self.f.start()
+        self.assertEqual(self.f.save(started)[0], 0)
+        return self.f.request
+
+    def process(self, *args, code=0, script=None):
+        proc = subprocess.run([sys.executable, "-B", str(script or cli.__file__), *args],
+                              capture_output=True, env=self.env, check=False)
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_receipt_replay_and_interruption(self):
+        request = self.completed()
+        before = {p: kr.digest(p) for p in self.root.rglob("*") if p.is_file()}
+        packed = self.pack(request)
+        pin = packed["archive_sha256"]
+        self.assertEqual({p: kr.digest(p) for p in before}, before)
+        self.assertEqual(self.process("evidence-receive", "--archive", str(self.archive),
+                                      "--sha256", pin)["new_sessions"], 1)
+        self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
+        self.assertTrue(self.process("evidence-receive", "--sha256", pin)["reused"])
+        self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
+        index = self.store / "issue-176/INDEX.md"
+        content = index.read_bytes()
+        index.write_bytes(content.split(b"| Verified")[0].split(b"| 20")[0])
+        self.process("evidence-aggregate", code=1)
+        self.process("evidence-receive", "--sha256", pin, code=1)
+        index.write_bytes(content)
+        self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
+        self.assertEqual(self.f.inference.call_count, 1)
+
+    def test_crlf_and_changed_receiver(self):
+        tools = self.root / "supplier"
+        tools.mkdir()
+        for name, path in cli.tool_paths().items():
+            (tools / name).write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        with patch.object(kr, "__file__", str(tools / "kr_factor_ocr.py")), \
+             patch.object(app.exporter, "__file__", str(tools / "kr_factor_export.py")), \
+             patch.object(cli, "tool_paths", return_value={k: tools / k for k in cli.TOOL_NAMES}):
+            request = self.completed("InheritanceOnly")
+            packed = self.pack(request)
+        receiver = self.root / "receiver"
+        receiver.mkdir()
+        for name, path in cli.tool_paths().items():
+            shutil.copyfile(path, receiver / name)
+        with (receiver / "kr_factor_ocr.py").open("ab") as stream:
+            stream.write(b"\n# Unrelated reader update\n")
+        script = receiver / "kr_factor_cli.py"
+        receipt = self.process("evidence-receive", "--archive", str(self.archive),
+                               "--sha256", packed["archive_sha256"], script=script)
+        summary = (self.store / "issue-176" / receipt["run"] / "SUMMARY.md").read_text(encoding="utf-8")
+        for name in cli.TOOL_NAMES:
+            self.assertIn(kr.digest(receiver / name), summary)
+        self.assertNotIn(kr.digest(tools / "kr_factor_ocr.py"), summary)
+        self.assertNotIn(str(self.root), summary)
+        self.assertNotIn(sys.executable, summary)
+        for text in (sys.version.split()[0], sys.platform, "evidence-receive", "evidence-aggregate",
+                     "Expected", "Observed", "Sessions matched: 1. Final rows: 3.", "evidence/manifest.json",
+                     "evidence/source.zip", packed["archive_sha256"]):
+            self.assertIn(text, summary)
+        self.assertEqual(self.process("evidence-aggregate", script=receiver / "kr_factor_cli.py"), packed["summary"])
+
+    def test_pack_rejects_parent_aliases_and_original_links(self):
+        request = self.completed()
+        sibling = self.root / "sibling"
+        sibling.mkdir()
+        for key in ("capture", "working_dir", "master"):
+            target = Path(request[key])
+            if key == "master":
+                target = target.parent
+            alias = sibling / ".." / target.name / "wrong.zip"
+            self.assertRaises(ValueError, cli.package, app, request, alias, self.revision)
+            self.assertFalse((target / "wrong.zip").exists())
+        self.assertFalse(self.archive.exists())
+        link = self.root / "linked"
+        try:
+            link.symlink_to(sibling, target_is_directory=True)
+        except OSError:
+            self.skipTest("Symlinks unavailable")
+        self.assertRaises(ValueError, cli.package, app, request, link / "new.zip", self.revision)
+        self.assertFalse((sibling / "new.zip").exists())
+        for key in ("capture", "working_dir", "master", "factor_info", "module_version", "model"):
+            target = Path(request[key])
+            alias = link / ".." / target.relative_to(self.root)
+            self.assertRaises(ValueError, self.pack, {**request, key: str(alias)})
+            self.assertFalse(self.archive.exists())
+
+    def test_batch_dedup_and_distinct_receipts(self):
+        request = self.completed()
+        first = self.pack({"reviews": [request, request]})
+        self.assertEqual(first["summary"]["sessions"], 1)
+        other = self.root / "other"
+        shutil.copytree(self.f.fixture.source, other)
+        record = app.exporter.read_json(other / "record.json")
+        record["metadata"].update(record_type="InheritanceOnly",
+                                  record_id={"self": "00000000-0000-4000-8000-000000000001"})
+        (other / "record.json").write_bytes(app.exporter.encoded(record))
+        second = {**request, "capture": str(other), "working_dir": str(self.root / "second")}
+        _, started = self.f.call("run", second)
+        self.assertEqual(self.f.call("save-review", {**second, "review": self.f.completed_review(started),
+                             "expected_review_sha256": started["review_sha256"]})[0], 0)
+        combined = self.pack({"reviews": [request, second]}, "combined.zip")
+        self.assertEqual(combined["summary"]["sessions"], 2)
+        with zipfile.ZipFile(self.root / "combined.zip") as z:
+            manifest = json.loads(z.read("manifest.json"))
+            self.assertEqual(len({entry["files"]["model"] for entry in manifest["entries"]}), 1)
+            self.assertEqual(len({entry["files"]["master"] for entry in manifest["entries"]}), 1)
+        directory = self.store / "issue-176"
+        with patch.object(cli, "datetime") as clock:
+            clock.now.return_value.strftime.return_value = "20261229T123456Z-codex-factor-evidence-"
+            a = cli.receive(app, directory, self.archive, first["archive_sha256"])
+            b = cli.receive(app, directory, self.root / "combined.zip", combined["archive_sha256"])
+        self.assertNotEqual(a["run"], b["run"])
+        self.assertEqual(b["new_sessions"], 1)
+        self.assertEqual(self.process("evidence-aggregate"), combined["summary"])
+
+    def test_stale_and_unanswered_reviews(self):
+        initial = self.f.start()
+        review = self.f.completed_review(initial)
+        review["owner_handoff"]["requests"].append(self.f.fixture.owner_request(review))
+        self.assertEqual(self.f.save(initial, review)[0], 2)
+        self.assertRaises(ValueError, self.pack, self.f.request)
+        review["bindings"]["tool_sha256"]["kr_factor_ocr.py"] = "0" * 64
+        path = Path(initial["review_path"])
+        path.write_bytes(app.exporter.encoded(review))
+        before = path.read_bytes()
+        self.assertRaises(ValueError, self.pack, self.f.request)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(self.archive.exists())
+
+    def test_invalid_and_conflicting_evidence(self):
+        initial = self.f.start()
+        self.assertRaises(ValueError, self.pack, self.f.request)
+        self.assertFalse(self.archive.exists())
+        self.assertEqual(self.f.save(initial)[0], 0)
+        packed = self.pack(self.f.request)
+        self.assertRaises(ValueError, self.pack, self.f.request)
+        directory = self.store / "issue-176"
+        pin = packed["archive_sha256"]
+        self.assertRaises(ValueError, cli.receive, app, directory, self.archive, "0" * 64)
+        self.assertFalse((directory / "INDEX.md").exists())
+        cli.receive(app, directory, self.archive, pin)
+        with zipfile.ZipFile(self.archive) as z:
+            members = {n: z.read(n) for n in z.namelist()}
+        unsafe = self.root / "unsafe.zip"
+        with zipfile.ZipFile(unsafe, "w") as z:
+            for name, data in members.items():
+                z.writestr(name, data)
+            z.writestr("../escape", b"invalid")
+        self.assertRaises(ValueError, cli.receive, app, directory, unsafe, kr.digest(unsafe))
+        self.assertFalse((self.root / "escape").exists())
+        damaged = self.root / "damaged.zip"
+        with zipfile.ZipFile(damaged, "w") as z:
+            for name, data in members.items():
+                z.writestr(name, data + b"!" if name == next(n for n in members if n.startswith("objects/")) else data)
+        self.assertRaisesRegex(ValueError, "Member digest", cli.receive, app, directory, damaged, kr.digest(damaged))
+        review = self.f.completed_review(initial)
+        review["rows"][0]["evidence"] = "Different explicit evidence"
+        self.assertEqual(self.f.save(self.f.call("load")[1], review)[0], 0)
+        changed = self.pack(self.f.request, "changed.zip")
+        self.assertRaises(ValueError, cli.receive, app, directory, self.root / "changed.zip",
+                          changed["archive_sha256"])
+        self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
 
 
 if __name__ == '__main__':
