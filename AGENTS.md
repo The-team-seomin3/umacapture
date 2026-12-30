@@ -180,3 +180,28 @@ For work spanning PRs, prefer the owning issue for overall progress and
 each PR for its own revision-specific evidence. A short list is enough for
 a simple change. Keep private evidence out of public posts and distinguish
 source checks from actual capture and runtime results.
+
+For a single PR, put the criterion, status, final evidence and remaining
+work on one line. Link an existing result when available. Keep unverified
+criteria open. Tables and checkboxes are optional.
+
+Example issue entry after verification (replace the link with the result).
+
+```markdown
+- Record export preserves IDs — verified — [final export check](CHECK_URL) — none.
+```
+
+Example PR entries (choose the applicable case and link the actual evidence).
+
+```markdown
+- Import and export preserve IDs — partial — [import check](CHECK_URL) —
+  export verification remains open on the issue.
+- Reject an empty record — verified after revision —
+  [final check at the updated HEAD](UPDATE_URL) supersedes the initial run — none.
+- Compare capture output with the reference — pending after merge —
+  [source checks](CHECK_URL) cover fixtures — run the comparison on the
+  target host and record the result on the issue.
+```
+
+For a revised PR, link the update with the exact HEAD and its results.
+Use `Refs #123` while any issue criterion still needs post-merge verification.
