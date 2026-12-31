@@ -69,9 +69,8 @@ passages pruned out. These are the project's own answers where it now stays sile
   `dart format` produces no whole-file churn. Do not hand-format against the
   legacy "short" style.
 - `dart format` does not read the analyzer's `exclude:` key, so a bare
-  `dart format .` still reaches `testdata/`, which must not be rewritten (see
-  `.claude/rules/test-material.md`). Always give it explicit paths (as CI and
-  the pre-commit hook already do) rather than running it unqualified.
+  `dart format .` can reach excluded files. Use explicit paths as in CI and
+  the pre-commit hook.
 - A pre-commit hook (`tool/hooks/pre-commit`) rejects unformatted staged Dart
   files. Enable it once per clone with `git config core.hooksPath tool/hooks`.
 - A historical reformat commit is listed in `.git-blame-ignore-revs`; `git blame`

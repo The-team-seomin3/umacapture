@@ -1,8 +1,6 @@
-# Test material under `testdata/` is never deleted on your own initiative
+# Test material under `testdata/`
 
-`testdata/` is gitignored, but it is **test material, not scratch**. Do not delete, move,
-truncate, rename or re-encode anything under it without an explicit instruction naming what to
-remove. Unlike `.notes/`, its contents are addressed **by name** from committed files —
+Committed files refer to `testdata/` inputs **by name** —
 `native/test/integration/cases.json`, the harness scenarios under
 `tool/live_capture_test/scenarios/`, and the default `--data-dir` of
 `native/test/integration/run.py` — so a rename here breaks a committed reference.
@@ -34,9 +32,7 @@ remove. Unlike `.notes/`, its contents are addressed **by name** from committed 
   per-run artefacts (`runs/`), plus `firefox-live-capture/` — the web live-capture playtest
   checklist and its baseline measurements, filed here rather than under `evidence/` because it is
   a procedure to follow, not a record of a past measurement. The run artefacts are measurements;
-  earlier runs are what a new run is compared against, so `runs/` is never emptied.
-  `runs/` holds earlier run artefacts on this machine, so a new `app_drive_run.py` run is checked
-  against them rather than becoming the baseline.
+  a new `app_drive_run.py` run is compared with earlier runs in `runs/`.
 - `testdata/evidence/` — primary material a shipped constant was derived from. A code comment
   does not cite it; it states what was derived inline (`.claude/CLAUDE.md`, `## Comments`).
   Named by dropping any `analysis/` level: `.notes/analysis/<X>/` → `testdata/evidence/<X>/`, and
@@ -56,5 +52,5 @@ script reads — it belongs in `testdata/` (or in the repository, if it is small
 This split exists because the two were mixed for a long time and a sweep of the scratch
 directory would have taken the golden suite's inputs with it.
 
-Deleting build outputs (`native/cmake-build-*`, `build/`) is fine and needs no permission.
-Deleting test material is not — including when it looks like leftovers from a finished task.
+Follow the applicable cleanup authorization and evidence handoff requirements in
+[the repository contracts](../../docs/agents/contracts.md#local-storage-and-worktree-handoff).
