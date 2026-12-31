@@ -280,18 +280,60 @@ def fetch_opencv(force: bool, slim: bool) -> None:
     log(f"provisioned {target.relative_to(REPO_ROOT)}")
 
 
+def check_onnxruntime(target: Path) -> None:
+    """Check the build inputs even when reusing a pre-existing installation."""
+    required = (
+        "lib/onnxruntime.dll", "lib/onnxruntime.lib", "include/onnxruntime_c_api.h",
+        "include/onnxruntime_cxx_api.h", "include/onnxruntime_float16.h",
+        "include/onnxruntime_cxx_inline.h", "include/onnxruntime_ep_c_api.h",
+        "LICENSE", "ThirdPartyNotices.txt",
+        *(f"include/{name}" for name in ONNX_HEADERS),
+    )
+    for relative in required:
+        path = target / relative
+        if not path.is_file() or not path.stat().st_size:
+            raise SystemExit(f"Incomplete ONNX Runtime: missing or empty {relative}")
+    for name, (_, digest) in ONNX_HEADERS.items():
+        verify_sha256(target / "include" / name, digest)
+
+
 def fetch_onnxruntime(force: bool, slim: bool) -> None:
-    """Provision windows/onnxruntime (release zip + experimental headers)."""
+    """Publish only a complete release tree, including both experimental headers."""
     target = WINDOWS_DIR / "onnxruntime"
-    if not _prepare_target(target, force):
+    if target.exists() and not force:
+        try:
+            check_onnxruntime(target)
+        except (OSError, SystemExit) as exc:
+            raise SystemExit(f"{exc}\nRe-run with --only onnxruntime --force to replace this installation.") from exc
+        log(f"{target.relative_to(REPO_ROOT)} already present; skipping (use --force to re-fetch)")
         return
-    with tempfile.TemporaryDirectory() as tmp:
+
+    WINDOWS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WINDOWS_DIR) as tmp:
         zip_path = Path(tmp) / "onnxruntime.zip"
-        download_verified(ONNX_URL, zip_path, ONNX_SHA256)
-        extract_onnxruntime(zip_path, target)
-    place_onnx_headers(target / "include")
-    if slim:
-        prune_tree(target, (), ONNX_SLIM_PRUNE_GLOBS)
+        staged = Path(tmp) / "ready"
+        try:
+            download_verified(ONNX_URL, zip_path, ONNX_SHA256)
+            extract_onnxruntime(zip_path, staged)
+            place_onnx_headers(staged / "include")
+            if slim:
+                prune_tree(staged, (), ONNX_SLIM_PRUNE_GLOBS)
+            check_onnxruntime(staged)
+        except OSError as exc:
+            raise SystemExit(f"ONNX Runtime provisioning failed: {exc}") from exc
+
+        if target.exists() and force:
+            # Keep the previous tree outside automatic cleanup until the swap succeeds.
+            previous = WINDOWS_DIR / f"{Path(tmp).name}-previous"
+            target.rename(previous)
+            try:
+                staged.rename(target)
+            except OSError:
+                previous.rename(target)
+                raise
+            shutil.rmtree(previous)
+        else:
+            staged.rename(target)
     log(f"provisioned {target.relative_to(REPO_ROOT)}")
 
 
