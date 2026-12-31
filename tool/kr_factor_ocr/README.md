@@ -312,6 +312,41 @@ individually. Do not sum distinct counts across factors or cohorts as a global
 unique total. The report checks row counts and denominators against the
 existing cohort summary and fails on inconsistent evidence.
 
+**Optional name analysis.** Use the same verified local store and keep the
+report private.
+
+```sh
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-names
+```
+
+This separate report adds `name_differences` at cohort and factor levels.
+Only persistent differences after the existing normalization enter the
+analysis. The three mutually exclusive row counts reconcile to
+`persistent_name_changed`. `mark_only` changes a terminal ○ or ◎ alone,
+`mixed` changes both a terminal mark and the body, and `other` changes
+only the body. For example, 가ㅇ → 가○ is a mark substitution, while
+나ㅇ → 가○ also changes the body. Internal circles count as body text.
+The original circle metrics retain their own rules.
+
+Align normalized Unicode code points from OCR to reviewed text. When both
+names end in ○ or ◎, align those two marks together before comparing the
+bodies. Otherwise a step consuming a terminal mark belongs to the mark
+region. Minimize unit-cost edits, choosing a match, substitution, omission
+or insertion in that order when tied. An omission supplies a missing
+reviewed character. An insertion removes an extra OCR character. An empty
+string represents the absent side. `ambiguous` counts rows with multiple
+optimal alignments under these rules, including repeated characters.
+The chosen alignment describes a text difference, not its visual cause.
+The command stops if an alignment would exceed one million matrix cells.
+
+Each edit lists its region, operation, OCR and reviewed characters, and
+total events, sorted by descending affected row count then edit key.
+`rows` counts each affected row once out of all final rows in scope.
+`distinct_pixels` counts each affected decoded name crop once out of all
+distinct name crops in that cohort or factor. Undefined rates are null.
+One row may contain several edits. Do not add edit counts to infer the
+number of affected rows or add unique counts across groups.
+
 **Recovery.** Use one operator. Each verified run contains `SUMMARY.md`,
 `evidence/source.zip` and `evidence/manifest.json` under `issue-176/`.
 Only indexed, verified runs are usable. A conflicting UUID, unreadable

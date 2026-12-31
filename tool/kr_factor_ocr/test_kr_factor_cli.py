@@ -324,6 +324,7 @@ class EvidenceWorkflow(unittest.TestCase):
         index.write_bytes(content.split(b"| Verified")[0].split(b"| 20")[0])
         self.process("evidence-aggregate", code=1)
         self.process("evidence-factors", code=1)
+        self.process("evidence-names", code=1)
         self.process("evidence-receive", "--sha256", pin, code=1)
         index.write_bytes(content)
         self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
@@ -348,6 +349,64 @@ class EvidenceWorkflow(unittest.TestCase):
         self.assertEqual(factor["circle_by_mark"]["○"]["substituted"]["count"], 1)
         self.assertEqual(factor["first_identity_changed"]["denominator"], 1)
         self.assertEqual(self.f.inference.call_count, 1)
+
+    def test_name_report_reconciles_and_preserves_retained_evidence(self):
+        self.f.inference.return_value = [("가○", .99), ("가ㅇ", .9), ("나", .3)]
+        packed = self.pack(self.completed())
+        self.process("evidence-receive", "--archive", str(self.archive), "--sha256", packed["archive_sha256"])
+        before = {p: kr.digest(p) for p in self.store.rglob("*") if p.is_file()}
+        result = self.process("evidence-names")
+        self.assertEqual(result, self.process("evidence-names"))
+        self.assertEqual({p: kr.digest(p) for p in self.store.rglob("*") if p.is_file()}, before)
+        cohort, = result["cohorts"]
+        detail = cohort.pop("name_differences")
+        factor, = cohort["factors"]
+        self.assertEqual(detail, factor.pop("name_differences"))
+        self.assertEqual(result, self.process("evidence-factors"))
+        self.assertEqual(detail["categories"]["mark_only"]["rows"]["count"], 1)
+        self.assertEqual(detail["categories"]["mixed"]["rows"]["count"], 1)
+        self.assertEqual(detail["categories"]["other"]["rows"]["count"], 0)
+        self.assertEqual(detail["categories"]["mixed"]["distinct_pixels"]["denominator"], 1)
+        self.assertEqual(self.f.inference.call_count, 1)
+
+    def test_name_alignment_terminal_marks_and_body(self):
+        for raw, reviewed, expected in (
+                ("가", "가○", [("mark", "omission", "", "○")]),
+                ("가ㅇ", "가○", [("mark", "substitution", "ㅇ", "○")]),
+                ("가○", "가◎", [("mark", "substitution", "○", "◎")]),
+                ("가◎", "가", [("mark", "insertion", "◎", "")]),
+                ("나○", "가○", [("body", "substitution", "나", "가")]),
+                ("나○", "가◎", [("body", "substitution", "나", "가"), ("mark", "substitution", "○", "◎")]),
+                ("나ㅇ", "가○", [("body", "substitution", "나", "가"), ("mark", "substitution", "ㅇ", "○")]),
+                ("가다", "가나다", [("body", "omission", "", "나")]),
+                ("가나다", "가다", [("body", "insertion", "나", "")]),
+                ("가○나", "가◎나", [("body", "substitution", "○", "◎")]),
+                ("", "가◎", [("body", "omission", "", "가"), ("mark", "omission", "", "◎")])):
+            with self.subTest(raw=raw, reviewed=reviewed):
+                self.assertEqual(cli.align_names(raw, reviewed), (expected, False))
+
+    def test_name_repetition_ambiguity_normalization_and_zero_denominators(self):
+        self.assertEqual(cli.align_names("가가", "가○"), ([("mark", "substitution", "가", "○")], False))
+        self.assertEqual(cli.align_names("가", "나○"),
+                         ([("body", "substitution", "가", "나"), ("mark", "omission", "", "○")], True))
+        self.assertEqual(cli.align_names("가가", "가"), ([("body", "insertion", "가", "")], True))
+        observations = [
+            ({"raw_text": raw}, {"observed_name": reviewed}, pixel)
+            for raw, reviewed, pixel in (("가", "가가가", 1), ("가", "가가가", 1), ("가", "가가가", 2),
+                                        (" A・가 ", "a·가", 3), ("가○", "가◎", 4))]
+        result = cli.name_differences(app, observations, 4)
+        self.assertEqual(result["ambiguous"]["rows"]["count"], 3)
+        self.assertEqual(result["categories"]["other"]["rows"]["rate"], 3/5)
+        edit = result["edits"][0]
+        self.assertEqual((edit["operation"], edit["reviewed"], edit["events"]), ("omission", "가", 6))
+        self.assertEqual(edit["rows"], {"count": 3, "denominator": 5, "rate": 3/5})
+        self.assertEqual(edit["distinct_pixels"], {"count": 2, "denominator": 4, "rate": .5})
+        self.assertEqual(cli.name_differences(app, observations[3:4], 0)["edits"], [])
+        empty = cli.name_differences(app, [], 0)
+        self.assertIsNone(empty["categories"]["mixed"]["rows"]["rate"])
+        self.assertIsNone(empty["ambiguous"]["distinct_pixels"]["rate"])
+        with self.assertRaisesRegex(ValueError, "Persistent difference mismatch"):
+            cli.name_differences(app, observations, 5)
 
     def test_factor_report_distinct_crops_and_multiple_reviewed_factors(self):
         import cv2
@@ -413,6 +472,9 @@ class EvidenceWorkflow(unittest.TestCase):
         cohort, = cli.factor_report(app, sessions, pixels)["cohorts"]
         self.assertEqual(cohort["metrics"]["pending_rows"], 2)
         self.assertEqual(cohort["factors"][0]["occurrences"], 1)
+        detail = cli.factor_report(app, sessions, pixels, names=True)["cohorts"][0]["name_differences"]
+        self.assertEqual(detail["categories"]["other"]["rows"]["denominator"], 1)
+        self.assertEqual(detail["edits"], [])
 
     def test_factor_report_circle_breakdown_and_distinct_affected_pixels(self):
         observations = []
@@ -521,6 +583,10 @@ class EvidenceWorkflow(unittest.TestCase):
         self.assertEqual(report["sessions"], 2)
         self.assertEqual({c["scope"]["layout"]: c["factors"][0]["occurrences"] for c in report["cohorts"]},
                          {"Standard": 3, "InheritanceOnly": 3})
+        names = self.process("evidence-names")
+        self.assertEqual(len(names["cohorts"]), 2)
+        for cohort in names["cohorts"]:
+            self.assertEqual(cohort["name_differences"]["categories"]["mark_only"]["rows"]["count"], 3)
 
     def preflight(self, *archives, code=0):
         args = ["evidence-preflight"]

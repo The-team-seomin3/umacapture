@@ -786,7 +786,90 @@ def factor_metrics(app, key, observations):
                                for mark, counts in marks.items()}}
 
 
-def factor_report(app, sessions, pixels):
+def align_names(raw, reviewed):
+    """Align normalized code points from OCR to review, anchoring paired terminal circles."""
+    marks = ("○", "◎")
+    paired = raw.endswith(marks) and reviewed.endswith(marks)
+    n, m = len(raw) - paired, len(reviewed) - paired
+    require((n + 1) * (m + 1) <= 1_000_000, "Name alignment exceeds analysis limit")
+    distance = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n, -1, -1):
+        distance[i][m] = n - i
+    for j in range(m, -1, -1):
+        distance[n][j] = m - j
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            distance[i][j] = min(distance[i + 1][j + 1] + (raw[i] != reviewed[j]),
+                                 distance[i][j + 1] + 1, distance[i + 1][j] + 1)
+
+    edits = []
+    ambiguous = False
+    i = j = 0
+    while i < n or j < m:
+        cost = distance[i][j]
+        choices = []
+        if i < n and j < m and distance[i + 1][j + 1] + (raw[i] != reviewed[j]) == cost:
+            choices.append((1, 1, "substitution"))
+        if j < m and distance[i][j + 1] + 1 == cost:
+            choices.append((0, 1, "omission"))
+        if i < n and distance[i + 1][j] + 1 == cost:
+            choices.append((1, 0, "insertion"))
+        ambiguous |= len(choices) > 1
+        di, dj, operation = choices[0]
+        before, after = raw[i:i + di], reviewed[j:j + dj]
+        i, j = i + di, j + dj
+        if before != after:
+            terminal = (i == len(raw) and before in marks) or (j == len(reviewed) and after in marks)
+            edits.append(("mark" if terminal else "body", operation, before, after))
+    if paired and raw[-1] != reviewed[-1]:
+        edits.append(("mark", "substitution", raw[-1], reviewed[-1]))
+    return edits, ambiguous
+
+
+def name_differences(app, observations, expected):
+    """Count each edit once per row for rates, retaining repeated character events separately."""
+    counts = Counter()
+    crops = defaultdict(set)
+    events = Counter()
+    pixels = set()
+    for row, decision, pixel in observations:
+        pixels.add(pixel)
+        raw = app.normalized_name(row["raw_text"])
+        reviewed = app.normalized_name(decision["observed_name"])
+        if raw == reviewed:
+            continue
+        edits, ambiguous = align_names(raw, reviewed)
+        regions = {edit[0] for edit in edits}
+        if regions == {"mark"}:
+            category = "mark_only"
+        elif regions == {"body"}:
+            category = "other"
+        else:
+            category = "mixed"
+        counts[category] += 1
+        crops[category].add(pixel)
+        if ambiguous:
+            counts["ambiguous"] += 1
+            crops["ambiguous"].add(pixel)
+        events.update(edits)
+        for edit in set(edits):
+            counts[edit] += 1
+            crops[edit].add(pixel)
+
+    categories = ("mark_only", "mixed", "other")
+    require(sum(counts[k] for k in categories) == expected, "Persistent difference mismatch")
+    total = len(observations)
+
+    def coverage(key):
+        return {"rows": rate(counts[key], total), "distinct_pixels": rate(len(crops[key]), len(pixels))}
+
+    return {"categories": {k: coverage(k) for k in categories}, "ambiguous": coverage("ambiguous"),
+            "edits": [{"region": key[0], "operation": key[1], "ocr": key[2], "reviewed": key[3],
+                       "events": events[key], **coverage(key)}
+                      for key in sorted(events, key=lambda k: (-counts[k], k))]}
+
+
+def factor_report(app, sessions, pixels, *, names=False):
     groups = defaultdict(lambda: defaultdict(list))
     for entry, (rows, saved, _) in sessions.values():
         cohort = groups[cohort_key(entry)]
@@ -802,8 +885,18 @@ def factor_report(app, sessions, pixels):
     result["report_version"] = 1
     for cohort in result["cohorts"]:
         summary = cohort["metrics"]
-        factors = [factor_metrics(app, key, observations)
-                   for key, observations in sorted(groups[exporter.canonical(cohort["scope"])].items())]
+        grouped = groups[exporter.canonical(cohort["scope"])]
+        factors = []
+        for key, observations in sorted(grouped.items()):
+            factor = factor_metrics(app, key, observations)
+            if names:
+                factor["name_differences"] = name_differences(
+                    app, observations, factor["persistent_name_changed"]["count"])
+            factors.append(factor)
+        if names:
+            observations = [item for group in grouped.values() for item in group]
+            cohort["name_differences"] = name_differences(
+                app, observations, summary["persistent_name_changed"]["count"])
         require(sum(f["occurrences"] for f in factors) == summary["final_rows"], "Factor coverage mismatch")
         for metric in FACTOR_METRICS:
             for field in ("count", "denominator"):
@@ -836,6 +929,7 @@ def evidence_main(argv=None):
     batch.add_argument("--archive", nargs=2, action="append", required=True, metavar=("PATH", "SHA256"))
     commands.add_parser("evidence-aggregate")
     commands.add_parser("evidence-factors")
+    commands.add_parser("evidence-names")
     args = parser.parse_args(argv)
     try:
         if args.command == "evidence-pack":
@@ -845,10 +939,13 @@ def evidence_main(argv=None):
         elif args.command == "evidence-preflight":
             result = preflight_batch(app, research_directory(app), [(Path(path), pin) for path, pin in args.archive])
         else:
-            pixels = {} if args.command == "evidence-factors" else None
+            pixels = {} if args.command in ("evidence-factors", "evidence-names") else None
             sessions, archives = stored(app, research_directory(app), pixels=pixels)
             require(archives, "No verified evidence available")
-            result = metrics(app, sessions) if pixels is None else factor_report(app, sessions, pixels)
+            if pixels is None:
+                result = metrics(app, sessions)
+            else:
+                result = factor_report(app, sessions, pixels, names=args.command == "evidence-names")
         print(exporter.canonical(result))
         return 1 if result.get("status") == "blocked" else 0
     except EVIDENCE_ERRORS as exc:
