@@ -48,9 +48,8 @@ publication, merge, deployment or private-data access authority.
 - Preserve existing Japanese DMM/Steam capture and existing stored/exported data.
   Shared recognition changes belong in `native/src/`; verify applicable existing
   Windows/web/CLI paths without expanding Korean MVP support to other platforms.
-- Never delete, move, truncate, rename or re-encode `testdata/` without an explicit
-  instruction naming the material. `.notes/` is scratch, never the sole durable
-  evidence or test dependency. Keep raw game/account material private.
+- `.notes/` is scratch, never the sole durable evidence or test dependency.
+  Keep raw game/account material private.
 - Use the FVM SDK pinned by `.fvmrc`. After annotated Dart/codegen-package changes,
   run `.fvm/flutter_sdk/bin/dart run build_runner build --force-jit` (`.bat` on Windows).
   Format explicit source paths at the configured 120-column width, never `dart format .`.

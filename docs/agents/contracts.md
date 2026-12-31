@@ -75,7 +75,7 @@ policy, required researcher, storage infrastructure or implementation authorizat
    and remaining decisions. PRs deliver authorized tracked changes, not research-only
    reports; do not duplicate the full investigation in repository docs.
 2. **Preserve private evidence:** keep screenshots/clips, predictions, logs and fixtures
-   in authorized durable storage under the existing `testdata/` non-destructive rule.
+   in authorized durable storage.
    `.notes/` alone is temporary; an inaccessible local path is not independent evidence.
    Do not publish account identifiers or private filesystem paths. Cloud/Drive sharing
    is optional, needs authorization and must not be assumed connected. Reusable
@@ -163,4 +163,4 @@ authorized handoff.
   publication is unavailable, record Pending and the next action in the index. If copy,
   access or verification fails, stop cleanup that would lose that result and report
   the missing item/next action; unrelated authorized work can continue. This rule
-  grants no cleanup permission and does not waive `testdata/` non-deletion rules.
+  grants no cleanup permission.

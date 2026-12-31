@@ -31,8 +31,7 @@ Rules that hold across every stage:
   whose mtime predates this session is stale by definition.
 * **Do not rewind the working tree with git** (`git checkout` / `restore` / `stash` on a path).
   CI's license step ends with `git checkout -- assets`; do not copy that line locally.
-* **Do not touch `testdata/`** beyond what the harness itself writes under `testdata/harness/`
-  (`.claude/rules/test-material.md`). Never empty `testdata/harness/runs/`.
+* **Harness output** goes under `testdata/harness/`. Compare new measurements with earlier runs.
 * **Only one of anything GUI at a time.** Stages 4 and 5 run strictly one scenario after another.
 
 ## 1. Choose the stages
