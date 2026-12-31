@@ -284,7 +284,9 @@ def check_onnxruntime(target: Path) -> None:
     """Check the build inputs even when reusing a pre-existing installation."""
     required = (
         "lib/onnxruntime.dll", "lib/onnxruntime.lib", "include/onnxruntime_c_api.h",
-        "include/onnxruntime_cxx_api.h", "LICENSE", "ThirdPartyNotices.txt",
+        "include/onnxruntime_cxx_api.h", "include/onnxruntime_float16.h",
+        "include/onnxruntime_cxx_inline.h", "include/onnxruntime_ep_c_api.h",
+        "LICENSE", "ThirdPartyNotices.txt",
         *(f"include/{name}" for name in ONNX_HEADERS),
     )
     for relative in required:

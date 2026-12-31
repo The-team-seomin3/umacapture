@@ -21,6 +21,8 @@ class OnnxProvisioning(unittest.TestCase):
         with ZipFile(self.archive, "w") as archive:
             for name in ("lib/onnxruntime.dll", "lib/onnxruntime.lib", "lib/onnxruntime.pdb",
                          "include/onnxruntime_c_api.h", "include/onnxruntime_cxx_api.h",
+                         "include/onnxruntime_float16.h", "include/onnxruntime_cxx_inline.h",
+                         "include/onnxruntime_ep_c_api.h",
                          "LICENSE", "ThirdPartyNotices.txt"):
                 archive.writestr("release/" + name, name)
         self.files = {fetch_deps.ONNX_URL: self.archive.read_bytes()}
@@ -72,6 +74,23 @@ class OnnxProvisioning(unittest.TestCase):
             fetch_deps.fetch_onnxruntime(False, True)
         fetch_deps.fetch_onnxruntime(True, True)
         fetch_deps.check_onnxruntime(self.target)
+
+    def test_reuse_rejects_missing_or_empty_transitive_headers(self):
+        fetch_deps.fetch_onnxruntime(False, False)
+        self.download_mock.reset_mock()
+        for name in ("onnxruntime_float16.h", "onnxruntime_cxx_inline.h", "onnxruntime_ep_c_api.h"):
+            header = self.target / "include" / name
+            original = header.read_bytes()
+            with self.subTest(header=name):
+                header.unlink()
+                with self.assertRaisesRegex(SystemExit, "--force"):
+                    fetch_deps.fetch_onnxruntime(False, False)
+                header.write_bytes(b"")
+                with self.assertRaisesRegex(SystemExit, "--force"):
+                    fetch_deps.fetch_onnxruntime(False, False)
+                header.write_bytes(original)
+        fetch_deps.fetch_onnxruntime(False, False)
+        self.download_mock.assert_not_called()
 
     def test_failed_force_preserves_previous_installation(self):
         fetch_deps.fetch_onnxruntime(False, False)
