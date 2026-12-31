@@ -330,6 +330,12 @@ DEPENDENCIES = ("factor_info.json", "version_info.json", "master", "model")
 TOOL_NAMES = ("kr_factor_ocr.py", "kr_factor_export.py", "kr_factor_app.py", "kr_factor_cli.py")
 METRICS = "review-diff-v1"
 LIMIT = 2 * 1024**3
+EVIDENCE_ERRORS = (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, EOFError,
+                   zipfile.BadZipFile, zlib.error, OverflowError, IndexError)
+
+
+class IncompatibleEvidence(ValueError):
+    """A recognized evidence format cannot be interpreted by this receiver."""
 
 
 def require(condition, message):
@@ -458,10 +464,14 @@ def verify_archive(app, path, pin, retained, *, pixels=None):
         raw_manifest = archive.read("manifest.json")
         manifest = json.loads(raw_manifest)
         require(exporter.encoded(manifest) == raw_manifest, "Noncanonical manifest")
+        require(type(manifest["version"]) is int, "Invalid evidence version")
+        if manifest["version"] != 1:
+            raise IncompatibleEvidence("Unsupported evidence version")
         require(set(manifest) == {"version", "revision", "unicode", "tools", "entries", "summary"}
-                and type(manifest["version"]) is int and manifest["version"] == 1
-                and manifest["unicode"] == unicodedata.unidata_version
-                and re.fullmatch("[0-9a-f]{40}", manifest["revision"]), "Unsupported evidence version")
+                and type(manifest["unicode"]) is str and re.fullmatch("[0-9a-f]{40}", manifest["revision"]),
+                "Invalid evidence manifest")
+        if manifest["unicode"] != unicodedata.unidata_version:
+            raise IncompatibleEvidence("Unsupported Unicode version")
         tools, entries = manifest["tools"], manifest["entries"]
         require(set(tools) == set(TOOL_NAMES) and type(entries) is list and entries, "Incomplete evidence")
         expected = set(tools.values())
@@ -499,9 +509,10 @@ def verify_archive(app, path, pin, retained, *, pixels=None):
                     "Diagnostic provenance mismatch")
             required = set(SOURCE_FILES + DEPENDENCIES) | {"diagnostic", "review"}
             rows = diagnostic["rows"]
-            require(type(diagnostic["diagnostic_version"]) is int and diagnostic["diagnostic_version"] in (1, 2)
-                    and type(review["review_version"]) is int and review["review_version"] == 1,
-                    "Incompatible review or diagnostic format")
+            require(type(diagnostic["diagnostic_version"]) is int and type(review["review_version"]) is int,
+                    "Invalid review or diagnostic version")
+            if diagnostic["diagnostic_version"] not in (1, 2) or review["review_version"] != 1:
+                raise IncompatibleEvidence("Incompatible review or diagnostic format")
             require(len(rows) == len(review["rows"]) == len(bindings["rows"]) > 0, "Row coverage mismatch")
             for row, bound, decision in zip(rows, bindings["rows"], review["rows"], strict=True):
                 require(row["group"] in kr.GROUPS and all(row[k] == bound[k] == decision[k]
@@ -523,6 +534,8 @@ def verify_archive(app, path, pin, retained, *, pixels=None):
                     if digest not in pixels:
                         pixels[digest] = name_pixels(archive.read("objects/" + digest))
         summary = metrics(app, sessions)
+        if manifest["summary"]["metrics_version"] != METRICS:
+            raise IncompatibleEvidence("Unsupported metrics version")
         require(exporter.canonical(summary) == exporter.canonical(manifest["summary"])
                 and all(c["metrics"]["pending_rows"] == 0 for c in summary["cohorts"]),
                 "Supplier aggregate differs from local conversion")
@@ -569,6 +582,77 @@ def stored(app, directory, *, pixels=None):
         archives[pin] = run
     require(finalized == set(archives.values()), "Index and finalized runs disagree; recover before reuse")
     return sessions, archives
+
+
+def preflight_batch(app, directory, inputs):
+    """Verify packages in isolation, then classify all UUID collisions before planning intake."""
+    require(inputs, "Supply at least one archive and independent SHA-256")
+    lock = directory / ".factor-evidence.lock"
+    require(not lock.exists(), "Evidence intake in progress")
+    index = directory / "INDEX.md"
+    app.no_links(index)
+    initial = index.read_bytes() if index.exists() else None
+    retained, archives = stored(app, directory)
+    known = {key: entry for key, (entry, _) in retained.items()}
+    conflicts = set()
+    packages = []
+    for number, (path, pin) in enumerate(inputs, 1):
+        package = {"input": number}
+        sessions = {}
+        sizes = {}
+        try:
+            require(path.is_absolute() and path.is_file(), "Expected an absolute path to a local archive")
+            verify_archive(app, path, pin, sessions)
+        except IncompatibleEvidence as exc:
+            package.update(status="incompatible", reason=str(exc))
+        except EVIDENCE_ERRORS:
+            package.update(status="invalid", reason="Archive, pin, integrity or binding check failed")
+        else:
+            package["retained_archive"] = pin in archives
+            for key, (entry, (rows, _, _)) in sessions.items():
+                sizes[key] = len(rows)
+                if known.setdefault(key, entry) != entry:
+                    conflicts.add(key)
+        packages.append((package, sizes))
+
+    # A later conflicting version invalidates every occurrence, including the first.
+    seen = set(retained)
+    totals = Counter()
+    for package, sizes in packages:
+        counts = Counter()
+        for key, size in sizes.items():
+            if key in conflicts:
+                category = "conflicting"
+            elif key in seen:
+                category = "duplicate"
+            else:
+                category = "new"
+            counts[category] += 1
+            counts[category + "_rows"] += size
+            seen.add(key)
+        if sizes:
+            package["status"] = "duplicate"
+            if counts["conflicting"]:
+                package["status"] = "conflicting"
+            elif counts["new"]:
+                package["status"] = "new"
+        package["coverage"] = batch_coverage(counts)
+        totals.update(counts)
+    statuses = Counter(p["status"] for p, _ in packages)
+    blocked = any(statuses[k] for k in ("invalid", "incompatible", "conflicting"))
+    app.no_links(index)
+    require((index.read_bytes() if index.exists() else None) == initial, "Index changed during preflight")
+    require(not lock.exists(), "Evidence intake in progress")
+    categories = ("new", "duplicate", "conflicting", "incompatible", "invalid")
+    return {"status": "blocked" if blocked else "valid", "retained_sessions": len(retained),
+            "packages": [p for p, _ in packages], "package_counts": {k: statuses[k] for k in categories},
+            "coverage": batch_coverage(totals), "conflicting_uuids": len(conflicts),
+            "planned_new_sessions": 0 if blocked else totals["new"]}
+
+
+def batch_coverage(counts):
+    return {key: {"sessions": counts[key], "rows": counts[key + "_rows"]}
+            for key in ("new", "duplicate", "conflicting")}
 
 
 def receiver_summary(manifest, pin, new_sessions):
@@ -748,6 +832,8 @@ def evidence_main(argv=None):
     intake = commands.add_parser("evidence-receive")
     intake.add_argument("--archive", type=Path)
     intake.add_argument("--sha256", required=True)
+    batch = commands.add_parser("evidence-preflight")
+    batch.add_argument("--archive", nargs=2, action="append", required=True, metavar=("PATH", "SHA256"))
     commands.add_parser("evidence-aggregate")
     commands.add_parser("evidence-factors")
     args = parser.parse_args(argv)
@@ -756,15 +842,20 @@ def evidence_main(argv=None):
             result = package(app, object_json(args.request), args.output, args.revision)
         elif args.command == "evidence-receive":
             result = receive(app, research_directory(app), args.archive, args.sha256)
+        elif args.command == "evidence-preflight":
+            result = preflight_batch(app, research_directory(app), [(Path(path), pin) for path, pin in args.archive])
         else:
             pixels = {} if args.command == "evidence-factors" else None
             sessions, archives = stored(app, research_directory(app), pixels=pixels)
             require(archives, "No verified evidence available")
             result = metrics(app, sessions) if pixels is None else factor_report(app, sessions, pixels)
         print(exporter.canonical(result))
-        return 0
-    except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, EOFError,
-            zipfile.BadZipFile, zlib.error) as exc:
+        return 1 if result.get("status") == "blocked" else 0
+    except EVIDENCE_ERRORS as exc:
+        if args.command == "evidence-preflight":
+            print(exporter.canonical({"status": "blocked", "error": "Retained evidence unavailable or invalid",
+                                      "planned_new_sessions": 0}))
+            return 1
         print(exporter.canonical({"error": str(exc)}))
         return 1
 
