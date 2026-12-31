@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import stat
 import shutil
+import sqlite3
 import zipfile
 import subprocess
 import sys
@@ -53,6 +54,83 @@ class CliWorkflow(unittest.TestCase):
 
     def preflight(self, target="run"):
         return self.call("preflight", "--for", target, "--config", str(self.config))
+
+    def test_review_hints_preserve_saved_session_and_export_gates(self):
+        from contextlib import closing
+
+        master = self.f.fixture.master
+        with closing(sqlite3.connect(master)) as db, db:
+            db.execute("UPDATE factor SET name_ko = '중거리 코너○' WHERE factor_group_id = 1")
+            db.execute("UPDATE factor SET name_ko = '중거리 직선○' WHERE factor_group_id = 2")
+            db.execute("INSERT INTO factor VALUES (302, 3, 2, '중거리 코너 달인')")
+        self.f.request["master_sha256"] = kr.digest(master)
+        self.config.write_text(json.dumps(self.f.request))
+        self.f.inference.return_value = [("중거리 코너", .9), ("중거리코너ㅇ", .8), ("중거리 직선", .99)]
+        initial = self.f.start()
+        first, fuzzy, third = initial["rows"]
+        self.assertEqual(first["candidates"][0]["app_sids"], [0])
+        self.assertEqual(fuzzy["lookup_stage"], "fuzzy")
+        self.assertGreater(len(fuzzy["candidates"]), 1)
+        self.assertEqual(third["candidates"][0]["app_sids"], [9])
+
+        def read_hints():
+            before = self.snapshot()
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                code = cli.evidence_main(["review-hints", "--request", str(self.override),
+                                          "--config", str(self.config)])
+            self.assertEqual(before, self.snapshot())
+            return code, json.loads(stdout.getvalue())
+
+        code, result = read_hints()
+        self.assertEqual(code, 2)
+        self.assertFalse(result["ready_to_export"])
+        self.assertEqual(result["review_sha256"], initial["review_sha256"])
+        self.assertEqual([h["reason"] for h in result["hints"]], ["missing_circle", "terminal_ieung", "missing_circle"])
+        for row, hint in zip(initial["rows"], result["hints"], strict=True):
+            self.assertEqual(hint["suggested_name"], row["candidates"][0]["name_ko"])
+            self.assertEqual(hint["raw_text"], row["raw_text"])
+            self.assertEqual((hint["group"], hint["index"], hint["star"]), (row["group"], row["index"], 2))
+            self.assertFalse(hint["verified"])
+        self.assertEqual(self.f.call("load")[1], {**initial, "command": "load"})
+        output = self.root / "output/record-kr.json"
+        export = {**self.f.request, "output": str(output), "evidence_output": str(self.root / "evidence")}
+        self.assertEqual(self.f.call("export", export)[0], 2)
+        self.assertFalse(output.exists())
+        review = self.f.completed_review(initial)
+        for row, hint in zip(review["rows"], result["hints"], strict=True):
+            row.update(observed_name=hint["suggested_name"], master_name=hint["suggested_name"])
+        review["rows"][2].update(factor_id=202, factor_group_id=2, app_sid=9)
+        self.assertEqual(self.f.save(initial, review)[0], 0)
+        code, ready = read_hints()
+        self.assertEqual(code, 0)
+        self.assertTrue(ready["ready_to_export"])
+        self.assertEqual(ready["hints"], result["hints"])
+        self.assertEqual(self.f.call("export", export)[0], 0)
+        self.assertEqual(app.exporter.read_json(output)["factors"],
+                         {g: [{"id": sid, "star": 2}] for g, sid in zip(kr.GROUPS, (0, 0, 9), strict=True)})
+        self.assertEqual(self.f.inference.call_count, 1)
+        self.override.write_text(json.dumps({"master_sha256": "0" * 64}))
+        code, failed = read_hints()
+        self.assertEqual(code, 1)
+        self.assertNotIn("hints", failed)
+
+    def test_spelling_hints_require_matching_first_name_star_and_selectable_sid(self):
+        first = dict(name_ko="중거리 코너○", star=2, app_sids=[0])
+        row = dict(group="self", index=1, raw_text=" 중거리\t코너 ", star=2, candidates=[first])
+        self.assertEqual(len(cli.spelling_hints(app, [row])), 1)
+        for raw in ("중거리 코너○", "중거리 코너◎", "중거리 코너o", "중거리 코너ㅇㅇ", "중거리 코너°",
+                    "중거리 코너0", "중거리 코너이", "중거리 코너·", "중거리 코", "중거리 직선", "중거리 코너ㅇ○"):
+            with self.subTest(raw=raw):
+                self.assertEqual(cli.spelling_hints(app, [{**row, "raw_text": raw}]), [])
+        for override in ({"star": 1}, {"app_sids": []}, {"app_sids": [0, 1]}, {"app_sids": [False]},
+                         {"app_sids": [-1]}, {"name_ko": "중거리 코너◎"}, {"name_ko": "중거리 코너"},
+                         {"name_ko": "중거리 직선○"}, {"name_ko": "선입 코너○"}):
+            with self.subTest(override=override):
+                self.assertEqual(cli.spelling_hints(app, [{**row, "candidates": [{**first, **override}, first]}]), [])
+        self.assertEqual(cli.spelling_hints(app, [{**row, "candidates": [], "retry": {"candidate": first}}]), [])
+        self.assertEqual(cli.spelling_hints(app, [{**row, "raw_text": "선입 코너",
+                                                   "candidates": [{**first, "name_ko": "선입 코너○"}]}]), [])
 
     def test_config_reuses_actual_flat_settings_with_explicit_request_precedence(self):
         self.override.write_text(json.dumps({"working_dir": str(self.root / "selected-run")}))

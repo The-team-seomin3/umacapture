@@ -913,6 +913,33 @@ def factor_report(app, sessions, pixels, *, names=False):
     return result
 
 
+def spelling_hints(app, rows):
+    """Project the original first candidate without modifying the observation or review."""
+    hints = []
+    for row in rows:
+        if not row["candidates"]:
+            continue
+        first = row["candidates"][0]
+        name = app.normalized_name(first["name_ko"])
+        if name not in ("중거리코너○", "중거리직선○"):
+            continue
+        sids = first["app_sids"]
+        if (len(sids) != 1 or type(sids[0]) is not int or sids[0] < 0
+                or first["star"] != row["star"]):
+            continue
+        raw = app.normalized_name(row["raw_text"])
+        if raw == name[:-1]:
+            reason = "missing_circle"
+        elif raw == name[:-1] + "ㅇ":
+            reason = "terminal_ieung"
+        else:
+            continue
+        hints.append({"group": row["group"], "index": row["index"], "star": row["star"],
+                      "raw_text": row["raw_text"], "suggested_name": first["name_ko"],
+                      "reason": reason, "verified": False})
+    return hints
+
+
 def evidence_main(argv=None):
     import kr_factor_app as app
 
@@ -930,6 +957,9 @@ def evidence_main(argv=None):
     commands.add_parser("evidence-aggregate")
     commands.add_parser("evidence-factors")
     commands.add_parser("evidence-names")
+    hints = commands.add_parser("review-hints", help="Show unconfirmed spellings for a saved review")
+    hints.add_argument("--request", type=Path, required=True)
+    hints.add_argument("--config", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "evidence-pack":
@@ -938,6 +968,12 @@ def evidence_main(argv=None):
             result = receive(app, research_directory(app), args.archive, args.sha256)
         elif args.command == "evidence-preflight":
             result = preflight_batch(app, research_directory(app), [(Path(path), pin) for path, pin in args.archive])
+        elif args.command == "review-hints":
+            config = object_json(args.config) if args.config else {}
+            request = build_request(config, object_json(args.request), "load")
+            loaded = app.dispatch("load", request)
+            result = {"status": loaded["status"], "ready_to_export": loaded["ready_to_export"],
+                      "review_sha256": loaded["review_sha256"], "hints": spelling_hints(app, loaded["rows"])}
         else:
             pixels = {} if args.command in ("evidence-factors", "evidence-names") else None
             sessions, archives = stored(app, research_directory(app), pixels=pixels)
@@ -947,6 +983,8 @@ def evidence_main(argv=None):
             else:
                 result = factor_report(app, sessions, pixels, names=args.command == "evidence-names")
         print(exporter.canonical(result))
+        if result.get("status") == "needs_review":
+            return 2
         return 1 if result.get("status") == "blocked" else 0
     except EVIDENCE_ERRORS as exc:
         if args.command == "evidence-preflight":

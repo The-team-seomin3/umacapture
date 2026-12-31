@@ -176,6 +176,32 @@ drafts with their matching tools where available. After updating the tools,
 keep any stale draft intact and use a fresh working directory for a new review.
 The retry defaults to off.
 
+### Inspect spelling hints during agent review
+
+Use the same private request as `load` for an existing session. A shared
+`--config` is optional. Keep stdout private.
+
+```sh
+python -B tool/kr_factor_ocr/kr_factor_cli.py review-hints --request /private/run.json
+```
+
+This read-only command validates the saved session through the normal
+`load` path. It prints the current review digest, status, export readiness
+and a separate `hints` list. Match hints to the original rows by group and
+one-based index. Each shows the original text and star alongside a suggested
+spelling and reason. Exit 2 means review is still required, exit 0 means
+the review is ready, and exit 1 means the request or session failed validation.
+
+Only 중거리 코너○ and 중거리 직선○ qualify. After the usual name normalization,
+the body must match exactly with a missing ○ or terminal ㅇ. The first
+candidate must have that master name, the original star and exactly one
+selectable SID, including zero. Additional candidates may remain, including
+fuzzy alternatives. A later candidate or retry cannot supply the hint.
+
+Every hint is unverified. Check the original name and star crops before
+making a decision. The command leaves the saved text, candidate order, review
+and export gates intact. It performs no OCR or pixel classification.
+
 ### Measure differences in saved reviews
 
 Run the offline adapter after saving a review. Use the same pinned inputs and
