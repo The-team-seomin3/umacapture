@@ -523,11 +523,19 @@ supplier reading or selection. Return such conflicts to Capture.
 The check does not perform Scout import,
 inventory repeat resolution or Evaluator acceptance.
 
-- Copy only the emitted `training_evaluation_reviews` map to that exact
-  Evaluator batch after checking for conflicts with existing reviews.
-  Never overwrite a conflicting review. Keep `display_corrections` separate
-  until a correction-aware consumer checks the same bindings. The existing
-  matching-value map treats a disagreement as a conflict.
+- For an Evaluator reader that supports [archive-level field checks](https://github.com/The-team-seomin3/uma-parent-evaluator/blob/f936e2e59a261aecc7e76c3076d275f7f62b17c9/docs/guides/owned-parent-inventory.md#import-a-checked-capture-field-result),
+  put the complete JSON object printed by successful `check-fields` in
+  `record_archives[i].field_check` alongside `path` and `sha256` for that inner
+  `records.zip` in the private inventory manifest. Use a separate checked
+  result for each archive. Require the same `records_sha256`, exact capture
+  coverage and matching layouts. Pin the updated manifest and prepare a new
+  edition. Stop on conflicts with existing reviews and return them to Capture.
+- Keep `display_corrections` inside the full result. Only a bound Standard
+  pixel review of `evaluation_value` with `use=display` can show a corrected
+  value. Preserve the original number, factors, scores and ranks. For a
+  legacy reader, copy only the matching `training_evaluation_reviews` map
+  to the same batch. Never put corrections into that map or overwrite a
+  conflicting review.
 - `training_complete` covers only applicable training fields. If false,
   keep unverified or unresolved fields distinct and limit use to independently
   validated purposes. Never present an unresolved number as verified.

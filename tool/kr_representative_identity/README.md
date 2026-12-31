@@ -5,6 +5,40 @@ Engine 1 owned-parent reader, target `106803`. This tool uses reviewed capture
 evidence and an approved card-position bridge. It does not generate a bridge or
 prove which module the capture loaded. Keep the inputs and detailed receipt private.
 
+## Capture verification before handoff
+
+Capture Data Team verifies the visible character and outfit against the shared
+KR lookup and records the evidence for each capture. For the installation route
+under [#63](https://github.com/The-team-seomin3/umacapture/issues/63):
+
+1. At installation or replacement, follow the [module change procedure](../../docs/windows-ocr-variants.md#coordinate-a-kr-recognizer-module-change).
+   Record the installed recognizer version from `version_info.json` and both
+   SHA-256 digests privately before the next capture. A replacement requires
+   a new baseline even when the version is unchanged.
+2. The owner starts a fresh KR process after the baseline takes effect, captures
+   normally and closes the app. Keep the module unchanged through handoff.
+   The [existing installation baseline](https://github.com/The-team-seomin3/umacapture/issues/63#issuecomment-7674990213)
+   covers only eligible new sessions. The owner needs no per-session agent call.
+3. At handoff, check that the fresh start and continuity are documented. Hash
+   `character_card_info.json` and `character/prediction.onnx` once for the batch,
+   compare both with the baseline and match every `metadata.recognizer_version`
+   to the installed and baseline versions. Check the ordered list against the
+   bridge's `card_list_sha256` and the shared lookup against `kr_lookup_sha256`.
+   Use the [installation evidence fields](../kr_capture_handoff/README.md#identity-and-duplicate-evidence)
+   for the private handoff. For position zero, retain the positive prediction
+   evidence described below.
+
+If a check fails or evidence is missing, withhold representative identity.
+Use the separately authorized factor-only route where applicable. The
+[November 22 exception](https://github.com/The-team-seomin3/umacapture/issues/63#issuecomment-7166283685)
+applies only to those two records. Check the ordered list against the
+[pilot digest](https://github.com/The-team-seomin3/umacapture/issues/63)
+and verify the bridge and lookup bindings before using identity. Evaluator
+checks the Scout receipt's lookup ID against the evaluation lookup and records
+the producer commit, lookup ID, identity counts and loaded identities privately.
+
+## Prepare and check the identity evidence
+
 1. Run the pinned Evaluator `rank-sapporo-parents` with the final Scout
    `--owned-input`, its `--factor-lookup`, and the bound master and mapping arguments.
    Save the successful JSON output without `--role-evidence`.
