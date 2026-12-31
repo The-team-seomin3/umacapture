@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import hashlib
 import importlib.metadata
@@ -363,13 +363,16 @@ def register(sessions, entry, rows, review):
     sessions[key] = (entry, (rows, {"review": review, "ready_to_export": True}, False))
 
 
+def cohort_key(entry):
+    scope = {k: entry["files"][k] for k in DEPENDENCIES}
+    scope.update(layout=entry["layout"], tools=entry["tools"])
+    return exporter.canonical(scope)
+
+
 def metrics(app, sessions):
     cohorts = defaultdict(list)
     for entry, session in sessions.values():
-        cohort = {k: entry["files"][k] for k in DEPENDENCIES}
-        cohort["layout"] = entry["layout"]
-        cohort["tools"] = entry["tools"]
-        cohorts[exporter.canonical(cohort)].append(session)
+        cohorts[cohort_key(entry)].append(session)
     return {"metrics_version": METRICS, "sessions": len(sessions),
             "cohorts": [{"scope": json.loads(key), "metrics": app.summarize_reviews(rows)}
                         for key, rows in sorted(cohorts.items())]}
@@ -437,7 +440,7 @@ def package(app, plan, output, revision):
     return {"archive_sha256": pin, "summary": manifest["summary"]}
 
 
-def verify_archive(app, path, pin, retained):
+def verify_archive(app, path, pin, retained, *, pixels=None):
     """Check integrity, compatibility and our own metric conversion, not supplier review."""
     app.no_links(path)
     require(re.fullmatch("[0-9a-f]{64}", pin) and kr.digest(path) == pin, "Archive digest mismatch")
@@ -514,6 +517,11 @@ def verify_archive(app, path, pin, retained):
             require(set(files) == required and len(required) == 10 + 2 * len(rows), "Unexpected capture files")
             require(entry["capture_id"] not in sessions, "Duplicate capture entry")
             register(sessions, entry, rows, review)
+            if pixels is not None:
+                for row in rows:
+                    digest = files[row["crop"]]
+                    if digest not in pixels:
+                        pixels[digest] = name_pixels(archive.read("objects/" + digest))
         summary = metrics(app, sessions)
         require(exporter.canonical(summary) == exporter.canonical(manifest["summary"])
                 and all(c["metrics"]["pending_rows"] == 0 for c in summary["cohorts"]),
@@ -534,7 +542,7 @@ def research_directory(app):
     return directory
 
 
-def stored(app, directory):
+def stored(app, directory, *, pixels=None):
     sessions, archives = {}, {}
     index = directory / "INDEX.md"
     app.no_links(index)
@@ -551,7 +559,7 @@ def stored(app, directory):
         run, revision, pin = match.groups()
         require(pin not in archives, "Duplicate archive in index")
         source = directory / run / "evidence/source.zip"
-        manifest = verify_archive(app, source, pin, sessions)
+        manifest = verify_archive(app, source, pin, sessions, pixels=pixels)
         app.no_links(source.parent / "manifest.json")
         app.no_links(source.parent.parent / "SUMMARY.md")
         require((source.parent / "manifest.json").read_bytes() == exporter.encoded(manifest)
@@ -642,6 +650,92 @@ def receive(app, directory, archive, pin):
         lock.rmdir()
 
 
+def name_pixels(raw):
+    """Identify decoded BGR pixels, including dimensions, independent of PNG encoding."""
+    import cv2
+    import numpy as np
+
+    image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+    require(image is not None, "Unreadable name crop")
+    return hashlib.sha256(str(image.shape).encode("ascii") + image.tobytes()).digest()
+
+
+FACTOR_METRICS = ("ocr_name_changed", "normalized_only", "persistent_name_changed",
+                  "circle_missing", "circle_substituted", "circle_extra", "star_changed",
+                  "first_identity_changed", "empty_initial", "unselectable_first")
+
+
+def rate(count, denominator):
+    return {"count": count, "denominator": denominator, "rate": count / denominator if denominator else None}
+
+
+def factor_metrics(app, key, observations):
+    """Use the existing #29 calculation on the selected final row pairs."""
+    rows, decisions, pixels = zip(*observations, strict=True)
+    saved = {"review": {"rows": decisions}, "ready_to_export": False}
+    summary = app.summarize_reviews([(rows, saved, False)])
+    affected, persistent = set(), set()
+    marks = {mark: Counter() for mark in ("○", "◎")}
+    changed = 0
+    for row, decision, pixel in observations:
+        comparison = exporter.compare_recommendation(row, decision)
+        if (comparison["ocr_spelling_changed"] or comparison["identity_outcome"] == "changed_identity"
+                or row["star"] != decision["star"]):
+            changed += 1
+            affected.add(pixel)
+        classification = Counter()
+        app.classify_name(classification, row["raw_text"], decision["observed_name"])
+        if classification["persistent"]:
+            persistent.add(pixel)
+        for mark in marks:
+            if classification[mark]:
+                marks[mark].update(classification)
+    total = len(rows)
+    distinct = len(set(pixels))
+    return {"factor_group_id": key[0], "master_name": key[1], "occurrences": total,
+            "changed_rows": rate(changed, total), "distinct_name_pixels": distinct,
+            "distinct_affected_pixels": rate(len(affected), distinct),
+            "distinct_persistent_pixels": rate(len(persistent), distinct),
+            **{k: summary[k] for k in FACTOR_METRICS},
+            "circle_by_mark": {mark: {kind: rate(counts["circle_" + kind], total)
+                                      for kind in ("missing", "substituted", "extra")}
+                               for mark, counts in marks.items()}}
+
+
+def factor_report(app, sessions, pixels):
+    groups = defaultdict(lambda: defaultdict(list))
+    for entry, (rows, saved, _) in sessions.values():
+        cohort = groups[cohort_key(entry)]
+        review = saved["review"]
+        pending = {(r["group"], r["index"]) for r in review.get("owner_handoff", {}).get("requests", [])
+                   if r["answer"] is None}
+        for row, decision in zip(rows, review["rows"], strict=True):
+            if decision["decision"] == "unreviewed" or (row["group"], row["index"]) in pending:
+                continue
+            key = (decision["factor_group_id"], decision["master_name"])
+            cohort[key].append((row, decision, pixels[entry["files"][row["crop"]]]))
+    result = metrics(app, sessions)
+    result["report_version"] = 1
+    for cohort in result["cohorts"]:
+        summary = cohort["metrics"]
+        factors = [factor_metrics(app, key, observations)
+                   for key, observations in sorted(groups[exporter.canonical(cohort["scope"])].items())]
+        require(sum(f["occurrences"] for f in factors) == summary["final_rows"], "Factor coverage mismatch")
+        for metric in FACTOR_METRICS:
+            for field in ("count", "denominator"):
+                require(sum(f[metric][field] for f in factors) == summary[metric][field],
+                        "Factor metric mismatch: " + metric)
+        for mark in ("○", "◎"):
+            require(sum(v["count"] for f in factors for v in f["circle_by_mark"][mark].values())
+                    == summary["circle_by_mark"][mark]["count"], "Circle metric mismatch")
+        require({(f["factor_group_id"], f["master_name"]): f["changed_rows"]["count"]
+                 for f in factors if f["changed_rows"]["count"]}
+                == {(f["factor_group_id"], f["master_name"]): f["rows"] for f in summary["changed_factors"]},
+                "Changed factor mismatch")
+        cohort["factors"] = factors
+    return result
+
+
 def evidence_main(argv=None):
     import kr_factor_app as app
 
@@ -655,6 +749,7 @@ def evidence_main(argv=None):
     intake.add_argument("--archive", type=Path)
     intake.add_argument("--sha256", required=True)
     commands.add_parser("evidence-aggregate")
+    commands.add_parser("evidence-factors")
     args = parser.parse_args(argv)
     try:
         if args.command == "evidence-pack":
@@ -662,9 +757,10 @@ def evidence_main(argv=None):
         elif args.command == "evidence-receive":
             result = receive(app, research_directory(app), args.archive, args.sha256)
         else:
-            sessions, archives = stored(app, research_directory(app))
+            pixels = {} if args.command == "evidence-factors" else None
+            sessions, archives = stored(app, research_directory(app), pixels=pixels)
             require(archives, "No verified evidence available")
-            result = metrics(app, sessions)
+            result = metrics(app, sessions) if pixels is None else factor_report(app, sessions, pixels)
         print(exporter.canonical(result))
         return 0
     except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError, EOFError,
