@@ -323,10 +323,111 @@ class EvidenceWorkflow(unittest.TestCase):
         content = index.read_bytes()
         index.write_bytes(content.split(b"| Verified")[0].split(b"| 20")[0])
         self.process("evidence-aggregate", code=1)
+        self.process("evidence-factors", code=1)
         self.process("evidence-receive", "--sha256", pin, code=1)
         index.write_bytes(content)
         self.assertEqual(self.process("evidence-aggregate"), packed["summary"])
         self.assertEqual(self.f.inference.call_count, 1)
+
+    def test_factor_report_repeated_pixels_and_read_only_reconciliation(self):
+        self.f.inference.return_value = [("가○", .99), ("가ㅇ", .9), ("", .3)]
+        packed = self.pack(self.completed())
+        self.process("evidence-receive", "--archive", str(self.archive), "--sha256", packed["archive_sha256"])
+        before = {p: kr.digest(p) for p in self.store.rglob("*") if p.is_file()}
+        result = self.process("evidence-factors")
+        self.assertEqual(result, self.process("evidence-factors"))
+        self.assertEqual({p: kr.digest(p) for p in self.store.rglob("*") if p.is_file()}, before)
+        cohort, = result["cohorts"]
+        self.assertEqual(cohort["metrics"], packed["summary"]["cohorts"][0]["metrics"])
+        factor, = cohort["factors"]
+        self.assertEqual((factor["factor_group_id"], factor["master_name"], factor["occurrences"]), (1, "가○", 3))
+        self.assertEqual(factor["changed_rows"], {"count": 2, "denominator": 3, "rate": 2/3})
+        self.assertEqual(factor["distinct_name_pixels"], 1)
+        self.assertEqual(factor["distinct_affected_pixels"], {"count": 1, "denominator": 1, "rate": 1.0})
+        self.assertEqual(factor["circle_by_mark"]["○"]["missing"]["count"], 1)
+        self.assertEqual(factor["circle_by_mark"]["○"]["substituted"]["count"], 1)
+        self.assertEqual(factor["first_identity_changed"]["denominator"], 1)
+        self.assertEqual(self.f.inference.call_count, 1)
+
+    def test_factor_report_distinct_crops_and_multiple_reviewed_factors(self):
+        import cv2
+
+        path = self.f.fixture.source / "factor.png"
+        image = cv2.imread(str(path))
+        image[50:60, 10:30] = 255
+        cv2.imwrite(str(path), image)
+        self.f.inference.return_value = [("가○", .99)] * 3
+        started = self.f.start()
+        review = self.f.completed_review(started)
+        review["rows"][0].update(observed_name="다른", master_name="다른", app_sid=9,
+                                factor_id=201, factor_group_id=2, star=1)
+        self.assertEqual(self.f.save(started, review)[0], 0)
+        packed = self.pack(self.f.request)
+        self.process("evidence-receive", "--archive", str(self.archive), "--sha256", packed["archive_sha256"])
+        unchanged, changed = self.process("evidence-factors")["cohorts"][0]["factors"]
+        self.assertEqual(unchanged["distinct_name_pixels"], 2)
+        self.assertEqual(unchanged["changed_rows"]["count"], 0)
+        self.assertEqual(changed["first_identity_changed"]["rate"], 1.0)
+        self.assertEqual(changed["star_changed"]["rate"], 1.0)
+        self.assertEqual(changed["circle_by_mark"]["○"]["extra"]["count"], 1)
+
+    def test_decoded_pixels_ignore_png_encoding_but_preserve_shape_and_content(self):
+        import cv2
+        import numpy as np
+
+        image = np.zeros((8, 12, 3), dtype=np.uint8)
+        def encode(pixels, level):
+            return cv2.imencode(".png", pixels, [cv2.IMWRITE_PNG_COMPRESSION, level])[1].tobytes()
+
+        original = encode(image, 0)
+        other = encode(image, 9)
+        self.assertNotEqual(original, other)
+        self.assertEqual(cli.name_pixels(original), cli.name_pixels(other))
+        self.assertNotEqual(cli.name_pixels(original), cli.name_pixels(encode(image.reshape(12, 8, 3), 0)))
+        image[0, 0, 0] = 1
+        self.assertNotEqual(cli.name_pixels(original), cli.name_pixels(encode(image, 0)))
+        with self.assertRaises(ValueError):
+            cli.name_pixels(b"invalid")
+
+    def test_factor_report_pending_and_nonselectable_rows(self):
+        self.f.inference.return_value = [("가○", .99)] * 3
+        packed = self.pack(self.completed())
+        sessions = {}
+        pixels = {}
+        cli.verify_archive(app, self.archive, packed["archive_sha256"], sessions, pixels=pixels)
+        _, (rows, saved, _) = next(iter(sessions.values()))
+        rows[0]["candidates"] = []
+        rows[1]["candidates"][0]["app_sids"] = [0, 9]
+        saved["review"]["rows"][2]["decision"] = "unreviewed"
+        cohort, = cli.factor_report(app, sessions, pixels)["cohorts"]
+        factor, = cohort["factors"]
+        self.assertEqual(cohort["metrics"]["pending_rows"], 1)
+        self.assertEqual(factor["occurrences"], 2)
+        self.assertEqual(factor["empty_initial"]["count"], 1)
+        self.assertEqual(factor["unselectable_first"]["count"], 1)
+        self.assertEqual(factor["first_identity_changed"], {"count": 0, "denominator": 0, "rate": None})
+        self.assertEqual(factor["changed_rows"]["rate"], 0.0)
+        self.assertEqual(factor["distinct_affected_pixels"]["count"], 0)
+        saved["review"]["owner_handoff"]["requests"] = [{"group": rows[0]["group"], "index": rows[0]["index"],
+                                                        "answer": None}]
+        cohort, = cli.factor_report(app, sessions, pixels)["cohorts"]
+        self.assertEqual(cohort["metrics"]["pending_rows"], 2)
+        self.assertEqual(cohort["factors"][0]["occurrences"], 1)
+
+    def test_factor_report_circle_breakdown_and_distinct_affected_pixels(self):
+        observations = []
+        for i, (raw, observed) in enumerate([("가", "가◎"), ("가○", "가◎"), ("가◎", "가"), ("가 ◎", "가◎")]):
+            row = dict(group="self", index=i+1, raw_text=raw, star=2, candidates=[], lookup_stage="exact",
+                       master_id_count=0)
+            decision = dict(decision="confirmed", observed_name=observed, star=2, factor_group_id=1, master_name="가◎")
+            observations.append((row, decision, i // 2))
+        factor = cli.factor_metrics(app, (1, "가◎"), observations)
+        self.assertEqual(factor["normalized_only"]["count"], 1)
+        self.assertEqual(factor["persistent_name_changed"]["count"], 3)
+        self.assertEqual(factor["distinct_persistent_pixels"]["count"], 2)
+        for kind in ("missing", "substituted", "extra"):
+            self.assertEqual(factor["circle_by_mark"]["◎"][kind]["rate"], .25)
+            self.assertEqual(factor["circle_by_mark"]["○"][kind]["count"], 0)
 
     def test_crlf_and_changed_receiver(self):
         tools = self.root / "supplier"
@@ -412,6 +513,10 @@ class EvidenceWorkflow(unittest.TestCase):
         self.assertNotEqual(a["run"], b["run"])
         self.assertEqual(b["new_sessions"], 1)
         self.assertEqual(self.process("evidence-aggregate"), combined["summary"])
+        report = self.process("evidence-factors")
+        self.assertEqual(report["sessions"], 2)
+        self.assertEqual({c["scope"]["layout"]: c["factors"][0]["occurrences"] for c in report["cohorts"]},
+                         {"Standard": 3, "InheritanceOnly": 3})
 
     def test_stale_and_unanswered_reviews(self):
         initial = self.f.start()

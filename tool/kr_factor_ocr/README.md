@@ -255,6 +255,35 @@ Count distinct accepted captures once. Report cohorts separately, including
 the coverage of excluded sessions. These numbers compare recorded review
 decisions. They do not establish general OCR accuracy.
 
+**Optional per-factor report.** Run this locally on retained evidence with
+the same Python environment, including OpenCV and NumPy. Keep stdout private.
+
+```sh
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-factors
+```
+
+This read-only command repeats the receiver integrity checks, then adds
+`factors` to each cohort in a separate version 1 report. It leaves
+`evidence-aggregate` and supplier receipts intact. Each pair of reviewed
+factor group ID and master name includes all final occurrences, even when
+none changed. Pending rows are excluded. Each rate is count divided by its
+reported denominator, or null for zero. The denominator is final occurrences
+except for first identity changes, which use only selectable first candidates
+with a single SID, including SID 0. Empty and ambiguous cases have separate
+counts. `normalized_only` covers differences removed by NFC, whitespace, case
+and middle-dot normalization. `persistent_name_changed` counts remaining
+differences. Circle omissions and substitutions use the reviewed mark,
+while extras use the original mark. These categories can overlap other metrics.
+
+`distinct_name_pixels` counts unique decoded BGR images including dimensions
+within a factor. `distinct_affected_pixels` counts those with at least one
+exact spelling, selectable first identity or star change. The narrower
+`distinct_persistent_pixels` counts those with a persistent name difference.
+Both use distinct name pixels as the denominator. Repeated rows still count
+individually. Do not sum distinct counts across factors or cohorts as a global
+unique total. The report checks row counts and denominators against the
+existing cohort summary and fails on inconsistent evidence.
+
 **Recovery.** Use one operator. Each verified run contains `SUMMARY.md`,
 `evidence/source.zip` and `evidence/manifest.json` under `issue-176/`.
 Only indexed, verified runs are usable. A conflicting UUID, unreadable
