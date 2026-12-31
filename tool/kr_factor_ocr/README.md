@@ -229,6 +229,34 @@ independently. Never publish the ZIP or its identifiers.
 (`UMACAPTURE_RESEARCH_ROOT` or `~/.agents/research/umacapture`). Check the
 index first. Replace the example digest with the supplier's verified pin.
 
+**Batch preflight.** Before intake, repeat `--archive` with each absolute ZIP
+path and its independently supplied SHA-256. Use one operator and keep the
+inputs fixed for the duration of the check.
+
+```sh
+.venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-preflight \
+  --archive /private/first.zip "$first_pin" \
+  --archive /private/second.zip "$second_pin"
+```
+
+The command verifies the retained index and every supplied archive with the
+receiver checks. It writes no files and never registers a session. The JSON
+lists packages by one-based input position. `package_counts` counts package
+statuses. `coverage` counts sessions and final rows per package and across
+the batch. A first occurrence absent from retention is new. Identical
+repeats, including already retained sessions, count as duplicates. A package
+with both new and duplicate sessions has status `new`. If a UUID has different
+evidence, all its submitted occurrences count as conflicting, including the
+first one. `conflicting_uuids` counts distinct conflicts. Invalid archives
+(including missing files and bad pins) and incompatible formats contribute
+no trusted coverage.
+
+Exit 0 and `valid` mean the plan passed at inspection time. Exit 1 and
+`blocked` mean zero planned new sessions, even if coverage shows some new
+rows. Stop the entire batch and resolve the failure before rerunning.
+An invalid retained index blocks comparison. Only after a valid plan,
+use the separate receipt commands below for authorized inputs.
+
 ```sh
 pin='<supplier archive SHA-256>'
 .venv/bin/python -B tool/kr_factor_ocr/kr_factor_cli.py evidence-receive --sha256 "$pin"

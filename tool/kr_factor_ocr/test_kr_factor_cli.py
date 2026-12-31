@@ -485,7 +485,7 @@ class EvidenceWorkflow(unittest.TestCase):
             self.assertRaises(ValueError, self.pack, {**request, key: str(alias)})
             self.assertFalse(self.archive.exists())
 
-    def test_batch_dedup_and_distinct_receipts(self):
+    def overlapping_packages(self):
         request = self.completed()
         first = self.pack({"reviews": [request, request]})
         self.assertEqual(first["summary"]["sessions"], 1)
@@ -501,6 +501,10 @@ class EvidenceWorkflow(unittest.TestCase):
                              "expected_review_sha256": started["review_sha256"]})[0], 0)
         combined = self.pack({"reviews": [request, second]}, "combined.zip")
         self.assertEqual(combined["summary"]["sessions"], 2)
+        return first, combined
+
+    def test_batch_dedup_and_distinct_receipts(self):
+        first, combined = self.overlapping_packages()
         with zipfile.ZipFile(self.root / "combined.zip") as z:
             manifest = json.loads(z.read("manifest.json"))
             self.assertEqual(len({entry["files"]["model"] for entry in manifest["entries"]}), 1)
@@ -517,6 +521,106 @@ class EvidenceWorkflow(unittest.TestCase):
         self.assertEqual(report["sessions"], 2)
         self.assertEqual({c["scope"]["layout"]: c["factors"][0]["occurrences"] for c in report["cohorts"]},
                          {"Standard": 3, "InheritanceOnly": 3})
+
+    def preflight(self, *archives, code=0):
+        args = ["evidence-preflight"]
+        for name, pin in archives:
+            args.extend(["--archive", str(self.root / name), pin])
+        before = {p: kr.digest(p) if p.is_file() else None for p in self.root.rglob("*")}
+        result = self.process(*args, code=code)
+        self.assertEqual({p: kr.digest(p) if p.is_file() else None for p in self.root.rglob("*")}, before)
+        self.assertNotIn(str(self.root), json.dumps(result))
+        return result
+
+    def test_batch_preflight_overlaps_and_repeatability(self):
+        first, combined = self.overlapping_packages()
+        a = ("source.zip", first["archive_sha256"])
+        b = ("combined.zip", combined["archive_sha256"])
+        plan = self.preflight(a, b, a)
+        self.assertEqual(plan, self.preflight(a, b, a))
+        self.assertEqual(plan["status"], "valid")
+        self.assertEqual(plan["planned_new_sessions"], 2)
+        self.assertEqual(plan["coverage"]["new"], {"sessions": 2, "rows": 6})
+        self.assertEqual(plan["coverage"]["duplicate"], {"sessions": 2, "rows": 6})
+        self.assertEqual(plan["packages"][1]["coverage"]["duplicate"], {"sessions": 1, "rows": 3})
+        self.assertEqual(plan["packages"][2]["status"], "duplicate")
+        self.assertFalse((self.store / "issue-176").exists())
+        self.process("evidence-receive", "--archive", str(self.archive), "--sha256", a[1])
+        plan = self.preflight(a, b)
+        self.assertTrue(plan["packages"][0]["retained_archive"])
+        self.assertEqual(plan["retained_sessions"], 1)
+        self.assertEqual(plan["planned_new_sessions"], 1)
+        self.assertEqual(plan["coverage"]["duplicate"], {"sessions": 2, "rows": 6})
+        self.assertEqual(self.process("evidence-aggregate"), first["summary"])
+        self.assertEqual(self.preflight(a)["planned_new_sessions"], 0)
+        lock = self.store / "issue-176/.factor-evidence.lock"
+        lock.mkdir()
+        self.assertEqual(self.preflight(a, code=1)["status"], "blocked")
+        lock.rmdir()
+        (self.store / "issue-176/INDEX.md").write_text("")
+        blocked = self.preflight(b, code=1)
+        self.assertEqual((blocked["status"], blocked["planned_new_sessions"]), ("blocked", 0))
+
+    def test_batch_preflight_conflict_blocks_every_package_in_both_orders(self):
+        first, combined = self.overlapping_packages()
+        review = self.f.call("load")[1]
+        review["review"]["rows"][0]["evidence"] = "Another explicit observation"
+        self.assertEqual(self.f.save(review, review["review"])[0], 0)
+        changed = self.pack(self.f.request, "changed.zip")
+        a = ("changed.zip", changed["archive_sha256"])
+        b = ("combined.zip", combined["archive_sha256"])
+        for inputs in ((a, b), (b, a)):
+            plan = self.preflight(*inputs, code=1)
+            self.assertEqual(plan["status"], "blocked")
+            self.assertEqual(plan["planned_new_sessions"], 0)
+            self.assertEqual(plan["conflicting_uuids"], 1)
+            self.assertEqual(plan["coverage"]["conflicting"], {"sessions": 2, "rows": 6})
+            self.assertEqual(plan["coverage"]["new"], {"sessions": 1, "rows": 3})
+            self.assertEqual(plan["package_counts"]["conflicting"], 2)
+        self.process("evidence-receive", "--archive", str(self.root / a[0]), "--sha256", a[1])
+        plan = self.preflight(b, code=1)
+        self.assertEqual(plan["coverage"]["conflicting"]["sessions"], 1)
+        self.assertEqual(plan["planned_new_sessions"], 0)
+        self.assertEqual(self.process("evidence-aggregate"), changed["summary"])
+
+    def test_batch_preflight_invalid_and_incompatible_inputs_are_isolated(self):
+        packed = self.pack(self.completed())
+        with zipfile.ZipFile(self.archive) as archive:
+            members = {n: archive.read(n) for n in archive.namelist()}
+        manifest = json.loads(members["manifest.json"])
+        manifest["version"] = 2
+        with zipfile.ZipFile(self.root / "future.zip", "w") as archive:
+            archive.writestr("manifest.json", app.exporter.encoded(manifest))
+        with zipfile.ZipFile(self.root / "damaged.zip", "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data + b"!" if name.startswith("objects/") else data)
+        (self.root / "broken.zip").write_bytes(b"not a zip")
+        inputs = [("source.zip", packed["archive_sha256"]), ("source.zip", "bad"),
+                  ("source.zip", "0" * 64), ("missing.zip", "0" * 64)]
+        inputs.extend((name, kr.digest(self.root / name)) for name in ("future.zip", "damaged.zip", "broken.zip"))
+        result = self.preflight(*inputs, code=1)
+        self.assertEqual(result["package_counts"], {"new": 1, "duplicate": 0, "conflicting": 0,
+                                                    "incompatible": 1, "invalid": 5})
+        self.assertEqual(result["coverage"]["new"], {"sessions": 1, "rows": 3})
+        self.assertEqual(result["planned_new_sessions"], 0)
+        self.assertEqual(result["packages"][4]["status"], "incompatible")
+        self.assertFalse((self.store / "issue-176").exists())
+
+    def test_batch_preflight_rejects_supplier_metric_mismatch_without_partial_coverage(self):
+        self.pack(self.completed())
+        with zipfile.ZipFile(self.archive) as archive:
+            members = {n: archive.read(n) for n in archive.namelist()}
+        manifest = json.loads(members["manifest.json"])
+        manifest["summary"]["cohorts"][0]["metrics"]["final_rows"] = 2
+        members["manifest.json"] = app.exporter.encoded(manifest)
+        broken = self.root / "wrong-count.zip"
+        with zipfile.ZipFile(broken, "w") as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+        result = self.preflight((broken.name, kr.digest(broken)), code=1)
+        self.assertEqual(result["package_counts"]["invalid"], 1)
+        self.assertEqual(result["coverage"]["new"]["sessions"], 0)
+        self.assertEqual(result["planned_new_sessions"], 0)
 
     def test_stale_and_unanswered_reviews(self):
         initial = self.f.start()
